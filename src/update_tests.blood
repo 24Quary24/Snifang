@@ -1,0 +1,41 @@
+namespace dm
+
+test "versions compare as numbers" {
+    assert newer("v0.10.0", "0.9.9")
+    assert newer("1.0.0", "0.99.99")
+    assert !newer("0.6.0", "0.6.0")
+    assert !newer("0.5.9", "0.6.0")
+    assert !newer("", "0.6.0")
+    assert !newer("9.0", "0.6.0")
+    assert !newer("9.0.0-beta", "0.6.0")
+    assert newer("0.6.0", "0.5.0")
+}
+
+fn release(tag: str, url: str, digest: str) -> str {
+    "{\"tag_name\":\"$tag\",\"draft\":false,\"assets\":[{\"name\":\"snifang.exe\",\"size\":3,\"browser_download_url\":\"$url\",\"digest\":$digest}]}"
+}
+
+test "only checked files from the project's own releases are accepted" {
+    let hash = "\"sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\""
+    let url = "${FILES}v99.0.0/snifang.exe"
+    let u = read_release(release("v99.0.0", url, hash), FILES)
+    assert u.is_some()
+    if u is .Some(x) { assert x.version == "99.0.0"; assert x.addon.is_none() }
+    assert read_release(release("v0.1.0", url, hash), FILES).is_none()
+    assert read_release(release("v99.0.0", url, "null"), FILES).is_none()
+    assert read_release(release("v99.0.0", "https://evil.test/snifang.exe", hash), FILES).is_none()
+    assert read_release("{}", FILES).is_none()
+}
+
+test "checksums match the standard" {
+    assert hex_sha256(std.bytes.of_str("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+}
+
+test "an extension from before the app is called old" {
+    assert browser_of("100 0.5.0", 110) == .Old
+    assert browser_of("100", 110) == .Old
+    assert browser_of("100 $VERSION", 110) == .Here
+    assert browser_of("100 99.0.0", 110) == .Here
+    assert browser_of("100 $VERSION", 1000) == .Before
+    assert browser_of("x", 110) == .Never
+}

@@ -1,6 +1,6 @@
 namespace dm
 
-pub const AGENT: str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Snifang/0.1"
+pub const AGENT: str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Snifang/0.6"
 
 /// `get URL FOLDER ["Header: value" ...]`: one download without a window.
 fn run_get(session: u64, args: [str]) -> u8 needs { WinHttp, Native, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
@@ -32,15 +32,22 @@ pub fn main() -> u8 {
             defer { let _ = WinHttp.close(session) }
             return run_get(session, args)
         }
-        if args.len() > 0 {
-            std.sys.Stdio.eprintln("usage: snifang [get URL FOLDER [\"Header: value\" ...]]")
+        let in_tray = args.len() == 1 && args[0] == "--tray"
+        if args.len() > 0 && !in_tray {
+            std.sys.Stdio.eprintln("usage: snifang [--tray | get URL FOLDER [\"Header: value\" ...]]")
             return 2
         }
         std.sys.Fs.make_dir_all(app_dir()) catch { _ => return 1 }
         let lock = std.sys.Fs.try_lock_path(lock_file()) catch { _ => return 1 }
         // A second copy would fight over the same downloads.
-        let .Some(held) = move lock else { return 0 }
-        defer std.sys.Fs.Lock.release(move held)
-        run_window(exe)
+        let .Some(held) = move lock else {
+            if !in_tray { let _ = Native.call_first() }
+            return 0
+        }
+        let updated = run_window(exe, in_tray)
+        std.sys.Fs.Lock.release(move held)
+        // A new version comes back the way this one was: as a window, or in the tray.
+        if updated is .Some(hide) { let _ = Native.open_file(std.sys.utf8_to_utf16_nul(exe.replace("/", "\\")), std.sys.utf8_to_utf16_nul(if hide { "--tray" } else { "" })) }
+        0
     }
 }

@@ -50,8 +50,12 @@ pub struct Hello { pub hello: bool }
 @derive(std.Json, Eq, Show)
 pub struct Ask { pub formats: bool, pub url: str, pub headers: Vec<str> }
 
+/// Every message carries the extension's version, since 0.6.0.
+@derive(std.Json, Eq, Show)
+struct Sender { version: str = "" }
+
 @derive(Copy, Eq)
-pub enum Browser { Never, Before, Here }
+pub enum Browser { Never, Before, Old, Here }
 
 fn seen_file() -> str needs { std.sys.Env } { std.path.join(app_dir(), "browser.seen") }
 
@@ -59,10 +63,18 @@ fn now_s() -> u64 needs { std.sys.Clock } { (std.time.wall_ns() / 1_000_000_000)
 
 /// Whether the extension has been in touch. It says hello every two minutes.
 pub fn browser_state() -> Browser needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
-    let text = std.sys.Fs.read_text(seen_file()) ?? return .Never
-    let at: Option<u64> = try std.num.parse_u64(text.trim())
-    let .Some(t) = at else { return .Never }
-    if now_s() <= t + 300 { .Here } else { .Before }
+    browser_of(std.sys.Fs.read_text(seen_file()) ?? "", now_s())
+}
+
+/// Reads "time version", as `serve_browser` stores it.
+pub fn browser_of(text: str, now: u64) -> Browser {
+    let t = text.trim()
+    let cut = t.find(" ") ?? t.len()
+    let at: Option<u64> = try std.num.parse_u64(t[0..cut])
+    let .Some(time) = at else { return .Never }
+    let version = t[cut..t.len()].trim()
+    if version_of(version).is_none() || newer(VERSION, version) { return .Old }
+    if now <= time + 300 { .Here } else { .Before }
 }
 
 pub fn color_text(c: u64) -> str {
@@ -138,9 +150,14 @@ fn refusal(m: Incoming, s: Settings) -> Option<str> needs { WinHttp, Native } {
 pub fn serve_browser(exe: str) -> u8 needs { WinHttp, Native, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
     let text = read_message() ?? { reply(false, "no message"); return 1 }
     std.sys.Fs.make_dir_all(app_dir()) ?? ()
-    std.sys.Fs.write_atomic(seen_file(), std.bytes.of_str("${now_s()}")) ?? ()
+    let from = std.json.decode<Sender>(text) ?? Sender {}
+    let version = if version_of(from.version).is_some() { from.version.clone() } else { "" }
+    std.sys.Fs.write_atomic(seen_file(), std.bytes.of_str("${now_s()} $version")) ?? ()
     let hello: Option<Hello> = try std.json.decode<Hello>(text)
-    if hello is .Some(_) { reply(true, ""); return 0 }
+    if hello is .Some(_) {
+        write_reply("{\"ok\":true,\"accent\":\"${color_text(load_settings().accent)}\",\"version\":\"$VERSION\"}")
+        return 0
+    }
     let ask: Option<Ask> = try std.json.decode<Ask>(text)
     if ask is .Some(a) {
         let url: Result<Url, NetError> = try Url.parse(a.url)

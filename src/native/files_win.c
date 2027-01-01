@@ -91,8 +91,18 @@ int snifang_register(const wchar_t *key, const wchar_t *value) {
 }
 
 /* Opens a file as a double click would. */
-int snifang_open(const wchar_t *path) {
-    return (INT_PTR)ShellExecuteW(NULL, L"open", path, NULL, NULL, SW_SHOWNORMAL) > 32;
+int snifang_open(const wchar_t *path, const wchar_t *args) {
+    /* Tests must not put windows on the screen. */
+    int show = GetEnvironmentVariableW(L"SNIFANG_TEST", NULL, 0) ? SW_HIDE : SW_SHOWNORMAL;
+    return (INT_PTR)ShellExecuteW(NULL, L"open", path, *args ? args : NULL, NULL, show) > 32;
+}
+
+/* Puts a new program in the place of the running one. The running one is kept as `old`. */
+int snifang_swap(const wchar_t *exe, const wchar_t *fresh, const wchar_t *old) {
+    if (!MoveFileExW(exe, old, MOVEFILE_REPLACE_EXISTING)) return 0;
+    if (MoveFileExW(fresh, exe, 0)) return 1;
+    MoveFileExW(old, exe, 0);
+    return 0;
 }
 
 /* Resizes this program's window with that title, keeping its place. Sizes are for 100% scaling. */

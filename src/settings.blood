@@ -9,6 +9,10 @@ pub enum ProxyMode { System, Direct, Http, Socks }
 @derive(std.Json, Copy, Eq, Show)
 pub enum Quality { Best, P1080, P720, Audio }
 
+/// What closing the window does.
+@derive(std.Json, Copy, Eq, Show)
+pub enum Closing { Ask, Tray, Quit }
+
 @derive(std.Json, Eq, Show)
 pub struct Login { pub site: str, pub user: str, pub pass: str }
 
@@ -35,6 +39,12 @@ pub struct Settings {
     /// Show a small window for each download while it runs, and one when it is done.
     pub progress: bool = true
     pub done: bool = true
+    /// Look for new versions, and install them without asking when nothing is downloading.
+    pub updates: bool = true
+    pub auto_update: bool = false
+    pub closing: Closing = .Ask
+    /// Start with Windows, hidden in the tray.
+    pub autostart: bool = false
     /// The first-run setup was finished.
     pub welcomed: bool = false
 }

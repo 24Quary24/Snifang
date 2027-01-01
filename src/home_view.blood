@@ -81,7 +81,8 @@ fn nav(mut v: ui.View<Msg>, accent: u32, key: str, label: str, icon: str, count:
 pub fn browser_row(b: Browser, waiting: str, mut v: ui.View<Msg>) {
     let (text, icon, color): (str, str, u32) = match b {
         .Here => ("Browser connected", "checkmark.circle.fill", 0x34d17b)
-        .Before => ("Browser is closed", "checkmark.circle", 0x8a8a94)
+        .Before => ("Browser not connected", "checkmark.circle", 0x8a8a94)
+        .Old => ("Update the extension", "exclamationmark.triangle", 0xf0a92e)
         .Never => (waiting.clone(), "link", 0xf0a92e)
     }
     let hit = v.style(ui.Style { bg: Option.Some(ui.Color.clear()), hover_bg: rgb(HOVER), pressed_bg: rgb(PICKED), radius: ROUND, pad: ui.Insets.zero() })
@@ -135,8 +136,24 @@ fn sidebar(s: Screen, mut v: ui.View<Msg>) {
                 graph(mut v, "graph", total_history(s.rows), 40, 34.0, s.accent)
             }
         }
+        update_card(s, mut v)
         browser_row(s.browser, "Add to your browser", mut v)
         nav(mut v, s.accent, "settings", "Settings", "gearshape", 0, false, .Settings)
+    }
+}
+
+/// Appears when there is a new version.
+fn update_card(s: Screen, mut v: ui.View<Msg>) {
+    let .Some(u) = s.update else { return }
+    let card = v.style(ui.Style { bg: rgb(0x1d1d22), radius: ROUND, border_w: 1.0, border: rgb(s.accent), pad: ui.Insets.all(12.0), fade_enter: true, enter_dy: 8.0 })
+    let strong = v.style(ui.Style { font: ui.Font.sized(13.5, ui.FACE_SEMIBOLD) })
+    let muted = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: rgb(0xa1a1aa) })
+    v.col("update", ui.Box { gap: 8.0, style: card }) { mut v =>
+        v.text("head", "Version ${u.version} is ready", strong)
+        if s.updating { v.text("busy", "Updating…", muted) } else {
+            if !s.update_problem.is_empty() { v.text("why", "Failed: ${s.update_problem}", muted) }
+            press(mut v, "go", if s.update_problem.is_empty() { "Update now" } else { "Try again" }, .Main(s.accent), .InstallUpdate)
+        }
     }
 }
 
@@ -185,7 +202,7 @@ fn job_row(r: Shown, accent: u32, mut v: ui.View<Msg>) {
 
 pub fn draw_main(s: Screen, mut v: ui.View<Msg>) {
     if s.welcome > 0 { draw_welcome(s, mut v); return }
-    if s.editing { draw_settings(s.form, mut v); return }
+    if s.editing { draw_settings(s.form, s.update_said, mut v); return }
     let t = ui.Theme.dark()
     let back = v.style(ui.Style { bg: .Some(t.bg) })
     let inside = v.style(ui.Style { pad: ui.Insets.all(24.0) })

@@ -44,6 +44,7 @@ pub fn draw_welcome(s: Screen, mut v: ui.View<Msg>) {
                     flip(mut v, a, "sort", "Sort into Videos, Music, Archives and so on", s.form.s.sort, .Sort)
                 }
                 v.col("popups", ui.Box { gap: 4.0, style: card }) { mut v =>
+                    flip(mut v, a, "autostart", "Start with Windows, so no download is missed", s.form.s.autostart, .Autostart)
                     flip(mut v, a, "progress", "Show a small window for each download", s.form.s.progress, .Progress)
                     flip(mut v, a, "done", "Show a popup when a download finishes", s.form.s.done, .Done)
                 }

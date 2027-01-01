@@ -1,53 +1,102 @@
 <p align="center"><img src="assets/icon.png" width="128" alt="Snifang icon"></p>
 <h1 align="center">Snifang</h1>
-<p align="center">A fast download manager for Windows that finds the video and audio pages try to hide.<br>Written in <a href="https://github.com/anomalyco/blood">Blood</a>, with an extension for Zen.</p>
+<p align="center">A fast, modern download manager for Windows that also finds the video and audio pages try to hide.<br>Written in <a href="https://github.com/anomalyco/blood">Blood</a>, with an extension for <a href="https://zen-browser.app">Zen</a>.</p>
 
-<p align="center"><img src="assets/downloads.png" width="720" alt="The Snifang window with four downloads"></p>
+<p align="center"><img src="assets/downloads.png" width="760" alt="The Snifang window with four downloads"></p>
 
 > **Early version.** It passes its tests, but it is new and Blood itself is still pre-alpha. Expect rough edges.
 
-## What it does
+**[Features](#features) · [Install](#install) · [Use](#use) · [Settings](#settings) · [Problems](#problems) · [Limits](#limits) · [Privacy](#privacy) · [Build](#build)**
 
-- **Downloads in parts.** Up to 32 connections per file. Each part is written straight to its final place, so there is no joining step at the end.
+## Features
+
+### Downloading
+- **Up to 32 connections per file.** Each part is written straight to its final place, so there is no slow joining step at the end.
 - **Keeps going.** It survives dropped connections, busy servers and crashes, and resumes where it stopped. If the file changed on the server, it starts again instead of mixing two versions.
-- **Finds hidden media.** The extension reads the first bytes of what a page loads, so a playlist named `.txt` or `.png` is still recognised. It can also clean videos that have pictures glued between their pieces.
-- **Downloads videos in the quality you pick.** An icon appears on players, including YouTube. It lists the qualities with codec, bitrate and size. Drag it where you like, and each site remembers its place. It hides in fullscreen.
-- **Shows what is going on.** Each download gets a small window with progress, speed and time left. **Details** shows every connection and which parts of the file have arrived.
-- **Takes over downloads from Zen.** It sends the same cookies and headers Zen uses, so file hosts you are logged in to work. Before taking over, it checks that it can get the file. If it can't, Zen carries on with the download.
-- **Stays out of the way.** It runs at low priority, including video joining and unpacking.
+- **Stays out of the way.** Downloading, video joining and unpacking all run at low priority.
 
-Settings include the main color, the save folder, sorting by type, automatic unpacking, connections, simultaneous downloads, a speed limit, video quality, HTTP and SOCKS5 proxies, and site logins.
+### Videos and hidden media
+- **A button on every player**, including YouTube. It lists the qualities, with codec, bitrate and size when the site gives them. Drag it where you like, and each site remembers its place. It hides in fullscreen.
+- **Finds disguised media.** The extension reads the first bytes of what a page loads, so a video playlist named `.txt` or `.png` is still recognised. It also cleans videos that have pictures glued between their pieces.
 
-<p align="center"><img src="assets/progress.png" width="480" alt="The download window with every connection"></p>
+<p align="center"><img src="assets/player.png" width="400" alt="The button on a video with its list of qualities"></p>
 
-<p align="center"><img src="assets/settings.png" width="720" alt="The settings screen"></p>
+### With your browser
+- **Takes over downloads from Zen**, using the same cookies and headers, so file hosts you are signed in to work. It first checks that it can get the file. If it can't, Zen carries on with the download.
+- **Connects by itself.** The app shows a green **Browser connected** when the extension is there.
+
+### The app
+- **A small window for each download** with progress, speed and time left. **Details** shows every connection and which parts of the file have arrived.
+- **Lives in the tray.** When you close the window, Snifang asks whether to keep running next to the clock. It can also start with Windows, so no download is missed.
+- **Updates itself.** It looks for a new version every hour and installs it with one click. The file's checksum is verified first.
+
+<p align="center"><img src="assets/progress.png" width="420" alt="The download window with every connection"></p>
 
 ## Install
 
-You need 64-bit Windows 11, [Zen](https://zen-browser.app), and [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [ffmpeg](https://ffmpeg.org) on your `PATH` for videos. If Windows says `VCRUNTIME140.dll` is missing, install Microsoft's [Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe).
+You need:
+- 64-bit Windows 11 and [Zen](https://zen-browser.app)
+- for videos, [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [ffmpeg](https://ffmpeg.org) on your `PATH`
 
-1. [Build](#build) Snifang. This creates `dist\snifang.exe` and `dist\snifang.xpi`.
-2. Put `snifang.exe` where you want to keep it, and start it. A short setup lets you pick a color and folder. If you move the file later, start it once from the new place.
-3. The extension is not signed by Mozilla yet, so Zen has to be told to accept it. Open `about:config` and set `xpinstall.signatures.required` to `false`. This lets Zen install any unsigned extension, so only install ones you trust.
-4. Open `about:addons`, click the gear, choose **Install Add-on From File** and pick `snifang.xpi`. The app shows a green **Browser connected** by itself.
+**The app**
+1. Get `snifang.exe` and `snifang.xpi` from the [latest release](https://github.com/24Quary24/Snifang/releases/latest), or [build them](#build).
+2. Put both in a folder where they can stay, and start `snifang.exe`. A short setup lets you pick a color and a folder.
+
+**The extension**
+
+It is not signed by Mozilla yet, so Zen has to be told to accept it.
+1. Open `about:config` and set `xpinstall.signatures.required` to `false`. This lets Zen install *any* unsigned extension, so only add ones you trust.
+2. Open `about:addons`, click the gear, choose **Install Add-on From File** and pick `snifang.xpi`.
+
+If you move the app later, start it once from its new place.
 
 ## Use
 
-- Click a download in Zen and it appears in Snifang.
-- On a video, click the icon on the player and pick a quality.
-- For anything else that plays, click the Snifang icon to see what was found.
-- Right-click a link, a player or a page to send it to Snifang.
-- The extension's settings hold the list of file endings and the sites it should leave alone.
+| To download | Do this |
+|---|---|
+| A file | Click it in Zen as usual |
+| A video | Click the button on the player and pick a quality |
+| Anything else that plays | Click the Snifang icon in the toolbar to see what was found |
+| A link, player or page | Right-click it and send it to Snifang |
+| A copied link | Paste it at the top of the app. Use **Video page** for a page with a video |
+
+## Settings
+
+| | |
+|---|---|
+| **Look** | Main color, small download windows, popup when finished |
+| **Starting and closing** | Start with Windows; ask, go to the tray or quit when the window closes |
+| **Saving files** | Folder, sorting by type, unpacking archives |
+| **Downloading** | Connections, simultaneous downloads, tries, video quality, speed limit |
+| **Updates** | Hourly check, automatic installation |
+| **Proxy** | Windows' own, none, HTTP or SOCKS5, with a password |
+| **Site logins** | Names and passwords for sites that ask for them |
+
+The extension has its own settings for the file endings it takes over, the sites it leaves alone and the button on videos.
+
+<p align="center"><img src="assets/settings.png" width="760" alt="The settings screen"></p>
+
+## Problems
+
+- **`VCRUNTIME140.dll` is missing:** install Microsoft's [Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe).
+- **"Update the extension":** the one in Zen is older than the app. Install the `snifang.xpi` that is next to the app.
+- **"Browser not connected":** Zen is closed, or the extension is turned off.
+- **No button on a video:** reload the page. Tabs that were open before the extension was installed don't have it.
+- **A video site stopped working:** update yt-dlp with `yt-dlp -U`. Sites change often.
 
 ## Limits
 
 - DRM-protected video, such as Netflix or Spotify, can't be downloaded.
 - Hosts that allow one connection or limit speed are downloaded within those limits.
 - Links that work only once stay with Zen, because Zen has already used them.
+- Only download what you are allowed to.
 
 ## Privacy
 
-Snifang has no tracking and no server of its own. Zen talks to it directly, without opening a network port. Cookies and passwords are encrypted on disk with your Windows account, and cookies are deleted when a download finishes. Unless you choose a proxy yourself, nothing goes through one except what Windows is set to use.
+Snifang has no tracking and no server of its own.
+- Zen talks to the app directly, without opening a network port.
+- Cookies and passwords are encrypted on disk with your Windows account. Cookies are deleted when a download finishes.
+- The update check asks GitHub for the newest version and sends nothing about you beyond a normal web request. You can turn it off. Zen also checks GitHub for new versions of the extension.
 
 ## Build
 
@@ -58,7 +107,9 @@ blood build dm.main -o build/snifang.exe
 python scripts/pack.py
 ```
 
-Tests:
+This puts `snifang.exe`, `snifang.xpi` and `updates.json` in `dist`.
+
+**Tests**
 
 ```
 blood test
@@ -67,7 +118,23 @@ python -I tests/e2e.py build/snifang.exe
 python -I tests/zen.py build/snifang.exe dist/snifang.xpi
 ```
 
-The last one runs a hidden copy of Zen with a temporary profile. `python scripts/icon.py` redraws the icon and needs Pillow.
+The last one runs a hidden copy of Zen with a temporary profile. Add `--youtube` to try a real YouTube video instead.
+
+**Releasing a version**
+
+1. Put the new number in `src/update.blood`, `package.blood` and `extension/manifest.json`.
+2. Build and pack.
+3. Create a GitHub release tagged `v` plus the number, such as `v0.6.0`, and attach all three files from `dist`. Apps and extensions find it by themselves.
+
+**Where things are**
+
+| Folder | What is in it |
+|---|---|
+| `src` | The app, in Blood |
+| `src/native` | Small C parts for Windows features Blood does not cover |
+| `extension` | The Zen extension |
+| `scripts` | Packing and drawing the icon |
+| `tests` | Tests that run the real app and browser |
 
 ## Made by
 

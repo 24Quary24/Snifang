@@ -1,0 +1,181 @@
+/// Finds new versions on the project's GitHub page and puts them in place.
+namespace dm
+
+/// The app and the extension carry the same number. `scripts/pack.py` checks that.
+pub const VERSION: str = "0.6.0"
+const FEED: str = "https://api.github.com/repos/24Quary24/Snifang/releases/latest"
+const FILES: str = "https://github.com/24Quary24/Snifang/releases/download/"
+const MOST_BYTES: u64 = 200_000_000
+const CHECK_S: u64 = 3600
+
+@derive(std.Json, Eq, Show)
+pub struct Asset { pub name: str, pub browser_download_url: str, pub digest: Option<str> = .None }
+
+@derive(std.Json, Eq, Show)
+struct Release { tag_name: str, assets: Vec<Asset> }
+
+@derive(Eq, Show)
+pub struct Update { pub version: str, pub app: Asset, pub addon: Option<Asset> }
+
+/// What the window and the background check tell each other.
+pub struct News {
+    pub found: Option<Update> = .None
+    /// What the last check said, for the settings screen.
+    pub said: str = ""
+    pub problem: str = ""
+    /// The user asked to check, or to install.
+    pub check: bool = false
+    pub go: bool = false
+    pub busy: bool = false
+    /// The new program is in place, so this one should close and start it.
+    pub ready: bool = false
+}
+
+/// "v1.2.3" as numbers, or nothing when it is not a plain version.
+pub fn version_of(text: str) -> Option<Vec<u64>> {
+    let t = text.trim().clone()
+    if t.starts_with("v") { t = t[1..t.len()].clone() }
+    let out: Vec<u64> = []
+    for part in t.split(".") {
+        let n: Option<u64> = try std.num.parse_u64(part)
+        let .Some(x) = n else { return .None }
+        out.push(x)
+    }
+    if out.len() == 3 { .Some(out) } else { .None }
+}
+
+/// Whether `a` is a later version than `b`. Anything unreadable is not.
+pub fn newer(a: str, b: str) -> bool {
+    let x = version_of(a) ?? return false
+    let y = version_of(b) ?? return false
+    for i in 0..3u64 { if x[i] != y[i] { return x[i] > y[i] } }
+    false
+}
+
+fn checksum(a: Asset) -> Option<str> {
+    let d = std.text.ascii_lower_str(a.digest ?? "")
+    if d.starts_with("sha256:") && d.len() == 71 { .Some(d[7..71].clone()) } else { .None }
+}
+
+/// Reads GitHub's answer. Files from elsewhere, or without a checksum, are not accepted.
+pub fn read_release(text: str, files: str) -> Option<Update> {
+    let r = std.json.decode<Release>(text) ?? return .None
+    if !newer(r.tag_name, VERSION) { return .None }
+    let app: Option<Asset> = .None
+    let addon: Option<Asset> = .None
+    for a in r.assets {
+        if !a.browser_download_url.starts_with(files) || checksum(a).is_none() { continue }
+        if a.name == "snifang.exe" { app = .Some(a.clone()) }
+        if a.name == "snifang.xpi" { addon = .Some(a.clone()) }
+    }
+    let .Some(program) = app else { return .None }
+    let v = r.tag_name.clone()
+    if v.starts_with("v") { v = v[1..v.len()].clone() }
+    .Some(Update { version: v, app: program, addon })
+}
+
+fn fetch(session: u64, url: str, most: u64) -> Vec<u8> needs { WinHttp } fails { NetError } {
+    let r = get(session, url, [], "", "")?
+    defer r.close()
+    let out: Vec<u8> = []
+    let buf: Vec<u8> = Vec.filled(65536, 0)
+    loop {
+        let n = r.read_up_to(mut buf, 65536)?
+        if n == 0 { break }
+        if out.len() + n > most { fail .Short }
+        for i in 0..n { out.push(buf[i]) }
+    }
+    if r.length is .Some(want) { if want != out.len() { fail .Short } }
+    out
+}
+
+fn hex_sha256(bytes: [u8]) -> str {
+    let h = std.crypto.Sha256.new()
+    h.update(bytes)
+    let d = h.finish()
+    let out = std.bytes.Bytes.new()
+    for i in 0..32u64 {
+        out.push_byte(std.enc.hex_digit_lower((d[i] >> 4).to_u64()))
+        out.push_byte(std.enc.hex_digit_lower((d[i] & 15).to_u64()))
+    }
+    out.to_str() ?? ""
+}
+
+/// Downloads a file and stores it only if its checksum is right. Returns what went wrong.
+fn store(session: u64, a: Asset, path: str) -> Option<str> needs { WinHttp, std.sys.Fs } {
+    let bytes = fetch(session, a.browser_download_url, MOST_BYTES) catch { e => return .Some(e.text()) }
+    if hex_sha256(bytes) != (checksum(a) ?? "") { return .Some("the downloaded file is damaged") }
+    std.sys.Fs.write_atomic(path, bytes) catch { _ => return .Some("the folder of the app cannot be written to") }
+    .None
+}
+
+fn install(s: Settings, u: Update, exe: str) -> Option<str> needs { WinHttp, Native, std.sys.Fs } {
+    let session = open_session(s) catch { e => return .Some(e.text()) }
+    defer { let _ = WinHttp.close(session) }
+    let here = exe.replace("\\", "/")
+    if store(session, u.app, "$here.new") is .Some(why) { return .Some(why) }
+    if u.addon is .Some(a) {
+        let file = std.path.join(std.path.parent(here) ?? ".", "snifang.xpi")
+        if store(session, a, file) is .Some(why) { return .Some(why) }
+    }
+    let w = exe.replace("/", "\\")
+    // Windows lets a running program be renamed, but not replaced.
+    if Native.swap(std.sys.utf8_to_utf16_nul(w), std.sys.utf8_to_utf16_nul("$w.new"), std.sys.utf8_to_utf16_nul("$w.old")) != 1 { return .Some("the app could not be replaced") }
+    .None
+}
+
+fn look(s: Settings, feed: str, files: str) -> (Option<Update>, str) needs { WinHttp, Native } {
+    let session = open_session(s) catch { e => return (.None, "Could not check: ${e.text()}") }
+    defer { let _ = WinHttp.close(session) }
+    let got = try fetch(session, feed, 4_000_000)
+    match move got {
+        .Ok(bytes) => {
+            let text: Option<str> = try std.text.from_utf8(bytes)
+            let u = read_release(text ?? "", files)
+            let said = if u is .Some(x) { "Version ${x.version} is ready" } else { "You have the newest version" }
+            (u, said)
+        }
+        .Err(.Status { code, .. }) if code == 404 => (.None, "No version has been published yet")
+        .Err(e) => (.None, "Could not check: ${e.text()}")
+    }
+}
+
+/// Checks at the start and every hour, and installs when told to, until the app closes.
+pub fn watch_updates(board: std.sync.Mutex<Board>, news: std.sync.Mutex<News>, exe: str, fake: str)
+    needs { WinHttp, Native, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    // Tests name their own server in `fake`. They must never reach the real one.
+    let feed = if fake.is_empty() { FEED.clone() } else { "$fake/feed" }
+    let files = if fake.is_empty() { FILES.clone() } else { "$fake/" }
+    let off = !fake.is_empty() && !fake.starts_with("http://127.0.0.1:")
+    let next: u64 = 0
+    let ticks: u64 = 0
+    while !board.with({ b => b.quit }) {
+        // The program that was replaced may need a moment to close before it can be deleted.
+        if ticks < 50 { std.sys.Fs.remove("${exe.replace("\\", "/")}.old") ?? () }
+        ticks += 1
+        let (s, idle) = board.with { b =>
+            let busy = false
+            for j in b.jobs { if j.state == .Active || j.state == .Queued { busy = true } }
+            (b.settings.clone(), !busy)
+        }
+        let asked = news.with { mut n => let a = n.check; n.check = false; a }
+        if !off && (asked || (s.updates && now_s() >= next)) {
+            next = now_s() + CHECK_S
+            let (found, said) = look(s, feed, files)
+            news.with { mut n => n.said = said; if found is .Some(u) { n.found = .Some(u) } }
+        }
+        let job: Option<Update> = news.with { mut n =>
+            let go = n.go || (s.auto_update && idle && n.problem.is_empty())
+            n.go = false
+            if go && !n.ready && n.found.is_some() { n.busy = true; n.problem = ""; n.found.clone() } else { .None }
+        }
+        if job is .Some(u) {
+            let wrong = install(s, u, exe)
+            news.with { mut n =>
+                n.busy = false
+                if wrong is .Some(why) { n.problem = why } else { n.ready = true }
+            }
+        }
+        std.tasks.sleep(std.time.millis(200)) ?? ()
+    }
+}

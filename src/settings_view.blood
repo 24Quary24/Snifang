@@ -5,10 +5,10 @@ namespace dm
 pub enum Box1 { Folder, Limit, Host, Port, User, Pass, Site, SiteUser, SitePass, Hex }
 
 @derive(Copy, Eq)
-pub enum Flip { Sort, Unpack, DropArchive, Progress, Done }
+pub enum Flip { Sort, Unpack, DropArchive, Progress, Done, Updates, AutoUpdate, Autostart }
 
 @derive(Copy, Eq)
-pub enum Pick { Connections, AtOnce, Retries, Quality, Proxy }
+pub enum Pick { Connections, AtOnce, Retries, Quality, Proxy, Closing }
 
 const CONNECTIONS: [u64; 5] = [1, 4, 8, 16, 32]
 const AT_ONCE: [u64; 5] = [1, 2, 3, 5, 10]
@@ -66,6 +66,9 @@ pub fn Form.flip(mut f: Form, which: Flip) {
         .DropArchive => f.s.drop_archive = !f.s.drop_archive
         .Progress => f.s.progress = !f.s.progress
         .Done => f.s.done = !f.s.done
+        .Updates => f.s.updates = !f.s.updates
+        .AutoUpdate => f.s.auto_update = !f.s.auto_update
+        .Autostart => f.s.autostart = !f.s.autostart
     }
 }
 
@@ -80,6 +83,7 @@ pub fn Form.pick(mut f: Form, which: Pick, i: u64) {
         .AtOnce => f.s.at_once = AT_ONCE[i]
         .Retries => f.s.retries = RETRIES[i]
         .Quality => f.s.quality = match i { 0 => .Best, 1 => .P1080, 2 => .P720, _ => .Audio }
+        .Closing => f.s.closing = match i { 0 => .Ask, 1 => .Tray, _ => .Quit }
         .Proxy => f.s.proxy = match i { 0 => .System, 1 => .Direct, 2 => .Http, _ => .Socks }
     }
 }
@@ -166,7 +170,7 @@ fn box(mut v: ui.View<Msg>, key: str, label: str, f: ui.TextField, which: Box1) 
     }
 }
 
-pub fn draw_settings(f: Form, mut v: ui.View<Msg>) {
+pub fn draw_settings(f: Form, said: str, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(24.0) })
     let title = v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) })
@@ -193,6 +197,12 @@ pub fn draw_settings(f: Form, mut v: ui.View<Msg>) {
                 flip(mut v, a, "progress", "Show a small window for each download", s.progress, .Progress)
                 flip(mut v, a, "done", "Show a popup when a download finishes", s.done, .Done)
             }
+            v.col("running", ui.Box { gap: 12.0, style: card }) { mut v =>
+                v.text("t", "Starting and closing", part)
+                flip(mut v, a, "autostart", "Start with Windows, in the tray, so no download is missed", s.autostart, .Autostart)
+                let c: u64 = match s.closing { .Ask => 0, .Tray => 1, .Quit => 2 }
+                choice(mut v, a, "closing", "When I close the window", ["Ask me", "Go to the tray", "Quit"], c, .Closing)
+            }
             v.col("files", ui.Box { gap: 12.0, style: card }) { mut v =>
                 v.text("t", "Saving files", part)
                 v.row("where", ui.Box { gap: 8.0, align: .End }) { mut v =>
@@ -211,6 +221,16 @@ pub fn draw_settings(f: Form, mut v: ui.View<Msg>) {
                 let q: u64 = match s.quality { .Best => 0, .P1080 => 1, .P720 => 2, .Audio => 3 }
                 choice(mut v, a, "quality", "Video quality", ["Best", "1080p", "720p", "Audio only"], q, .Quality)
                 box(mut v, "limit", "Speed limit in KB per second (0 = none)", f.limit, .Limit)
+            }
+            v.col("updates", ui.Box { gap: 12.0, style: card }) { mut v =>
+                v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    v.text("t", "Updates", part)
+                    v.text("said", if said.is_empty() { "You have version $VERSION" } else { "You have version $VERSION  ·  $said" }, muted)
+                    v.space()
+                    press(mut v, "check", "Check now", .Plain, .CheckUpdates)
+                }
+                flip(mut v, a, "look", "Look for new versions every hour", s.updates, .Updates)
+                flip(mut v, a, "auto", "Install them automatically when nothing is downloading", s.auto_update, .AutoUpdate)
             }
             v.col("proxy", ui.Box { gap: 12.0, style: card }) { mut v =>
                 v.text("t", "Proxy", part)

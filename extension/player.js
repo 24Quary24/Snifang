@@ -6,7 +6,7 @@
   const DARK_OVER = "color-mix(in srgb, var(--a) 92%, black)";
   const PANEL = "#1b1b1e";
   const LINE = "1px solid #333339";
-  const DOWN = "M12 4v11M7 10.5l5 5 5-5M5 20h14";
+  const DOWN = "M9.8 3.4h4.4v6.4h4.2L12 16.2 5.6 9.8h4.2zM4.8 20.6h14.4";
   const CROSS = "M7 7l10 10M17 7L7 17";
   const DRAG_PX = 5;
   const site = location.hostname;
@@ -26,6 +26,7 @@
     const svg = document.createElementNS(ns, "svg");
     const p = document.createElementNS(ns, "path");
     for (const [k, v] of Object.entries({ viewBox: "0 0 24 24", width: size, height: size, fill: "none", stroke: "currentColor", "stroke-width": 2.2, "stroke-linecap": "round", "stroke-linejoin": "round" })) svg.setAttribute(k, v);
+    if (path === DOWN) svg.setAttribute("fill", "currentColor"); // the one solid picture
     p.setAttribute("d", path);
     svg.style.cssText = "display:block;flex:none;pointer-events:none";
     svg.append(p);
@@ -73,11 +74,11 @@
     const box = { display: "flex", width: "max-content", borderRadius: "3px", overflow: "hidden", boxShadow: "0 3px 14px rgba(0,0,0,.5)", touchAction: "none" };
     const side = { width: "38px", height: "40px", justifyContent: "center" };
     const large = make("div", box,
-      button("", { height: "40px", padding: "0 10px 0 14px", font: "600 14px system-ui, sans-serif" }, MAIN, OVER, () => grab([""]), icon(DOWN, 20), text),
+      button("", { height: "40px", padding: "0 10px 0 14px", font: "600 14px system-ui, sans-serif" }, MAIN, OVER, () => grab([""]), icon(DOWN, 21), text),
       button("Choose quality", side, MAIN, OVER, () => toggle(), icon("M6 9l6 6 6-6", 18)),
       button("Make this button small", side, DARK, DARK_OVER, () => resize(true), icon("M6 12h12", 18)),
       button("Hide on this page", side, DARK, DARK_OVER, () => hide(), icon(CROSS, 18)));
-    const small = make("div", box, button("Download this video. Drag to move.", { width: "40px", height: "40px", justifyContent: "center" }, MAIN, OVER, () => toggle(), icon(DOWN, 21)));
+    const small = make("div", box, button("Download this video. Drag to move.", { width: "40px", height: "40px", justifyContent: "center" }, MAIN, OVER, () => toggle(), icon(DOWN, 24)));
     const menu = make("div", { display: "none", flexDirection: "column", boxSizing: "border-box", width: "330px", overflowY: "auto", padding: "6px", borderRadius: "3px", background: PANEL, boxShadow: "0 6px 24px rgba(0,0,0,.6)", color: "#fff", font: "500 13.5px system-ui, sans-serif", scrollbarWidth: "thin", scrollbarColor: "#55555f transparent" });
     const stack = make("div", { display: "flex", flexDirection: "column", gap: "8px" }, large, small, menu);
     const host = make("div", { all: "initial", position: "fixed", zIndex: "2147483647", display: "none" });

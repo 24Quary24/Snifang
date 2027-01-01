@@ -160,7 +160,16 @@ pub fn title_bar(mut v: ui.View<Msg>, title: str, accent: u32) {
     let words = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_SEMIBOLD), color: rgb(0xf4f4f5) })
     v.row("titlebar", ui.Box { w: .Fill, h: .Fixed(BAR_H), gap: 9.0, align: .Center, style: back }) { mut v =>
         v.decorative()
-        v.row("logo", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: logo }) { mut v => symbol(mut v, "arrow.down.to.line", 11.0, ink(accent)) }
+        v.row("logo", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: logo }) { mut v =>
+            // The same bold arrow as in the browser. Windows' own icons come only in thin.
+            v.canvas_static("arrow", ui.Size { w: 20.0, h: 20.0 }) { mut c =>
+                let st = ui.canvas.StrokeStyle { width: 2.0, ink: ui.Color.from_rgb(ink(accent), 1.0), caps: ui.CAP_ROUND }
+                let solid = ui.Color.from_rgb(ink(accent), 1.0)
+                c.line(ui.canvas.Pt.new(10.0, 4.5), ui.canvas.Pt.new(10.0, 9.5), ui.canvas.StrokeStyle { width: 3.4, ink: solid, caps: ui.CAP_ROUND })
+                c.tri_solid(ui.canvas.Pt.new(5.2, 8.2), ui.canvas.Pt.new(14.8, 8.2), ui.canvas.Pt.new(10.0, 13.2), solid, 0)
+                c.line(ui.canvas.Pt.new(5.5, 15.8), ui.canvas.Pt.new(14.5, 15.8), st)
+            }
+        }
         v.text("title", title, words)
     }
 }

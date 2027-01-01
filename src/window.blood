@@ -18,6 +18,9 @@ pub enum Msg {
     CloseCard(u64)
     Details(u64)
     Quit
+    CloseTo(Closing)
+    CloseBack
+    Remember
     Unpack(u64)
     ClearDone
     Settings
@@ -28,6 +31,8 @@ pub enum Msg {
     Flipped(Flip)
     Picked(Pick, u64)
     AddLogin
+    CheckUpdates
+    InstallUpdate
     DropLogin(u64)
     Filter(Filter)
 }
@@ -59,6 +64,16 @@ pub struct Screen {
     /// The page of the first-run setup, from 1; 0 when it is done.
     pub welcome: u64 = 0
     pub cards: Vec<Card> = []
+    /// The close question is open, and its switch.
+    pub asking: bool = false
+    pub remember: bool = false
+    /// The window is hidden and only the tray icon shows.
+    pub in_tray: bool = false
+    pub raise: bool = false
+    pub update: Option<Update> = .None
+    pub updating: bool = false
+    pub update_problem: str = ""
+    pub update_said: str = ""
     pub links: Vec<Link> = []
     pub parts: Vec<Parts> = []
     pub loaded: bool = false
@@ -252,20 +267,39 @@ fn Screen.use_settings(mut s: Screen, now: Settings) {
     s.done = now.done
 }
 
-pub fn run_window(exe: str) -> u8
+/// Saves settings and sets up starting with Windows to match.
+fn keep_settings(board: std.sync.Mutex<Board>, new: Settings, exe: str) -> bool needs { Native, std.sys.Fs, std.sys.Env } {
+    if !save_settings(new) { return false }
+    let before = board.with { mut b => let was = b.settings.autostart; b.settings = new.clone(); was }
+    if before == new.autostart { return true }
+    Native.autostart(std.sys.utf8_to_utf16_nul(exe.replace("/", "\\")), if new.autostart { 1 } else { 0 }) == 1
+}
+
+/// Runs until the app quits. Returns something when a new version is in place and should be
+/// started, and whether it should start in the tray.
+pub fn run_window(exe: str, in_tray: bool) -> Option<bool>
     needs { WinHttp, Native, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.tasks.Tasks, ui.WindowHost, ui.desktop.Host } {
     let file = std.path.join(app_dir(), "downloads.json")
     let board = std.sync.Mutex.new(load_board(file))
     let tar = std.path.join(std.sys.Env.var("SystemRoot") ?? "C:/Windows", "System32/tar.exe")
+    let news = std.sync.Mutex.new(News {})
+    // Tests must not touch the real browser link or put windows on the screen.
+    let fake = std.sys.Env.var("SNIFANG_TEST") ?? ""
+    let hidden = !fake.is_empty()
+    let was_hidden = false
     scope {
+        let scout = fork { watch_updates(board, news, exe, fake) }
         let crew = fork { std.tasks.for_n_unordered(MOST_AT_ONCE, MOST_AT_ONCE, { _w => work(board, tar) }) }
         let s = Screen {}
-        // Tests must not touch the real browser link or put windows on the screen.
-        let hidden = !(std.sys.Env.var("SNIFANG_TEST") ?? "").is_empty()
+        let tray = Native.tray_start() == 1
+        defer Native.tray_stop()
         if !hidden { let _ = connect_browsers(exe) }
         let start = board.with { b => b.settings.clone() }
         s.use_settings(start)
         if !start.welcomed { s.welcome = 1; s.form = Form.of(start) }
+        s.in_tray = in_tray && tray && start.welcomed
+        // The program may have been moved since.
+        if start.autostart { let _ = Native.autostart(std.sys.utf8_to_utf16_nul(exe.replace("/", "\\")), 1) }
         let ticks: u64 = 0
         let _ = Native.front()
         let last = std.time.Timer.start()
@@ -273,7 +307,7 @@ pub fn run_window(exe: str) -> u8
         defer r.close()
         while r.next(mut s,
             { s, mut sh =>
-                sh.window_with(.Main, "Snifang", ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: 980.0, h: 690.0 }, min: .Some(ui.Size { w: 760.0, h: 480.0 }), toolbar: .Unified {} } })
+                sh.window_with(.Main, "Snifang", ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: 980.0, h: 690.0 }, min: .Some(ui.Size { w: 760.0, h: 480.0 }), visible: !s.in_tray, toolbar: .Unified {} } })
                 sh.on_close(.Quit)
                 for c in s.cards {
                     for r in s.rows {
@@ -288,7 +322,13 @@ pub fn run_window(exe: str) -> u8
             { id, s, mut v =>
                 v.col("window", ui.Box { h: .Fill }) { mut v =>
                     match id {
-                        .Main => { title_bar(mut v, "Snifang", s.accent); draw_main(s, mut v) }
+                        .Main => {
+                            title_bar(mut v, "Snifang", s.accent)
+                            v.stack("body", ui.Box { h: .Fill }) { mut v =>
+                                v.col("under", ui.Box { h: .Fill }) { mut v => draw_main(s, mut v) }
+                                if s.asking { draw_close(s, mut v) }
+                            }
+                        }
                         .Card(n) => { title_bar(mut v, s.card_heading(n), s.accent); draw_card(s, n, mut v) }
                     }
                 }
@@ -304,7 +344,23 @@ pub fn run_window(exe: str) -> u8
                         last = std.time.Timer.start()
                         save_if_changed(board, file)
                         empty_trash(board)
+                        let ready = news.with { n =>
+                            s.update = n.found.clone()
+                            s.updating = n.busy || n.ready
+                            s.update_problem = n.problem.clone()
+                            s.update_said = n.said.clone()
+                            n.ready
+                        }
+                        if ready { cmds.quit() }
+                        match Native.tray_asked() {
+                            1 => { s.in_tray = false; s.raise = true }
+                            2 => cmds.quit()
+                            _ => ()
+                        }
+                        if s.raise && !hidden { s.raise = Native.raise(std.sys.utf8_to_utf16_nul("Snifang")) != 1 }
                     }
+                    .CheckUpdates => news.with { mut n => n.check = true; n.said = "Checking…" }
+                    .InstallUpdate => news.with { mut n => n.go = true }
                     .Link(c) => { let _ = s.link.apply_change(c) }
                     .Add(media) => {
                         let url = s.link.value.trim().clone()
@@ -340,8 +396,7 @@ pub fn run_window(exe: str) -> u8
                     .Save => {
                         match s.form.finish() {
                             .Ok(new) => {
-                                if save_settings(new) {
-                                    board.with { mut b => b.settings = new.clone() }
+                                if keep_settings(board, new, exe) {
                                     s.use_settings(new)
                                     s.editing = false
                                     s.note = "Settings saved"
@@ -357,8 +412,7 @@ pub fn run_window(exe: str) -> u8
                             s.form.s.welcomed = true
                             match s.form.finish() {
                                 .Ok(new) => {
-                                    if save_settings(new) {
-                                        board.with { mut b => b.settings = new.clone() }
+                                    if keep_settings(board, new, exe) {
                                         s.use_settings(new)
                                         s.welcome = 0
                                     } else { s.form.note = "Could not save the settings" }
@@ -373,7 +427,7 @@ pub fn run_window(exe: str) -> u8
                     }
                     .Open(id) => {
                         for row in s.rows {
-                            if row.job.id == id && Native.open_file(std.sys.utf8_to_utf16_nul(row.job.path.replace("/", "\\"))) != 1 { s.note = "That file could not be opened" }
+                            if row.job.id == id && Native.open_file(std.sys.utf8_to_utf16_nul(row.job.path.replace("/", "\\")), std.sys.utf8_to_utf16_nul("")) != 1 { s.note = "That file could not be opened" }
                         }
                         s.close_card(id)
                     }
@@ -384,7 +438,26 @@ pub fn run_window(exe: str) -> u8
                             if s.cards[i].id == id { s.cards[i].details = !s.cards[i].details; s.resize.push(id) }
                         }
                     }
-                    .Quit => cmds.quit()
+                    .Quit => {
+                        let how = board.with { b => b.settings.closing }
+                        match how {
+                            .Quit => cmds.quit()
+                            .Tray if tray => s.in_tray = true
+                            _ => if tray { s.asking = true; s.remember = false } else { cmds.quit() }
+                        }
+                    }
+                    .CloseBack => s.asking = false
+                    .Remember => s.remember = !s.remember
+                    .CloseTo(how) => {
+                        s.asking = false
+                        if s.remember {
+                            let new = board.with { b => b.settings.clone() }
+                            new.closing = how
+                            s.form.s.closing = how
+                            let _ = keep_settings(board, new, exe)
+                        }
+                        if how == .Tray { s.in_tray = true } else { cmds.quit() }
+                    }
                 }
             },
         ) {
@@ -400,12 +473,14 @@ pub fn run_window(exe: str) -> u8
             }
             s.resize = move later
         }
+        was_hidden = s.in_tray
         board.with { mut b => b.quit = true }
         let _ = std.tasks.Task.join(move crew)
+        let _ = std.tasks.Task.join(move scout)
     }
     board.with { mut b => b.dirty = true }
     save_if_changed(board, file)
     empty_trash(board)
     let _ = std.sync.Mutex.into_inner(move board)
-    0
+    if std.sync.Mutex.into_inner(move news).ready { .Some(was_hidden) } else { .None }
 }

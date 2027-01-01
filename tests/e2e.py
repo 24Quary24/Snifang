@@ -5,6 +5,7 @@ Usage: python -I tests/e2e.py build/dm.exe
 import base64
 import concurrent.futures
 import contextlib
+import ctypes
 import hashlib
 import http.server
 import json
@@ -22,6 +23,7 @@ import sys
 import tempfile
 import threading
 import time
+import winreg
 import zipfile
 import io
 
@@ -123,6 +125,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path.startswith("/login"):
             if self.headers.get("Authorization") != "Basic " + base64.b64encode(b"jo:pw").decode():
                 return self.reply(401, {}, b"no")
+        if path.endswith("/feed"):
+            # The new version is offered once, so the updated app does not update again.
+            kind = path.split("/")[1]
+            base = f"http://127.0.0.1:{self.server.server_port}/{kind}/"
+            wrong = {"snifang.exe": b"damaged"} if kind == "damaged" else {}
+            files = {"snifang.exe": self.server.fresh, "snifang.xpi": b"new extension"}
+            assets = [{"name": k, "browser_download_url": base + k, "digest": "sha256:" + hashlib.sha256(wrong.get(k, v)).hexdigest()} for k, v in files.items()]
+            return self.reply(200 if n == 1 else 404, {}, json.dumps({"tag_name": "v99.0.0", "assets": assets}).encode())
+        if path.endswith("/snifang.exe"):
+            return self.reply(200, {}, self.server.fresh)
+        if path.endswith("/snifang.xpi"):
+            return self.reply(200, {}, b"new extension")
         if path.startswith("/tools.zip"):
             return self.reply(200, {"Content-Type": "application/zip"}, ZIP)
         if path.startswith("/missing"):
@@ -195,6 +209,7 @@ class Server(http.server.ThreadingHTTPServer):
 def main():
     exe = str(pathlib.Path(sys.argv[1]).resolve())
     server = Server(("127.0.0.1", 0), Handler)
+    server.fresh = pathlib.Path(exe).read_bytes() + b"new version"
     threading.Thread(target=server.serve_forever, daemon=True).start()
     proxy = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Proxy)
     proxy.daemon_threads = True
@@ -307,23 +322,25 @@ def main():
         assert digest(only(folder)) == hashlib.sha256(DATA[::-1]).hexdigest(), "mixed two versions"
 
     @contextlib.contextmanager
-    def app(name, **settings):
+    def app(name, program=exe, feed="1", **settings):
         """Runs the window with its own settings. Gives a way to send it links, and its download folder."""
         home = root / name
         (home / "Snifang").mkdir(parents=True)
         (home / "Snifang" / "settings.json").write_text(json.dumps(settings))
-        env = {**os.environ, "LOCALAPPDATA": str(home), "USERPROFILE": str(home), "SNIFANG_TEST": "1"}
+        env = {**os.environ, "LOCALAPPDATA": str(home), "USERPROFILE": str(home), "SNIFANG_TEST": feed}
 
         def send(path, caller="snifang@snifang.app", url=None, headers=()):
             raw = json.dumps({"url": url or base + path, "headers": list(headers), "media": False, "name": ""}).encode()
             p = subprocess.run([exe, "host.json", caller], input=struct.pack("<I", len(raw)) + raw, capture_output=True, env=env, timeout=30)
             return json.loads(p.stdout[4:]) if p.stdout else None
 
-        window = subprocess.Popen([exe], env=env, startupinfo=HIDDEN)
+        window = subprocess.Popen([str(program)], env=env, startupinfo=HIDDEN)
+        send.window = window
         try:
             wait_for(lambda: (home / "Snifang" / ".window.lock.lock").exists(), "window start")
             time.sleep(0.5)
-            assert window.poll() is None, f"window exited with {window.returncode}"
+            # An update may replace the window this early.
+            assert program != exe or window.poll() is None, f"window exited with {window.returncode}"
             yield send, home / "Downloads" / "Snifang", env
         finally:
             window.kill()
@@ -331,9 +348,10 @@ def main():
 
     def wait_for(check, what, seconds=25):
         deadline = time.time() + seconds
-        while not check():
+        while not (got := check()):
             assert time.time() < deadline, f"timed out: {what}"
             time.sleep(0.1)
+        return got
 
     def browser():
         with app("browser") as (send, folder, env):
@@ -349,11 +367,73 @@ def main():
 
     def hello():
         with app("hello", accent=0x0F766E) as (_send, _folder, env):
-            raw = b'{"hello":true}'
+            raw = b'{"hello":true,"version":"0.5.9"}'
             p = subprocess.run([exe, "host.json", "snifang@snifang.app"], input=struct.pack("<I", len(raw)) + raw, capture_output=True, env=env, timeout=10)
-            assert json.loads(p.stdout[4:]) == {"ok": True, "accent": "#0f766e"}, p.stdout
-            seen = int((pathlib.Path(env["LOCALAPPDATA"]) / "Snifang" / "browser.seen").read_text())
-            assert abs(seen - time.time()) < 20, seen
+            assert json.loads(p.stdout[4:]) .items() >= {"ok": True, "accent": "#0f766e"}.items(), p.stdout
+            assert re.fullmatch(r"\d+\.\d+\.\d+", json.loads(p.stdout[4:])["version"]), p.stdout
+            seen, version = (pathlib.Path(env["LOCALAPPDATA"]) / "Snifang" / "browser.seen").read_text().split()
+            assert abs(int(seen) - time.time()) < 20 and version == "0.5.9", (seen, version)
+
+    def running(program):
+        """Process ids of a program, by its full path."""
+        query = f"Get-CimInstance Win32_Process -Filter \"Name='{program.name}'\" | ? ExecutablePath -eq '{program}' | % ProcessId"
+        return [int(x) for x in subprocess.run(["powershell", "-NoProfile", "-Command", query], capture_output=True, text=True, timeout=30).stdout.split()]
+
+    def updated(kind):
+        place = root / ("place " + kind)
+        place.mkdir()
+        program = place / f"snifang-{kind}.exe"
+        shutil.copy2(exe, program)
+        before = program.read_bytes()
+        try:
+            with app(kind, program=program, feed=f"{base}/{kind}", auto_update=True):
+                if kind == "damaged":
+                    wait_for(lambda: HITS.get("/damaged/snifang.exe"), "download of the update")
+                    time.sleep(2)
+                    assert program.read_bytes() == before and running(program), "a damaged update was used"
+                    assert HITS["/damaged/snifang.exe"] == 1, "keeps downloading a damaged update"
+                    return
+                wait_for(lambda: program.exists() and program.read_bytes() == server.fresh, "new program in place")
+                assert (place / "snifang.xpi").read_bytes() == b"new extension"
+                wait_for(lambda: HITS.get(f"/{kind}/feed", 0) > 1, "start of the new version")
+                wait_for(lambda: sorted(x.name for x in place.iterdir()) == [program.name, "snifang.xpi"], "cleaning up")
+                assert len(running(program)) == 1, running(program)
+        finally:
+            for pid in running(program):
+                subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)
+
+    def in_tray():
+        run_key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_ALL_ACCESS)
+        user = ctypes.windll.user32
+        user.FindWindowExW.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p]
+        user.FindWindowExW.restype = ctypes.c_void_p
+
+        def window_of(pid, kind, title):
+            w = None
+            while w := user.FindWindowExW(None, w, kind, title):
+                owner = ctypes.c_ulong()
+                user.GetWindowThreadProcessId(ctypes.c_void_p(w), ctypes.byref(owner))
+                if owner.value == pid:
+                    return ctypes.c_void_p(w)
+
+        try:
+            with app("tray", closing="Tray", autostart=True) as (send, folder, _):
+                pid = send.window.pid
+                start = winreg.QueryValueEx(run_key, "Snifang test")[0]
+                assert start == f'"{exe}" --tray', start
+                user.PostMessageW(wait_for(lambda: window_of(pid, None, "Snifang"), "main window"), 0x10, 0, 0)  # WM_CLOSE
+                time.sleep(1)
+                assert send.window.poll() is None, "closing ended the app instead of hiding it"
+                assert send("/tray.bin")["ok"]
+                wait_for((folder / "tray.bin").exists, "download while hidden")
+                user.PostMessageW(window_of(pid, "SnifangTray", None), 0x8003, 0, 0)  # Quit in the tray menu
+                assert send.window.wait(10) == 0
+            with app("quits", closing="Quit") as (send, _, _env):
+                user.PostMessageW(wait_for(lambda: window_of(send.window.pid, None, "Snifang"), "main window"), 0x10, 0, 0)
+                assert send.window.wait(10) == 0
+        finally:
+            with contextlib.suppress(OSError):
+                winreg.DeleteValue(run_key, "Snifang test")
 
     def secrets_on_disk():
         with app("sealed", limit_kb=2000) as (send, folder, env):
@@ -394,6 +474,9 @@ def main():
     tests = {
         "browser to window to file": browser,
         "the browser says hello and gets the color": hello,
+        "updates itself and starts again": lambda: updated("good"),
+        "damaged update is refused": lambda: updated("damaged"),
+        "closes to the tray, starts with Windows": in_tray,
         "cookies encrypted, speed limited": secrets_on_disk,
         "SOCKS5 proxy with password": lambda: proxied("Socks", "socks"),
         "HTTP proxy with password": lambda: proxied("Http", "http"),

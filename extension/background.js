@@ -13,6 +13,8 @@ const tabs = new Map(); // tabId -> Map(key -> item)
 const recent = new Map(); // address -> time, so one click is not taken twice
 const declined = new Map(); // address -> time, so the browser is then left alone
 const HELLO_MS = 120000;
+const { version } = browser.runtime.getManifest();
+let checkedFor = "";
 const settings = { takeover: true, endings: DEFAULT_ENDINGS, skip: [] };
 
 browser.storage.local.get(settings).then((s) => Object.assign(settings, s));
@@ -27,17 +29,23 @@ function heard(reply) {
     browser.browserAction.setBadgeBackgroundColor({ color: now.accent });
     browser.browserAction.setBadgeTextColor({ color: ink(now.accent) });
   }
+  // The app knows a newer version than this one, so look for the matching extension right away.
+  if (reply && reply.version && reply.version !== version && reply.version !== checkedFor) {
+    checkedFor = reply.version;
+    browser.runtime.requestUpdateCheck?.().catch(() => {});
+  }
   browser.storage.local.set(now);
   return connected;
 }
 
 /** Tells the app that the browser is here. Keeps trying, so nothing ever has to be connected by hand. */
-const hello = () => browser.runtime.sendNativeMessage(HOST, { hello: true }).then(heard, () => heard(null));
+const hello = () => browser.runtime.sendNativeMessage(HOST, { hello: true, version }).then(heard, () => heard(null));
 async function greet() {
   setTimeout(greet, (await hello()) ? HELLO_MS : 10000);
 }
 browser.browserAction.setBadgeBackgroundColor({ color: "#7c3aed" });
 greet();
+browser.runtime.onUpdateAvailable.addListener(() => browser.runtime.reload());
 browser.runtime.onInstalled.addListener((d) => { if (d.reason === "install") browser.tabs.create({ url: "welcome.html" }); });
 
 function add(tabId, item) {
@@ -60,7 +68,7 @@ function badge(tabId) {
 
 async function send(item) {
   const reply = await browser.runtime.sendNativeMessage(HOST, {
-    url: item.url, headers: item.headers || [], media: !!item.media || item.kind === "stream", name: item.name || "", ...(item.quality ? { quality: item.quality } : {}),
+    version, url: item.url, headers: item.headers || [], media: !!item.media || item.kind === "stream", name: item.name || "", ...(item.quality ? { quality: item.quality } : {}),
   });
   heard(reply);
   if (!reply || !reply.ok) throw new Error((reply && reply.error) || "the app did not accept the download");
@@ -242,7 +250,7 @@ async function formats(m, sender) {
   let known = lists.get(url);
   if (!known || Date.now() - known.time > 600000) {
     const headers = stream ? stream.headers : await headersFor(page, sender.tab.url, sender.tab.cookieStoreId);
-    known = { time: Date.now(), work: browser.runtime.sendNativeMessage(HOST, { formats: true, url, headers }).then((r) => r.formats, () => null) };
+    known = { time: Date.now(), work: browser.runtime.sendNativeMessage(HOST, { formats: true, version, url, headers }).then((r) => r.formats, () => null) };
     lists.set(url, known);
     if (lists.size > 50) lists.delete(lists.keys().next().value);
   }

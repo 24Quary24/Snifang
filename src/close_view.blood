@@ -1,0 +1,29 @@
+/// The question when the window is closed.
+namespace dm
+
+pub fn draw_close(s: Screen, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.6)), pad: ui.Insets.zero(), fade_enter: true })
+    let card = v.style(ui.Style { bg: rgb(0x1d1d22), radius: ROUND, border_w: 1.0, border: rgb(0x3a3a43), pad: ui.Insets.all(22.0), fade_enter: true, enter_dy: 8.0 })
+    let title = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD) })
+    let muted = v.style(ui.Style { font: ui.Font.sized(13.5, ui.FACE_REGULAR), color: .Some(t.muted) })
+    let active: u64 = 0
+    for r in s.rows { if r.job.state == .Active { active += 1 } }
+    // Covers the window, so nothing behind can be pressed. Pressing it goes back.
+    v.button_box("shade", "", .Fill, .Fill, shade, .CloseBack)
+    v.describe_label("Back")
+    v.row("middle", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.col("ask", ui.Box { w: .Fixed(430.0), gap: 14.0, style: card }) { mut v =>
+            v.text("title", "Keep Snifang running?", title)
+            v.text("why", "In the tray, next to the clock, it keeps downloading and catches new downloads from your browser.", muted)
+            if active > 0 { v.text("busy", if active == 1 { "1 download is running. Quitting pauses it until next time." } else { "$active downloads are running. Quitting pauses them until next time." }, muted) }
+            v.col("keep", ui.Box { w: .Fill }) { mut v => toggle(mut v, s.accent, "switch", "Remember my choice", s.remember, .Remember) }
+            v.row("act", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                press(mut v, "back", "Cancel", .Bare, .CloseBack)
+                v.space()
+                press(mut v, "quit", "Quit", .Plain, .CloseTo(.Quit))
+                press(mut v, "tray", "Minimize to tray", .Main(s.accent), .CloseTo(.Tray))
+            }
+        }
+    }
+}
