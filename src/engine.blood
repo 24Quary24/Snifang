@@ -22,6 +22,7 @@ pub shareable extern service Native {
     fn prepare() -> i32 = "snifang_prepare"
     fn seal(@ptr text: [u8], len: u32, @ptr mut out: [u8], cap: u32, open: i32) -> u32 = "snifang_seal"
     fn register(@ptr key: [u16], @ptr value: [u16]) -> i32 = "snifang_register"
+    fn write_addon(@ptr folder: [u16]) -> i32 = "snifang_write_addon"
     fn open_file(@ptr path: [u16], @ptr args: [u16]) -> i32 = "snifang_open"
     fn tray_start() -> i32 = "snifang_tray_start"
     fn tray_stop() -> () = "snifang_tray_stop"

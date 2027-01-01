@@ -12,7 +12,8 @@ pub enum Msg {
     Guide
     Step(u64)
     Color(u32)
-    ShowAddon
+    /// Whether it is the one for Chromium browsers.
+    ShowAddon(bool)
     Open(u64)
     ShowCard(u64)
     CloseCard(u64)
@@ -220,7 +221,8 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
         let s = Screen {}
         let tray = Native.tray_start() == 1
         defer Native.tray_stop()
-        if !hidden { let _ = connect_browsers(exe) }
+        if !hidden { connect_browsers(exe) }
+        let _ = write_chromium()
         let _ = Native.run_self(std.sys.utf8_to_utf16_nul("--watch ${Native.own_id()} $again"))
         if again == 0 && board.with({ b => b.settings.after }) != .Nothing { choose_after(board, .Nothing) }
         let start = board.with { b => b.settings.clone() }
@@ -420,9 +422,10 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
                             }
                         }
                     }
-                    .ShowAddon => {
-                        let file = std.path.join(std.path.parent(exe.replace("\\", "/")) ?? ".", "snifang.xpi")
-                        ui.desktop.reveal_file(file.replace("/", "\\")) catch { _ => s.form.note = "snifang.xpi is not next to the app. Download it from the Snifang page." }
+                    .ShowAddon(chromium) => {
+                        let why = if chromium { "The folder could not be made" } else { "snifang.xpi is not next to the app. Download it from the Snifang page." }
+                        let file = if chromium { chromium_dir() } else { std.path.join(std.path.parent(exe.replace("\\", "/")) ?? ".", "snifang.xpi") }
+                        ui.desktop.reveal_file(file.replace("/", "\\")) catch { _ => s.form.note = why }
                     }
                     .Open(id) => {
                         for row in s.rows {

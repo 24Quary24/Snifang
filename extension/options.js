@@ -1,4 +1,4 @@
-import { dress } from "./look.js";
+import { dress, shape } from "./look.js";
 import { DEFAULT_ENDINGS } from "./classify.js";
 
 const $ = (id) => document.getElementById(id);
@@ -9,6 +9,7 @@ $("takeover").checked = s.takeover;
 $("button").checked = s.button;
 $("small").checked = s.small;
 dress($("link"));
+shape($("shape"));
 $("endings").value = s.endings.join(" ");
 $("skip").value = s.skip.join("\n");
 $("reset").addEventListener("click", () => { $("endings").value = DEFAULT_ENDINGS.join(" "); });

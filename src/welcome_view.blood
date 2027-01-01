@@ -51,12 +51,17 @@ pub fn draw_welcome(s: Screen, mut v: ui.View<Msg>) {
                 }
             } else if n == 2 {
                 v.col("state", ui.Box { style: card }) { mut v => browser_row(s.browser, "Waiting for the extension…", mut v) }
-                v.col("how", ui.Box { gap: 18.0, style: card }) { mut v =>
-                    line(mut v, "one", "folder", a, "1. Find the file", "The button below shows snifang.xpi, the extension for Firefox browsers.")
-                    line(mut v, "two", "square.and.arrow.down", a, "2. Install it", "Open about:addons, click the gear, then Install Add-on From File.")
-                    line(mut v, "three", "checkmark.circle", a, "3. Done", "The line above turns green by itself. There is nothing to connect.")
-                    v.row("file", ui.Box {}) { mut v => press(mut v, "show", "Show the extension file", .Plain, .ShowAddon) }
+                v.col("firefox", ui.Box { gap: 10.0, style: card }) { mut v =>
+                    v.text("t", "Firefox, Zen and others based on Firefox", strong)
+                    v.text("how", "Open about:addons, click the gear, choose Install Add-on From File and pick snifang.xpi.", muted)
+                    v.row("file", ui.Box {}) { mut v => press(mut v, "show", "Show the extension file", .Plain, .ShowAddon(false)) }
                 }
+                v.col("chromium", ui.Box { gap: 10.0, style: card }) { mut v =>
+                    v.text("t", "Chrome, Edge, Brave, Opera and Vivaldi", strong)
+                    v.text("how", "Open chrome://extensions, turn on Developer mode, and drag the chrome-extension folder onto that page. Leave the folder where it is.", muted)
+                    v.row("file", ui.Box {}) { mut v => press(mut v, "show", "Show the extension folder", .Plain, .ShowAddon(true)) }
+                }
+                v.text("after", "The line at the top turns green by itself. There is nothing to connect.", muted)
             } else {
                 v.col("how", ui.Box { gap: 20.0, style: card }) { mut v =>
                     line(mut v, "files", "arrow.down", a, "Download as usual", "Click any download in your browser and Snifang takes it over.")

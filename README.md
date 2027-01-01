@@ -1,9 +1,10 @@
 <p align="center"><img src="assets/icon.png" width="128" alt="Snifang icon"></p>
 <h1 align="center">Snifang</h1>
-<p align="center">A fast, modern download manager for Windows that also finds the video and audio pages try to hide.<br>Written in <a href="https://github.com/anomalyco/blood">Blood</a>, with an extension for Firefox browsers.</p>
+<p align="center">A fast, modern download manager for Windows that also finds the video and audio pages try to hide.<br>Written in <a href="https://github.com/anomalyco/blood">Blood</a>, with extensions for Firefox and Chromium browsers.</p>
 
 <p align="center">
   <a href="https://www.firefox.com"><img src="https://img.shields.io/badge/Firefox-FF7139?style=flat-square&logo=firefoxbrowser&logoColor=white" alt="Works with Firefox"></a>
+  <a href="#install"><img src="https://img.shields.io/badge/Chrome,_Edge_%26_Brave-4285F4?style=flat-square&logo=googlechrome&logoColor=white" alt="Works with Chrome, Edge and Brave"></a>
   <a href="#install"><img src="https://img.shields.io/badge/Windows_10_%26_11-64--bit-0078D4?style=flat-square" alt="64-bit Windows 10 and 11"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-7C3AED?style=flat-square" alt="MIT license"></a>
 </p>
@@ -22,14 +23,14 @@
 - **Stays out of the way.** Downloading, video joining and unpacking all run at low priority.
 
 ### Videos and hidden media
-- **A button on every player**, including YouTube. It lists the qualities, with codec, bitrate and size when the site gives them. Drag it where you like, and each site remembers its place. It hides in fullscreen.
+- **A button on every player**, including YouTube. It lists the qualities, with codec, bitrate and size when the site gives them. Drag it where you like, and each site remembers its place. Two sliders set its size and how round it is. It hides in fullscreen.
 - **Keeps yt-dlp up to date.** Snifang has its own copy, checks for a new one every six hours and verifies its checksum. Video sites change often, so this matters.
 - **Finds disguised media.** The extension reads the first bytes of what a page loads, so a video playlist named `.txt` or `.png` is still recognised. It also cleans videos that have pictures glued between their pieces.
 
 <p align="center"><img src="assets/player.png" width="400" alt="The button on a video with its list of qualities"></p>
 
 ### With your browser
-- **Takes over downloads from Firefox** and browsers based on it, such as Zen, using the same cookies and headers, so file hosts you are signed in to work. It first checks that it can get the file. If it can't, the browser carries on with the download.
+- **Takes over downloads** from Firefox, Zen, Chrome, Edge, Brave and others based on them, using the same cookies and headers, so file hosts you are signed in to work. It first checks that it can get the file. If it can't, the browser carries on with the download.
 - **Connects by itself.** The app shows a green **Browser connected** when the extension is there.
 
 ### The app
@@ -45,8 +46,10 @@
 ## Install
 
 You need:
-- 64-bit Windows 10 (version 1803, build 17134 or later) or Windows 11
-- [Firefox](https://www.firefox.com) or a browser based on it, version 140 or newer. Tested with Firefox 161 and [Zen](https://zen-browser.app)
+- 64-bit Windows 10 (version 1803, build 17134 or later) or Windows 11. Older 64-bit processors are fine
+- one of these browsers:
+  - [Firefox](https://www.firefox.com) 140 or newer, or one based on it. Tested with Firefox 161 and [Zen](https://zen-browser.app)
+  - Chrome, Edge, Brave or another Chromium browser, version 120 or newer. Opera and Vivaldi should work too, but are not tested
 - for videos, [ffmpeg](https://ffmpeg.org) on your `PATH`, and [Node.js](https://nodejs.org) for YouTube. Snifang installs [yt-dlp](https://github.com/yt-dlp/yt-dlp) by itself
 
 **The app**
@@ -57,13 +60,22 @@ Get it from the [latest release](https://github.com/24Quary24/Snifang/releases/l
 
 Both keep themselves up to date. A short setup lets you pick a color and a folder.
 
-**The extension**
+**The extension for Firefox browsers**
 
 It is signed by Mozilla, so it installs in Firefox and browsers based on it.
 1. Open `about:addons`, click the gear, choose **Install Add-on From File** and pick `snifang.xpi`. The setup in the app has a button that shows the file.
 2. Confirm. The app shows a green **Browser connected** by itself.
 
 Snifang is also on its way to [Mozilla's add-on catalog](https://addons.mozilla.org/en-US/firefox/addon/snifang/). It is waiting for approval, so that page may not be available yet. Until then, use the file above.
+
+**The extension for Chrome, Edge, Brave and other Chromium browsers**
+
+The app brings it along.
+1. In the app, click **Add to your browser** (or **Browser connected**) and then **Show the extension folder**.
+2. Open `chrome://extensions` and turn on **Developer mode**.
+3. Drag the `chrome-extension` folder onto that page and leave the folder where it is.
+
+When the app updates, it updates that folder and the browser loads the new version by itself.
 
 If you move the app later, start it once from its new place.
 
@@ -90,14 +102,14 @@ If you move the app later, start it once from its new place.
 | **Proxy** | Windows' own, none, HTTP or SOCKS5, with a password |
 | **Site logins** | Names and passwords for sites that ask for them |
 
-The extension has its own settings for the file endings it takes over, the sites it leaves alone and the button on videos.
+The extension has its own settings for the sites it leaves alone, the button on videos with its size and shape, and, in Firefox, the file endings it takes over.
 
 <p align="center"><img src="assets/settings.png" width="760" alt="The settings screen"></p>
 
 ## Problems
 
 - **`VCRUNTIME140.dll` is missing:** use the installer, which brings it, or install Microsoft's [Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe).
-- **"Update the extension":** the one in your browser is older than the app. Install the `snifang.xpi` that is next to the app.
+- **"Update the extension":** the one in your browser is older than the app. In Firefox, install the `snifang.xpi` that is next to the app. In Chromium browsers, press the reload arrow on Snifang at `chrome://extensions`.
 - **"Browser not connected":** the browser is closed, or the extension is turned off.
 - **No button on a video:** reload the page. Tabs that were open before the extension was installed don't have it.
 - **A video site stopped working:** open **Settings > Videos** and press **Update now**. Sites change often.
@@ -106,13 +118,14 @@ The extension has its own settings for the file endings it takes over, the sites
 
 - DRM-protected video, such as Netflix or Spotify, can't be downloaded.
 - Hosts that allow one connection or limit speed are downloaded within those limits.
+- Chromium browsers show extensions less than Firefox does. Snifang sees what a page's own code loads there, but not what is loaded as a picture or by a background script of the page. A video or music file you open directly plays in the browser; use the button on it to download it.
 - Links that work only once stay with the browser, because it has already used them.
 - Only download what you are allowed to.
 
 ## Privacy
 
 Snifang has no tracking and no server of its own.
-- The extension hands links, page addresses, cookies and request headers to the app, because downloads need them. Firefox lists this as "authentication information", "browsing activity" and "website content" when you install it. Nothing goes to the makers of Snifang.
+- The extension hands links, page addresses, cookies and request headers to the app, because downloads need them. In Chromium browsers it looks at the start of what a page loads, to recognise media, and keeps none of it. Firefox lists this as "authentication information", "browsing activity" and "website content" when you install it. Nothing goes to the makers of Snifang.
 - The browser talks to the app directly, without opening a network port.
 - Cookies and passwords are encrypted on disk with your Windows account. Cookies are deleted when a download finishes.
 - The update check asks GitHub for the newest version and sends nothing about you beyond a normal web request. You can turn it off, and the same goes for the yt-dlp check. The browser also checks GitHub for new versions of the extension.
@@ -120,12 +133,15 @@ Snifang has no tracking and no server of its own.
 
 ## Build
 
-Needs [Blood 0.0.29](https://github.com/anomalyco/blood/releases/tag/v0.0.29), LLVM, the Windows SDK and Python.
+Needs [Blood 0.0.29](https://github.com/anomalyco/blood/releases/tag/v0.0.29), LLVM 19 or newer, the Windows SDK and Python. In Git Bash:
 
 ```
+export BLOOD_CPU=x86-64
 blood build dm.main -o build/snifang.exe
 python scripts/pack.py
 ```
+
+The first line makes the app run on older processors too. `pack.py` refuses a build without it.
 
 This puts `snifang.exe`, `snifang.xpi` and `updates.json` in `dist`. [Inno Setup 6](https://jrsoftware.org/isinfo.php) then makes `dist/snifang-setup.exe` from them; the first lines of `scripts/setup.iss` show the command. An extension you packed yourself is not signed, so normal Firefox only loads it from `about:debugging` until it closes.
 
@@ -136,15 +152,17 @@ blood test
 node --test tests/classify.test.mjs
 python -I tests/e2e.py build/snifang.exe
 python -I tests/zen.py build/snifang.exe dist/snifang.xpi
+python -I tests/chromium.py build/snifang.exe
 ```
 
-The last one runs a hidden copy of Zen with a temporary profile. Add `--firefox` and pass `extension` instead of the `.xpi` to use Firefox, or add `--youtube` to try a real YouTube video.
+The `zen.py` test runs a hidden copy of Zen with a temporary profile. Add `--firefox` and pass `extension` instead of the `.xpi` to use Firefox, or add `--youtube` to try a real YouTube video. `chromium.py` does the same with Chrome, or with the browser whose `.exe` you name. With `--store` it tests the edition for the Chrome Web Store.
 
 **Releasing a version**
 
-1. Put the new number in `src/update.blood` (`VERSION`) and `package.blood`. If the extension changed, raise `ADDON` there and the number in `extension/manifest.json` too, and have Mozilla sign it.
+1. Put the new number in `src/update.blood` (`VERSION`) and `package.blood`. If the extension changed, raise `ADDON` there and the number in both `manifest.json` files too, and have Mozilla sign it.
 2. Build and pack. If Mozilla signed the extension, pack again with that file: `python scripts/pack.py build/snifang.exe signed.xpi`.
-3. Create a GitHub release tagged `v` plus the number, such as `v0.6.0`, and attach all four files from `dist`. Apps and extensions find it by themselves.
+3. For the Chrome Web Store, upload `dist/catalog/snifang-chrome-store.zip`. It can't download from YouTube, because the store forbids that. The store gives it an ID of its own, which has to be added to `CHROMIUM_IDS` in `src/bridge.blood` before the app listens to it.
+4. Create a GitHub release tagged `v` plus the number, such as `v0.6.0`, and attach all four files from `dist`. Apps and extensions find it by themselves.
 
 **Where things are**
 
@@ -152,7 +170,8 @@ The last one runs a hidden copy of Zen with a temporary profile. Add `--firefox`
 |---|---|
 | `src` | The app, in Blood |
 | `src/native` | Small C parts for Windows features Blood does not cover |
-| `extension` | The Firefox extension |
+| `extension` | The Firefox extension, and the parts both share |
+| `extension-chromium` | What is different for Chromium browsers |
 | `scripts` | Packing, the installer and drawing the icon |
 | `tests` | Tests that run the real app and browser |
 

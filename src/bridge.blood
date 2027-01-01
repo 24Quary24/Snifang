@@ -6,6 +6,12 @@ namespace dm
 
 pub const HOST_NAME: str = "app.snifang.bridge"
 pub const EXTENSION: str = "snifang@snifang.app"
+pub const CHROMIUM: str = "chrome-extension://"
+/// The extensions for Chromium browsers that may use the app. The first is the one the app carries.
+/// The Chrome Web Store gives its edition another name, which belongs here too.
+const CHROMIUM_IDS: [str; 1] = ["ojnlkbkeikdkkhncknngmkohplmlgaca"]
+/// Where these browsers look for the app. Opera and Vivaldi use Chrome's place.
+const CHROMIUM_KEYS: [str; 4] = ["Google\\Chrome", "Microsoft\\Edge", "BraveSoftware\\Brave-Browser", "Chromium"]
 const MAX_MESSAGE: u64 = 1_048_576
 
 @derive(std.Json, Eq, Show)
@@ -98,6 +104,12 @@ pub fn parse_color(text: str) -> Option<u64> {
     .Some(out)
 }
 
+/// Whether "chrome-extension://ID/" is one of ours.
+pub fn from_chromium(origin: str) -> bool {
+    for id in CHROMIUM_IDS { if origin == "$CHROMIUM$id/" { return true } }
+    false
+}
+
 fn reply(ok: bool, error: str) needs { std.sys.Stdio, Native, std.sys.Fs, std.sys.Env } {
     let text = if ok { "{\"ok\":true,\"accent\":\"${color_text(load_settings().accent)}\"}" } else { "{\"ok\":false,\"error\":${std.json.encode(error.clone())}}" }
     write_reply(text)
@@ -155,7 +167,10 @@ pub fn serve_browser(exe: str) -> u8 needs { WinHttp, Native, std.sys.Stdio, std
     std.sys.Fs.write_atomic(seen_file(), std.bytes.of_str("${now_s()} $version")) ?? ()
     let hello: Option<Hello> = try std.json.decode<Hello>(text)
     if hello is .Some(_) {
-        write_reply("{\"ok\":true,\"accent\":\"${color_text(load_settings().accent)}\",\"version\":\"$VERSION\"}")
+        // After an update this may be the first thing the new program does, and the extension then
+        // starts again to load the new files.
+        let _ = write_chromium()
+        write_reply("{\"ok\":true,\"accent\":\"${color_text(load_settings().accent)}\",\"version\":\"$VERSION\",\"addon\":\"$ADDON\"}")
         return 0
     }
     let ask: Option<Ask> = try std.json.decode<Ask>(text)
@@ -226,11 +241,30 @@ pub fn take_inbox(board: std.sync.Mutex<Board>) -> u64 needs { Native, std.sys.F
     added
 }
 
-/// Tells Firefox and browsers based on it where this program is. Only touches the current user.
-pub fn connect_browsers(exe: str) -> bool needs { Native, std.sys.Fs, std.sys.Env } {
-    let file = std.path.join(app_dir(), "$HOST_NAME.json")
+/// The folder Chromium browsers load the extension from.
+pub fn chromium_dir() -> str needs { std.sys.Env } { std.path.join(app_dir(), "chrome-extension") }
+
+/// Puts the extension that came with this app in its folder.
+pub fn write_chromium() -> bool needs { Native, std.sys.Fs, std.sys.Env } {
+    let dir = chromium_dir()
+    std.sys.Fs.make_dir_all(dir) catch { _ => return false }
+    Native.write_addon(std.sys.utf8_to_utf16_nul(dir.replace("/", "\\"))) == 1
+}
+
+/// Tells the browsers where this program is. Only touches the current user.
+pub fn connect_browsers(exe: str) needs { Native, std.sys.Fs, std.sys.Env } {
+    let origins: Vec<str> = []
+    for id in CHROMIUM_IDS { origins.push("$CHROMIUM$id/") }
+    connect(exe, "$HOST_NAME.json", "\"allowed_extensions\":[\"$EXTENSION\"]", ["Mozilla"])
+    connect(exe, "$HOST_NAME.chromium.json", "\"allowed_origins\":${std.json.encode(origins)}", CHROMIUM_KEYS)
+}
+
+fn connect(exe: str, name: str, allowed: str, keys: [str]) needs { Native, std.sys.Fs, std.sys.Env } {
+    let file = std.path.join(app_dir(), name)
     let program = std.json.encode(exe.replace("/", "\\"))
-    let text = "{\"name\":\"$HOST_NAME\",\"description\":\"Snifang\",\"path\":$program,\"type\":\"stdio\",\"allowed_extensions\":[\"$EXTENSION\"]}"
-    std.sys.Fs.write_atomic(file, std.bytes.of_str(text)) catch { _ => return false }
-    Native.register(std.sys.utf8_to_utf16_nul("Software\\Mozilla\\NativeMessagingHosts\\$HOST_NAME"), std.sys.utf8_to_utf16_nul(file.replace("/", "\\"))) == 1
+    let text = "{\"name\":\"$HOST_NAME\",\"description\":\"Snifang\",\"path\":$program,\"type\":\"stdio\",$allowed}"
+    std.sys.Fs.write_atomic(file, std.bytes.of_str(text)) catch { _ => return }
+    for key in keys {
+        let _ = Native.register(std.sys.utf8_to_utf16_nul("Software\\$key\\NativeMessagingHosts\\$HOST_NAME"), std.sys.utf8_to_utf16_nul(file.replace("/", "\\")))
+    }
 }

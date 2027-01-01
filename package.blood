@@ -11,7 +11,7 @@ Package {
     ]
     ffi: Ffi {
         symbols: ["WinHttp*", "snifang_*"]
-        windows: Link { c_sources: ["src/native/files_win.c", "src/native/relay_win.c", "src/native/tray_win.c", "src/native/run_win.c", "src/native/menu_win.c"], c_flags: ["-std=c17", "-DUNICODE", "-D_CRT_SECURE_NO_WARNINGS", "-DWIN32_LEAN_AND_MEAN"], libs: ["winhttp", "crypt32", "ws2_32", "iphlpapi", "advapi32", "shell32", "user32", "powrprof", "ole32"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+        windows: Link { c_sources: ["src/native/files_win.c", "src/native/relay_win.c", "src/native/tray_win.c", "src/native/run_win.c", "src/native/menu_win.c", "src/native/addon_win.c"], c_flags: ["-std=c17", "-DUNICODE", "-D_CRT_SECURE_NO_WARNINGS", "-DWIN32_LEAN_AND_MEAN"], libs: ["winhttp", "crypt32", "ws2_32", "iphlpapi", "advapi32", "shell32", "user32", "powrprof", "ole32"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }
     windows: Windows { icon: "assets/snifang.ico", product: "Snifang", description: "Snifang download manager" }
 }

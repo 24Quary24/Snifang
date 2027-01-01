@@ -309,11 +309,11 @@ def main():
 
         def pick(left, top, row, rows):
             """Clicks a line of the open menu once all its lines are there."""
-            full = 40 + 8 + 12 + 50 + 36 * rows
+            full = 32 + 8 + 12 + 50 + 36 * rows
             wait_for(lambda: z.js("return document.documentElement.lastElementChild.getBoundingClientRect().height") >= full, "the list of qualities", 20)
             (pathlib.Path(sys.argv[1]).parent / "menu.png").write_bytes(base64.b64decode(z.do("WebDriver:TakeScreenshot", full=False, hash=False)["value"]))
             b = z.js("const b = document.documentElement.lastElementChild.getBoundingClientRect(); return [b.left, b.top]")
-            hit(b[0] + 60, b[1] + 40 + 8 + 6 + 50 + 36 * row + 18)
+            hit(b[0] + 60, b[1] + 32 + 8 + 6 + 50 + 36 * row + 18)
 
         def still():
             """The icon without any mouse movement."""
@@ -325,22 +325,42 @@ def main():
             z.do("WebDriver:SwitchToWindow", handle=page)
             z.do("WebDriver:Navigate", url=url)
             b = wait_for(still, "the icon")
-            assert b == [588, 12, 40, 40], b
+            assert b == [596, 12, 32, 32], b
             z.js("document.getElementById('v').pause(); document.getElementById('v').requestFullscreen()")
             wait_for(lambda: z.js("return !!document.fullscreenElement"), "fullscreen")
             wait_for(lambda: not still(), "the icon to hide in fullscreen", 3)
             z.js("document.exitFullscreen()")
             wait_for(lambda: still() == b, "the icon after fullscreen")
-            move(608, 32, {"type": "pointerDown", "button": 0}, *({"type": "pointerMove", "x": 608 - 10 * n, "y": 32 + 4 * n, "duration": 15} for n in range(1, 21)), {"type": "pointerUp", "button": 0})
-            wait_for(lambda: still() == [388, 92, 40, 40], "the icon at its new place", 5)
+            move(612, 28, {"type": "pointerDown", "button": 0}, *({"type": "pointerMove", "x": 612 - 10 * n, "y": 28 + 4 * n, "duration": 15} for n in range(1, 21)), {"type": "pointerUp", "button": 0})
+            wait_for(lambda: still() == [396, 92, 32, 32], "the icon at its new place", 5)
             z.do("WebDriver:Navigate", url=url)
             b = wait_for(still, "the icon after a reload")
-            assert b == [388, 92, 40, 40], b
+            assert b == [396, 92, 32, 32], b
+
+        def shaped():
+            """The sliders on the settings page change the icon on a page that is already open."""
+            def slide(**to):
+                z.do("WebDriver:SwitchToWindow", handle=popup)
+                z.do("WebDriver:Navigate", url=f"moz-extension://{uuid}/options.html")
+                wait_for(lambda: z.js("return !!document.getElementById('round')"), "the sliders")
+                for name, value in to.items():
+                    z.js("const e = document.getElementById(arguments[0]); e.value = arguments[1]; e.dispatchEvent(new Event('input')); e.dispatchEvent(new Event('change'))", name, value)
+                look = z.js("const c = getComputedStyle(document.querySelector('.square')); return [c.width, c.borderTopLeftRadius]")
+                z.do("WebDriver:SwitchToWindow", handle=page)
+                return look
+
+            z.do("WebDriver:SwitchToWindow", handle=page)
+            z.do("WebDriver:Navigate", url=f"http://127.0.0.1:{site.server_port}/player")
+            wait_for(lambda: still() == [596, 12, 32, 32], "the icon")
+            assert slide(size=24, round=0) == ["24px", "12px"]
+            wait_for(lambda: still() == [604, 12, 24, 24], "a smaller icon", 5)
+            assert slide(size=32, round=42) == ["32px", "2.56px"]
+            wait_for(lambda: still() == [596, 12, 32, 32], "the usual icon", 5)
 
         def qualities():
             old = set(got.glob("*"))
             b = still()
-            hit(b[0] + 20, b[1] + 20)
+            hit(b[0] + 16, b[1] + 16)
             # Best, audio, 4K, 1440p, 1080p, 720p, 480p, all.
             pick(b[0], b[1], 5, 8)
             f = wait_for(lambda: [f for f in set(got.glob("*")) - old if f.is_file()], "the video", 30)[0]
@@ -353,7 +373,7 @@ def main():
             z.do("WebDriver:Navigate", url=url)
             z.js(ready)
             find = ("const h = document.documentElement.lastElementChild; const b = h.getBoundingClientRect();"
-                    "return h.style.zIndex === '2147483647' && b.width ? [b.left + 20, b.top + 20] : null")
+                    "return h.style.zIndex === '2147483647' && b.width ? [b.left + 16, b.top + 16] : null")
 
             def spot():
                 move(320, 200)
@@ -414,6 +434,7 @@ def main():
         check("leaves a link that works once to the browser", lambda: left("once", "ticket.zip"))
         check("leaves a file behind a human check to the browser", lambda: left("human", "locked.zip"))
         check("button on a player that hides its address", button)
+        check("the icon's size and shape can be changed", shaped)
         check("the icon shows by itself, hides in fullscreen and stays where it is dragged", movable)
         check("a quality picked from the list", qualities)
         check("button on a real YouTube video", youtube)

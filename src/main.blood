@@ -32,6 +32,10 @@ pub fn main() -> u8 {
         let _ = Native.prepare()
         let args = std.os.args()
         let exe = std.os.self_path() catch { _ => return 1 }
+        if args.len() >= 1 && args[0].starts_with(CHROMIUM) {
+            // Chromium browsers name the calling extension first.
+            return if from_chromium(args[0]) { serve_browser(exe) } else { 1 }
+        }
         if args.len() == 2 && args[0].ends_with(".json") {
             // Firefox names the calling extension second. Only ours may queue downloads.
             return if args[1] == EXTENSION { serve_browser(exe) } else { 1 }

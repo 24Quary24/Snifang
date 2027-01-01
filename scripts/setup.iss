@@ -56,7 +56,7 @@ Type: files; Name: "{app}\snifang.exe.new"
 [Code]
 const
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
-  HostKey = 'Software\Mozilla\NativeMessagingHosts\app.snifang.bridge';
+  HostKey = '\NativeMessagingHosts\app.snifang.bridge';
 
 { Closes a running Snifang as its tray menu does, so downloads are saved and go on later. }
 function CloseSnifang: Boolean;
@@ -109,11 +109,24 @@ begin
   Result := FileExists(File) and (CompareText(LinkTarget(File), ExpandConstant('{app}\snifang.exe')) = 0);
 end;
 
+{ Whether this file, which tells browsers where the app is, names this copy. If so, it is deleted. }
+function TakeBack(File: String): Boolean;
+var
+  Text: String;
+  Raw: AnsiString;
+begin
+  Result := False;
+  if not LoadStringFromFile(File, Raw) then exit;
+  Text := UTF8Decode(Raw);
+  StringChangeEx(Text, '\\', '\', True);
+  Result := Pos(Lowercase(ExpandConstant('{app}\snifang.exe')), Lowercase(Text)) > 0;
+  if Result then DeleteFile(File);
+end;
+
 { Takes back what the app itself set up, but only if it belongs to this copy. }
 procedure CurUninstallStepChanged(Step: TUninstallStep);
 var
-  Data, App, Text, Value: String;
-  Raw: AnsiString;
+  Data, App, Value: String;
 begin
   Data := ExpandConstant('{localappdata}\Snifang');
   App := ExpandConstant('{app}\snifang.exe');
@@ -122,13 +135,14 @@ begin
     if DesktopIsOurs then DeleteFile(ExpandConstant('{userdesktop}\Snifang.lnk'));
     if RegQueryStringValue(HKCU, RunKey, 'Snifang', Value) and (Pos(Lowercase(App), Lowercase(Value)) > 0) then
       RegDeleteValue(HKCU, RunKey, 'Snifang');
-    if LoadStringFromFile(Data + '\app.snifang.bridge.json', Raw) then begin
-      Text := UTF8Decode(Raw);
-      StringChangeEx(Text, '\\', '\', True);
-      if Pos(Lowercase(App), Lowercase(Text)) > 0 then begin
-        RegDeleteKeyIncludingSubkeys(HKCU, HostKey);
-        DeleteFile(Data + '\app.snifang.bridge.json');
-      end;
+    if TakeBack(Data + '\app.snifang.bridge.json') then
+      RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Mozilla' + HostKey);
+    if TakeBack(Data + '\app.snifang.bridge.chromium.json') then begin
+      RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Google\Chrome' + HostKey);
+      RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Microsoft\Edge' + HostKey);
+      RegDeleteKeyIncludingSubkeys(HKCU, 'Software\BraveSoftware\Brave-Browser' + HostKey);
+      RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Chromium' + HostKey);
+      DelTree(Data + '\chrome-extension', True, True, True);
     end;
   end;
   if (Step = usPostUninstall) and DirExists(Data) then

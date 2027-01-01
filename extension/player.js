@@ -10,7 +10,8 @@
   const CROSS = "M7 7l10 10M17 7L7 17";
   const DRAG_PX = 5;
   const site = location.hostname;
-  const settings = { button: true, small: true, accent: "#7c3aed", spots: {} };
+  const settings = { button: true, small: true, size: 32, round: 8, accent: "#7c3aed", spots: {} };
+  const LARGE_PX = 40;
   const widgets = new Map(); // video -> widget
   const asked = new WeakMap(); // video -> the source that was last checked
 
@@ -78,7 +79,7 @@
       button("Choose quality", side, MAIN, OVER, () => toggle(), icon("M6 9l6 6 6-6", 18)),
       button("Make this button small", side, DARK, DARK_OVER, () => resize(true), icon("M6 12h12", 18)),
       button("Hide on this page", side, DARK, DARK_OVER, () => hide(), icon(CROSS, 18)));
-    const small = make("div", box, button("Download this video. Drag to move.", { width: "40px", height: "40px", justifyContent: "center" }, MAIN, OVER, () => toggle(), icon(DOWN, 24)));
+    const small = make("div", { ...box, borderRadius: "var(--r)" }, button("Download this video. Drag to move.", { width: "var(--s)", height: "var(--s)", borderRadius: "var(--r)", justifyContent: "center" }, MAIN, OVER, () => toggle(), icon(DOWN, "60%")));
     const menu = make("div", { display: "none", flexDirection: "column", boxSizing: "border-box", width: "330px", overflowY: "auto", padding: "6px", borderRadius: "3px", background: PANEL, boxShadow: "0 6px 24px rgba(0,0,0,.6)", color: "#fff", font: "500 13.5px system-ui, sans-serif", scrollbarWidth: "thin", scrollbarColor: "#55555f transparent" });
     const stack = make("div", { display: "flex", flexDirection: "column", gap: "8px" }, large, small, menu);
     const host = make("div", { all: "initial", position: "fixed", zIndex: "2147483647", display: "none" });
@@ -151,18 +152,19 @@
       large.style.display = tiny ? "none" : "flex";
       small.style.display = tiny ? "flex" : "none";
       const bar = tiny ? small : large;
+      const high = tiny ? iconSize() : LARGE_PX;
       const wide = document.documentElement.clientWidth;
       const spot = drag?.spot || settings.spots[site] || { x: 12, y: 12 };
       const right = Math.min(Math.max(wide - r.right + spot.x, 4), wide - bar.offsetWidth - 4);
-      const top = Math.min(Math.max(r.top + spot.y, 4), innerHeight - 44);
+      const top = Math.min(Math.max(r.top + spot.y, 4), innerHeight - high - 4);
       // The menu opens to wherever there is room.
       const up = top > innerHeight - 300 && top > innerHeight / 2;
       const toRight = wide - right < 340;
       stack.style.flexDirection = up ? "column-reverse" : "column";
       stack.style.alignItems = toRight ? "flex-start" : "flex-end";
-      menu.style.maxHeight = Math.max(110, (up ? top : innerHeight - top - 40) - 16) + "px";
+      menu.style.maxHeight = Math.max(110, (up ? top : innerHeight - top - high) - 16) + "px";
       host.style.top = up ? "auto" : top + "px";
-      host.style.bottom = up ? innerHeight - top - 40 + "px" : "auto";
+      host.style.bottom = up ? innerHeight - top - high + "px" : "auto";
       host.style.right = toRight ? "auto" : right + "px";
       host.style.left = toRight ? wide - right - bar.offsetWidth + "px" : "auto";
     }
@@ -220,12 +222,15 @@
       dress() {
         const n = parseInt(settings.accent.slice(1), 16);
         const light = ((n >> 16) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000 > 150;
+        host.style.setProperty("--s", iconSize() + "px");
+        host.style.setProperty("--r", iconSize() * Math.min(Math.max(Number(settings.round) || 0, 0), 50) / 100 + "px");
         host.style.setProperty("--a", settings.accent);
         host.style.setProperty("--ink", light ? "#111113" : "#ffffff");
       },
     };
   }
 
+  const iconSize = () => Math.min(Math.max(Number(settings.size) || 32, 20), 64);
   let hidden = ""; // the address of the page where the user hid the button
   let known = false; // on video sites the page is one video, so only its biggest player counts
   const area = (v) => { const r = v.getBoundingClientRect(); return r.width * r.height; };

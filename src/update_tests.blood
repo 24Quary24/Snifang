@@ -43,3 +43,10 @@ test "an extension from before the app is called old" {
     assert browser_of("100 $ADDON", 1000) == .Before
     assert browser_of("x", 110) == .Never
 }
+
+test "only the app's own extension may talk to it from Chromium" {
+    assert from_chromium("chrome-extension://ojnlkbkeikdkkhncknngmkohplmlgaca/")
+    assert !from_chromium("chrome-extension://aaaakbkeikdkkhncknngmkohplmlgaca/")
+    assert !from_chromium("chrome-extension://ojnlkbkeikdkkhncknngmkohplmlgaca.evil/")
+    assert !from_chromium("chrome-extension://")
+}

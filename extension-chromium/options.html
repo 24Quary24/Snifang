@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Snifang settings</title>
+<link rel="stylesheet" href="popup.css">
+<body class="page">
+<h1><img src="icon48.png" width="26" height="26" alt="">Snifang browser settings</h1>
+<p id="link" class="link" role="status"></p>
+<label><input type="checkbox" id="takeover"> Send browser downloads to Snifang</label>
+<label><input type="checkbox" id="button"> Show a download button on videos</label>
+<label><input type="checkbox" id="small"> Make that button a small icon</label>
+<div class="preview"><span class="sample square"><svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.8 3.4h4.4v6.4h4.2L12 16.2 5.6 9.8h4.2zM4.8 20.6h14.4"/></svg></span></div>
+<div id="shape" class="shape"></div>
+<!-- Only Firefox can stop a page from showing a file, so Chromium has no list of endings. -->
+<div hidden><textarea id="endings"></textarea><button id="reset"></button></div>
+<label class="block" for="skip">Never take over downloads from these sites, one per line</label>
+<textarea id="skip" rows="5" placeholder="example.com"></textarea>
+<button id="save" class="wide">Save</button>
+<p id="status" role="status"></p>
+<script type="module" src="options.js"></script>
