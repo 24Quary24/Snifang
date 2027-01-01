@@ -38,7 +38,10 @@ helper = ROOT / "build" / "torrent" / "snifang-torrent.exe"
 if b"This belongs to Snifang, which starts it for torrents." not in program or (helper.exists() and helper.read_bytes() not in program):
     sys.exit(f"{exe} does not carry the current torrent program. Run scripts/torrent.py, delete .blood and build it again")
 # Blood builds for processors from 2013 on unless told otherwise. Those builds are full of this instruction.
-if len(re.findall(rb"\xc4[\x43\x63\xc3\xe3]\x7b\xf0", program)) > 100:
+# Only the app's own code counts: the torrent program it carries looks at the processor by itself.
+at = program.index(b".text\0\0\0")
+size, start = (int.from_bytes(program[at + n:at + n + 4], "little") for n in (16, 20))
+if len(re.findall(rb"\xc4[\x43\x63\xc3\xe3]\x7b\xf0", program[start:start + size])) > 100:
     sys.exit(f"{exe} does not run on older processors. Build it with BLOOD_CPU=x86-64")
 shutil.copy2(exe, dist / "snifang.exe")
 if len(sys.argv) > 2:
