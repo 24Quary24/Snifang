@@ -57,6 +57,8 @@ It is signed by Mozilla, so it installs in Firefox and browsers based on it.
 1. Open `about:addons`, click the gear, choose **Install Add-on From File** and pick `snifang.xpi`.
 2. Confirm. The app shows a green **Browser connected** by itself.
 
+Snifang is also on its way to [Mozilla's add-on catalog](https://addons.mozilla.org/en-US/firefox/addon/snifang/). It is waiting for approval, so that page may not be available yet. Until then, use the file above.
+
 If you move the app later, start it once from its new place.
 
 ## Use
