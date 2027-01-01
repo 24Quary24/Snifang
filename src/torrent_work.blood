@@ -1,8 +1,6 @@
 /// Keeps the torrent helper running while there is a torrent, and turns what it says into the list.
 namespace dm
 
-fn windows_path(p: str) -> str { p.replace("/", "\\") }
-
 /// Runs the helper whenever there is a torrent, until the app closes.
 pub fn watch_torrents(board: std.sync.Mutex<Board>, tools: str, state: str, local: bool)
     needs { Native, std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
@@ -41,11 +39,11 @@ fn run_helper(board: std.sync.Mutex<Board>, tools: str, state: str, local: bool)
     needs { Native, std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
     std.sys.Fs.make_dir_all(tools) ?? ()
     std.sys.Fs.make_dir_all(state) ?? ()
-    let exe = std.path.join(tools, "snifang-torrent.exe")
-    let there = Native.write_helper(std.sys.utf8_to_utf16_nul(windows_path(exe)))
+    let exe = std.path.join(tools, program("snifang-torrent"))
+    let there = Native.write_helper(std.sys.utf8_to_utf16_nul(os_path(exe)))
     if there != 1 { return if there < 0 { "this copy of Snifang was built without torrents" } else { "the torrent program could not be put in its folder" } }
     let cmd = std.sys.command(exe)
-    std.sys.arg(mut cmd, percent_encode(windows_path(state)))
+    std.sys.arg(mut cmd, percent_encode(os_path(state)))
     let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: false }
     let started = try std.sys.spawn_io(cmd, options)
     let child = match move started { .Ok(c) => move c, .Err(_) => return "the torrent program did not start. Your virus scanner may have blocked it" }
@@ -85,7 +83,7 @@ fn run_helper(board: std.sync.Mutex<Board>, tools: str, state: str, local: bool)
             board.with { mut b =>
                 if !w.sharing { if b.find(w.id) is .Some(i) { b.jobs[i].part = part.clone() } }
                 b.torrents_on.push(w.id)
-                say.push(torrent_line(["add", "${w.id}", windows_path(part), if w.chosen { "0" } else { "1" }, if b.settings.torrent_order { "1" } else { "0" }, w.url.clone()]))
+                say.push(torrent_line(["add", "${w.id}", os_path(part), if w.chosen { "0" } else { "1" }, if b.settings.torrent_order { "1" } else { "0" }, w.url.clone()]))
             }
             open.push((w.id, false))
         }
@@ -155,11 +153,11 @@ fn hear(board: std.sync.Mutex<Board>, m: Said, state: str) -> str needs { std.sy
         let folder = if sort { std.path.join(j.folder, kind_folder(m.largest)) } else { j.folder.clone() }
         std.sys.Fs.make_dir_all(folder) catch { _ => { board.with { mut b => b.torrent_failed(m.id, "could not create the folder $folder") }; return "" } }
         let to = free_path(folder, safe_name(m.name))
-        return torrent_line(["move", "${m.id}", windows_path(folder), std.path.file_name(to) ?? m.name.clone()])
+        return torrent_line(["move", "${m.id}", os_path(folder), std.path.file_name(to) ?? m.name.clone()])
     }
     if m.e == "moved" {
         let at = clock_text()
-        board.with { mut b => b.torrent_done(m.id, m.path.replace("\\", "/"), at) }
+        board.with { mut b => b.torrent_done(m.id, plain_path(m.path), at) }
     }
     ""
 }

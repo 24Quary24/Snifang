@@ -84,7 +84,7 @@ pub fn take_torrent_file(board: std.sync.Mutex<Board>, path: str, state: str) ->
     std.sys.Fs.make_dir_all(state) catch { _ => return .None }
     let copy = std.path.join(state, "new-${std.time.wall_ns()}.torrent")
     std.sys.Fs.write_atomic(copy, bytes) catch { _ => return .None }
-    let name = std.path.file_name(path.replace("\\", "/")) ?? "Torrent"
+    let name = std.path.file_name(plain_path(path)) ?? "Torrent"
     if std.text.ascii_lower_str(name).ends_with(".torrent") { name = name[0..name.len() - 8].clone() }
     .Some(board.with { mut b => b.add_torrent(copy, safe_name(name)) })
 }
@@ -190,7 +190,7 @@ fn become_torrent(board: std.sync.Mutex<Board>, id: u64, path: str, state: str) 
 /// Takes a magnet link or the path of a .torrent file from the link box.
 pub fn paste_torrent(board: std.sync.Mutex<Board>, text: str, state: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
     if is_magnet(text) { board.with { mut b => let _ = b.add_torrent(text, magnet_name(text)) }; return true }
-    ending(text) == "torrent" && std.path.is_abs_in(.Windows, text) && take_torrent_file(board, text, state).is_some()
+    ending(text) == "torrent" && is_full_path(text) && take_torrent_file(board, text, state).is_some()
 }
 
 /// Removes what torrents that are no longer in the list left behind. Only for the start.
@@ -225,6 +225,6 @@ fn recycle_torrents(board: std.sync.Mutex<Board>) -> Option<str> needs { Native 
         now
     }
     let problem: Option<str> = .None
-    for p in ready { if Native.recycle(std.sys.utf8_to_utf16_nul(p.replace("/", "\\"))) != 1 { problem = .Some("The files of a removed torrent could not be deleted") } }
+    for p in ready { if Native.recycle(std.sys.utf8_to_utf16_nul(os_path(p))) != 1 { problem = .Some("The files of a removed torrent could not be deleted") } }
     problem
 }

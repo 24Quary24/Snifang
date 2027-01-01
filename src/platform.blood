@@ -1,0 +1,106 @@
+/// What differs between Windows and Linux. The functions of the system are in src/native.
+namespace dm
+
+pub const WINDOWS: bool = std.os.target_os() == 2
+
+/// The name of the system in texts for the user.
+pub const SYSTEM: str = if WINDOWS { "Windows" } else { "The system" }
+
+/// A path as the system writes it. Snifang itself uses "/" everywhere.
+pub fn os_path(p: str) -> str { if WINDOWS { p.replace("/", "\\") } else { p.clone() } }
+
+/// The other way around. On Linux, a name may contain a backslash.
+pub fn plain_path(p: str) -> str { if WINDOWS { p.replace("\\", "/") } else { p.clone() } }
+
+pub fn is_full_path(p: str) -> bool { if WINDOWS { std.path.is_abs_in(.Windows, p) } else { std.path.is_abs_in(.Posix, p) } }
+
+/// The file name of a program.
+pub fn program(name: str) -> str { if WINDOWS { "$name.exe" } else { name.clone() } }
+
+/// A folder that the user can move with a variable, or its usual place in the home folder.
+fn home_dir(name: str, usual: str) -> str needs { std.sys.Env } {
+    let set = std.sys.Env.var(name) ?? ""
+    if set.starts_with("/") { set } else { std.path.join(std.sys.Env.var("HOME") ?? ".", usual) }
+}
+
+/// Where Snifang keeps its own files.
+pub fn app_dir() -> str needs { std.sys.Env } {
+    if WINDOWS { std.path.join(std.sys.Env.var("LOCALAPPDATA") ?? ".", "Snifang") } else { std.path.join(home_dir("XDG_DATA_HOME", ".local/share"), "snifang") }
+}
+
+pub fn download_dir() -> str needs { std.sys.Env } {
+    std.path.join(std.sys.Env.var(if WINDOWS { "USERPROFILE" } else { "HOME" }) ?? ".", "Downloads/Snifang")
+}
+
+/// The program that opens archives: the one that comes with Windows, or on Linux one of our own
+/// that takes the same arguments.
+pub fn find_tar(tools: str) -> str needs { Native, std.sys.Fs, std.sys.Env } {
+    if WINDOWS { return std.path.join(std.sys.Env.var("SystemRoot") ?? "C:/Windows", "System32/tar.exe") }
+    std.sys.Fs.make_dir_all(tools) ?? ()
+    let own = std.path.join(tools, "snifang-unpack")
+    if Native.write_helper(std.sys.utf8_to_utf16_nul(own)) == 1 { own } else { "bsdtar" }
+}
+
+/// Starts the window from the browser's helper, so that it outlives the browser.
+pub fn start_window(exe: str) needs { Native, std.sys.Process } {
+    if WINDOWS {
+        // Explorer starts the window outside the browser's process group.
+        let cmd = std.sys.command("explorer.exe")
+        std.sys.arg(mut cmd, os_path(exe))
+        let _ = try std.sys.Process.run_status(cmd)
+    } else { let _ = Native.run_self(std.sys.utf8_to_utf16_nul("")) }
+}
+
+/// Shows a file in its folder.
+pub fn show_file(path: str) -> bool needs { Native, ui.desktop.Host } {
+    if !WINDOWS { return Native.open_file(std.sys.utf8_to_utf16_nul(path), std.sys.utf8_to_utf16_nul("--show")) == 1 }
+    ui.desktop.reveal_file(os_path(path)) catch { _ => return false }
+    true
+}
+
+/// Lets the user choose a folder. Fails when the system has no window for that.
+pub fn choose_folder(title: str) -> Result<Option<str>, str> needs { std.sys.Process, ui.desktop.Host } {
+    if WINDOWS {
+        let asked = ui.desktop.open_files(ui.desktop.OpenFileOptions { title: .Some(title.clone()), can_choose_files: false, can_choose_directories: true }) catch { _ => .None }
+        if asked is .Some(list) { if list.len() > 0 { return .Ok(.Some(list[0].clone())) } }
+        return .Ok(.None)
+    }
+    for words in [["zenity", "--file-selection", "--directory", "--title", title.clone()], ["kdialog", "--title", title.clone(), "--getexistingdirectory", "."]] {
+        let cmd = std.sys.command(words[0])
+        for i in 1..words.len() { std.sys.arg(mut cmd, words[i]) }
+        let r = try std.sys.Process.run_status(cmd)
+        let .Ok(o) = r else { continue }
+        // 1 is what both say when the user closed the window.
+        if o.status == (std.sys.Exit.Code { code: 1 }) { return .Ok(.None) }
+        if o.status != (std.sys.Exit.Code { code: 0 }) { continue }
+        let path = o.stdout.trim().clone()
+        return .Ok(if path.is_empty() { .None } else { .Some(path) })
+    }
+    .Err("No window to choose a folder was found. Type the folder, or install zenity or kdialog.")
+}
+
+/// Folders of browsers in the home folder, where they look for the programs they may start. The
+/// first ones are for Firefox and its relatives.
+const FIREFOX_DIRS: [str; 3] = [".mozilla", ".librewolf", ".zen"]
+const CHROMIUM_DIRS: [str; 7] = ["google-chrome", "google-chrome-beta", "chromium", "microsoft-edge", "BraveSoftware/Brave-Browser", "vivaldi", "opera"]
+
+/// Every folder where a browser on Linux looks for the app. Only for browsers that are there, except
+/// for the most common ones.
+pub fn browser_dirs(firefox: bool) -> Vec<str> needs { std.sys.Fs, std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? return []
+    let out: Vec<str> = []
+    if firefox {
+        for d in FIREFOX_DIRS {
+            let at = std.path.join(home, d)
+            if d == ".mozilla" || (std.sys.Fs.exists(at) ?? false) { out.push(std.path.join(at, "native-messaging-hosts")) }
+        }
+        let new = std.path.join(home_dir("XDG_CONFIG_HOME", ".config"), "mozilla")
+        if std.sys.Fs.exists(new) ?? false { out.push(std.path.join(new, "native-messaging-hosts")) }
+        return out
+    }
+    for d in CHROMIUM_DIRS {
+        let at = std.path.join(home_dir("XDG_CONFIG_HOME", ".config"), d)
+        if d == "google-chrome" || d == "chromium" || (std.sys.Fs.exists(at) ?? false) { out.push(std.path.join(at, "NativeMessagingHosts")) }
+    }
+    out
+}

@@ -17,7 +17,7 @@ pub fn remove_job(board: std.sync.Mutex<Board>, id: u64, file: bool) -> Option<s
         board.with { mut b => b.recycle.push(Trash { id, path: j.path.clone() }); b.remove(id) }
         return .None
     }
-    if file && can_delete(j) && Native.recycle(std.sys.utf8_to_utf16_nul(j.path.replace("/", "\\"))) != 1 {
+    if file && can_delete(j) && Native.recycle(std.sys.utf8_to_utf16_nul(os_path(j.path))) != 1 {
         return .Some("That file could not be deleted. It may be open in another program.")
     }
     board.with { mut b => b.remove(id) }

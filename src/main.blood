@@ -1,6 +1,6 @@
 namespace dm
 
-pub const AGENT: str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Snifang/0.6"
+pub const AGENT: str = if WINDOWS { "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Snifang/0.6" } else { "Mozilla/5.0 (X11; Linux x86_64) Snifang/0.6" }
 
 /// `get URL FOLDER ["Header: value" ...]`: one download without a window.
 fn run_get(session: u64, args: [str]) -> u8 needs { WinHttp, Native, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
@@ -73,7 +73,7 @@ pub fn main() -> u8 {
         let updated = run_window(exe, in_tray, again)
         std.sys.Fs.Lock.release(move held)
         // A new version comes back the way this one was: as a window, or in the tray.
-        if updated is .Some(hide) { let _ = Native.open_file(std.sys.utf8_to_utf16_nul(exe.replace("/", "\\")), std.sys.utf8_to_utf16_nul(if hide { "--tray" } else { "" })) }
+        if updated is .Some(hide) { let _ = Native.open_file(std.sys.utf8_to_utf16_nul(os_path(exe)), std.sys.utf8_to_utf16_nul(if hide { "--tray" } else { "" })) }
         0
     }
 }

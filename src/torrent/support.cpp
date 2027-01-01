@@ -7,9 +7,17 @@
 #include <libtorrent/session_params.hpp>
 #include <libtorrent/settings_pack.hpp>
 
+#ifdef _WIN32
 #include <winsock2.h>
 #include <iphlpapi.h>
 #include <winhttp.h>
+#else
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <climits>
+#endif
 
 #include <chrono>
 #include <cstdio>
@@ -24,6 +32,7 @@ std::map<std::string, std::string> wanted;
 std::string bound; // the adapter in use, as Windows' own name for it
 bool waiting = false;
 
+#ifdef _WIN32
 std::wstring wide(std::string const& s) {
     int const n = MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0);
     std::wstring out(size_t(n), L'\0');
@@ -45,11 +54,10 @@ std::string narrow(wchar_t const* s) {
     return out;
 }
 
-std::string get(char const* key) {
-    auto const at = wanted.find(key);
-    return at == wanted.end() ? "" : at->second;
-}
-bool on(char const* key) { return get(key) == "1"; }
+/// Anything that is not proper text becomes a question mark.
+std::string proper(std::string const& s) { return narrow(wide(s).c_str()); }
+
+FILE* open_file(std::string const& path, bool write) { return _wfopen(long_path(path).c_str(), write ? L"wb" : L"rb"); }
 
 /// "{GUID}" of a connected adapter, by the name Windows shows, or "" when it is not there.
 std::string adapter(std::string const& name) {
@@ -71,7 +79,7 @@ std::string adapter(std::string const& name) {
 }
 
 /// The proxy set by hand in Windows, as "host:port".
-std::string windows_proxy() {
+std::string system_proxy() {
     WINHTTP_CURRENT_USER_IE_PROXY_CONFIG c = {};
     if (!WinHttpGetIEProxyConfigForCurrentUser(&c)) return "";
     std::string out = c.lpszProxy ? narrow(c.lpszProxy) : "";
@@ -88,6 +96,55 @@ std::string windows_proxy() {
     if (auto const at = out.find("://"); at != std::string::npos) out = out.substr(at + 3);
     return out;
 }
+#else
+std::string proper(std::string const& s) {
+    std::string out;
+    for (size_t i = 0; i < s.size();) {
+        unsigned char const c = static_cast<unsigned char>(s[i]);
+        size_t const n = c < 0x80 ? 1 : c >= 0xC2 && c < 0xE0 ? 2 : c >= 0xE0 && c < 0xF0 ? 3 : c >= 0xF0 && c < 0xF5 ? 4 : 0;
+        bool ok = n > 0 && i + n <= s.size();
+        for (size_t k = 1; ok && k < n; ++k) ok = (static_cast<unsigned char>(s[i + k]) & 0xC0) == 0x80;
+        if (ok && n > 2) {
+            auto const next = static_cast<unsigned char>(s[i + 1]);
+            ok = !(c == 0xE0 && next < 0xA0) && !(c == 0xED && next >= 0xA0) && !(c == 0xF0 && next < 0x90) && !(c == 0xF4 && next >= 0x90);
+        }
+        if (ok) out.append(s, i, n); else out += '?';
+        i += ok ? n : 1;
+    }
+    return out;
+}
+
+FILE* open_file(std::string const& path, bool write) { return std::fopen(path.c_str(), write ? "wbe" : "rbe"); }
+
+/// The name of a connected adapter again, or "" when it is not there.
+std::string adapter(std::string const& name) {
+    ifaddrs* all = nullptr;
+    if (getifaddrs(&all) != 0) return "";
+    bool found = false;
+    for (auto* a = all; a; a = a->ifa_next)
+        found = found || (a->ifa_addr && (a->ifa_addr->sa_family == AF_INET || a->ifa_addr->sa_family == AF_INET6) && (a->ifa_flags & IFF_UP) && name == a->ifa_name);
+    freeifaddrs(all);
+    return found ? name : "";
+}
+
+/// The HTTP proxy of the session, as "host:port". Programs on Linux find it in these variables.
+std::string system_proxy() {
+    for (auto* name : {"https_proxy", "HTTPS_PROXY", "http_proxy"}) {
+        char const* const set = std::getenv(name);
+        std::string out = set ? set : "";
+        if (out.empty()) continue;
+        if (auto const at = out.find("://"); at != std::string::npos) out = out.substr(at + 3);
+        return out.substr(0, out.find('/'));
+    }
+    return "";
+}
+#endif
+
+std::string get(char const* key) {
+    auto const at = wanted.find(key);
+    return at == wanted.end() ? "" : at->second;
+}
+bool on(char const* key) { return get(key) == "1"; }
 
 void apply() {
     settings_pack p;
@@ -113,7 +170,7 @@ void apply() {
     if (mode == "http") type = named ? settings_pack::http_pw : settings_pack::http;
     if (mode == "socks") type = named ? settings_pack::socks5_pw : settings_pack::socks5;
     if (mode == "windows" && !local) {
-        auto const found = windows_proxy();
+        auto const found = system_proxy();
         if (auto const at = found.rfind(':'); at != std::string::npos) {
             host = found.substr(0, at);
             port = int(number(found.substr(at + 1)));
@@ -156,7 +213,7 @@ lt::session& ses() { return *session; }
 
 void open_session(std::string const& state_dir) {
     lt::session_params params;
-    auto const before = read_file(state_dir + "\\network.dat");
+    auto const before = read_file(state_dir + "/network.dat");
     if (!before.empty()) params = lt::read_session_params(before, lt::session_handle::save_dht_state);
     params.disk_io_constructor = lt::mmap_disk_io_constructor;
     settings_pack& p = params.settings;
@@ -182,7 +239,7 @@ void open_session(std::string const& state_dir) {
 }
 
 void close_session(std::string const& state_dir) {
-    write_file(state_dir + "\\network.dat", lt::write_session_params_buf(session->session_state(lt::session_handle::save_dht_state), lt::session_handle::save_dht_state));
+    write_file(state_dir + "/network.dat", lt::write_session_params_buf(session->session_state(lt::session_handle::save_dht_state), lt::session_handle::save_dht_state));
     session.reset();
 }
 
@@ -217,8 +274,8 @@ Json& Json::raw(char const* key, std::string const& value) {
 }
 
 Json& Json::str(char const* key, std::string const& value) {
-    // Names come from strangers. Anything that is not proper text becomes a question mark.
-    std::string const clean = narrow(wide(value).c_str());
+    // Names come from strangers.
+    std::string const clean = proper(value);
     std::string out = "\"";
     for (unsigned char c : clean) {
         if (c == '"' || c == '\\') { out += '\\'; out += char(c); }
@@ -259,7 +316,7 @@ std::int64_t number(std::string const& text) { return std::max(0ll, std::strtoll
 
 std::vector<char> read_file(std::string const& path) {
     std::vector<char> out;
-    FILE* f = _wfopen(long_path(path).c_str(), L"rb");
+    FILE* f = open_file(path, false);
     if (!f) return out;
     char part[65536];
     while (size_t const n = std::fread(part, 1, sizeof part, f)) out.insert(out.end(), part, part + n);
@@ -268,14 +325,21 @@ std::vector<char> read_file(std::string const& path) {
 }
 
 bool write_file(std::string const& path, std::vector<char> const& data) {
-    auto const to = long_path(path), fresh = to + L".new";
-    FILE* f = _wfopen(fresh.c_str(), L"wb");
+    auto const fresh = path + ".new";
+    FILE* f = open_file(fresh, true);
     if (!f) return false;
     bool ok = std::fwrite(data.data(), 1, data.size(), f) == data.size();
+#ifdef _WIN32
     ok = std::fclose(f) == 0 && ok;
-    return ok && MoveFileExW(fresh.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    return ok && MoveFileExW(long_path(fresh).c_str(), long_path(path).c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+#else
+    ok = std::fflush(f) == 0 && fsync(fileno(f)) == 0 && ok;
+    ok = std::fclose(f) == 0 && ok;
+    return ok && std::rename(fresh.c_str(), path.c_str()) == 0;
+#endif
 }
 
+#ifdef _WIN32
 void remove_file(std::string const& path) { DeleteFileW(long_path(path).c_str()); }
 
 bool cut_off(std::string const& marker) {
@@ -295,3 +359,16 @@ void mark_downloaded(std::string const& path) {
     WriteFile(h, text, sizeof text - 1, &n, nullptr);
     CloseHandle(h);
 }
+#else
+void remove_file(std::string const& path) { unlink(path.c_str()); }
+
+bool cut_off(std::string const& marker) {
+    struct stat s;
+    timespec now, up;
+    if (stat(marker.c_str(), &s) != 0 || clock_gettime(CLOCK_REALTIME, &now) != 0 || clock_gettime(CLOCK_BOOTTIME, &up) != 0) return false;
+    return s.st_mtim.tv_sec < now.tv_sec - up.tv_sec;
+}
+
+/// Linux has no such mark. Downloaded programs cannot be run before the user allows it.
+void mark_downloaded(std::string const&) {}
+#endif

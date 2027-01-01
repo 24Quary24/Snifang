@@ -79,7 +79,7 @@ pub fn draw_card(s: Screen, id: u64, mut v: ui.View<Msg>) {
                 if !ended && j.total > 0 { v.text("percent", "${std.num.min(j.received * 100 / j.total, 100)}%", big) }
             }
             if ended {
-                if j.state == .Done && !wide { v.text("where", clip(j.path.replace("/", "\\"), 66), muted) }
+                if j.state == .Done && !wide { v.text("where", clip(os_path(j.path), 66), muted) }
                 link_box(j, s.copied == id, mut v)
                 if wide { facts_list(j, mut v) }
                 v.space()
@@ -128,7 +128,8 @@ const MOST_CARDS: u64 = MOST_AT_ONCE
 pub fn card_title(j: Job) -> str { "Download ${j.id}: ${clip(j.name, 60)}" }
 
 fn card_height(j: Job, details: bool) -> f32 {
-    if j.state == .Done || j.state == .Failed { if details { CARD_DONE_TALL } else { CARD_DONE } } else if details { CARD_TALL } else { CARD_H }
+    let tall = if j.state == .Done || j.state == .Failed { if details { CARD_DONE_TALL } else { CARD_DONE } } else if details { CARD_TALL } else { CARD_H }
+    if WINDOWS { tall } else { tall - BAR_H }
 }
 
 /// Progress first, so the taskbar and title bar say how far it is.

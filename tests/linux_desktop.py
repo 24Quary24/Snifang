@@ -1,0 +1,97 @@
+"""What the tests need from a desktop on Linux: an invisible screen for each app, its windows, and clicks.
+
+Needs Xvfb, openbox, xdotool, wmctrl and xprop.
+"""
+import os
+import pathlib
+import re
+import signal
+import subprocess
+import time
+
+QUIET = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+started = []
+
+
+def screen():
+    """Starts a screen with a window manager. Returns its name for DISPLAY."""
+    read, write = os.pipe()
+    started.append(subprocess.Popen(["Xvfb", "-displayfd", str(write), "-screen", "0", "1400x900x24", "-nolisten", "tcp"], pass_fds=[write], **QUIET))
+    os.close(write)
+    with os.fdopen(read) as f:
+        name = ":" + f.readline().strip()
+    started.append(subprocess.Popen(["openbox"], env={**os.environ, "DISPLAY": name}, **QUIET))
+    time.sleep(0.3)
+    return name
+
+
+def stop():
+    for p in reversed(started):
+        p.kill()
+        p.wait()
+
+
+def environment(home):
+    """Variables that give a program a home and a screen of its own."""
+    return {**{k: v for k, v in os.environ.items() if k != "WAYLAND_DISPLAY"}, "HOME": str(home), "XDG_DATA_HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"), "DISPLAY": screen()}
+
+
+def variables(pid):
+    return dict(x.split("=", 1) for x in pathlib.Path(f"/proc/{pid}/environ").read_bytes().decode().split("\0") if "=" in x)
+
+
+def ask(env, *command):
+    return subprocess.run(command, env=env, capture_output=True, text=True, timeout=10).stdout
+
+
+def windows_of(pid):
+    """Titles, numbers and visibility of a program's windows, front to back."""
+    try:
+        env = variables(pid)
+    except OSError:
+        return []
+    order = re.findall(r"0x[0-9a-f]+", ask(env, "xprop", "-root", "_NET_CLIENT_LIST_STACKING").partition("#")[2])
+    found = []
+    for w in reversed(order):
+        about = ask(env, "xprop", "-id", w, "_NET_WM_PID", "_NET_WM_NAME")
+        owner, title = re.search(r"_NET_WM_PID\(CARDINAL\) = (\d+)", about), re.search(r'_NET_WM_NAME\(UTF8_STRING\) = "(.*)"', about)
+        if owner and title and int(owner[1]) == pid and title[1].startswith(("Snifang", "Download ")):
+            found.append((title[1], w, True))
+    return found
+
+
+def close(pid, w):
+    subprocess.run(["wmctrl", "-i", "-c", w], env=variables(pid), check=True, timeout=10)
+
+
+def lower(pid, w):
+    env = variables(pid)
+    subprocess.run(["xdotool", "windowlower", w], env=env, check=True, timeout=10)
+
+
+def click(pid, w, x, y):
+    env = variables(pid)
+    subprocess.run(["xdotool", "windowraise", w, "mousemove", "--window", w, str(x), str(y), "sleep", "0.15", "click", "1"], env=env, check=True, timeout=10)
+
+
+def running(program):
+    """Process ids of a program, by its full path, without the ones that only watch over another."""
+    found = []
+    for p in pathlib.Path("/proc").iterdir():
+        try:
+            if p.name.isdigit() and os.readlink(p / "exe") == str(program) and b"--watch" not in (p / "cmdline").read_bytes():
+                found.append(int(p.name))
+        except OSError:
+            pass
+    return found
+
+
+def kill(pid):
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def crash(pid):
+    os.kill(pid, signal.SIGSEGV)

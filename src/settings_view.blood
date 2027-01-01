@@ -88,7 +88,7 @@ fn general_page(f: Form, in_menu: bool, on_desktop: bool, mut v: ui.View<Msg>) {
     let s = f.s
     let a = s.accent.to_u32()
     group(mut v, "running", "Starting and closing") { mut v =>
-        flip(mut v, a, "autostart", "Start with Windows, in the tray, so no download is missed", s.autostart, .Autostart)
+        flip(mut v, a, "autostart", if WINDOWS { "Start with Windows, in the tray, so no download is missed" } else { "Start when you log in, in the tray, so no download is missed" }, s.autostart, .Autostart)
         let c: u64 = match s.closing { .Ask => 0, .Tray => 1, .Quit => 2 }
         choice(mut v, a, "closing", "When I close the window", ["Ask me", "Go to the tray", "Quit"], c, .Closing)
     }
@@ -97,7 +97,7 @@ fn general_page(f: Form, in_menu: bool, on_desktop: bool, mut v: ui.View<Msg>) {
         flip(mut v, a, "done", "Show a popup when a download finishes", s.done, .Done)
     }
     group(mut v, "shortcuts", "Shortcuts") { mut v =>
-        shortcut(mut v, "menu", if in_menu { "Snifang is in the Start menu, so Windows search finds it" } else { "Add Snifang to the Start menu, so Windows search finds it" }, in_menu, 1)
+        shortcut(mut v, "menu", menu_text(in_menu), in_menu, 1)
         shortcut(mut v, "desktop", if on_desktop { "Snifang is on the desktop" } else { "Put Snifang on the desktop" }, on_desktop, 2)
     }
 }
@@ -239,7 +239,7 @@ fn network_page(f: Form, mut v: ui.View<Msg>) {
     let a = s.accent.to_u32()
     group(mut v, "proxy", "Proxy") { mut v =>
         let p: u64 = match s.proxy { .System => 0, .Direct => 1, .Http => 2, .Socks => 3 }
-        choice(mut v, a, "mode", "Connect through", ["Windows", "None", "HTTP", "SOCKS5"], p, .Proxy)
+        choice(mut v, a, "mode", "Connect through", [if WINDOWS { "Windows" } else { "System" }, "None", "HTTP", "SOCKS5"], p, .Proxy)
         if p >= 2 {
             v.row("where", ui.Box { gap: 8.0 }) { mut v =>
                 box(mut v, "host", "Address", f.host, .Host)

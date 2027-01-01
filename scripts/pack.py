@@ -26,9 +26,9 @@ chromium = json.loads((ROOT / "extension-chromium" / "manifest.json").read_text(
 if chromium["version"] != version:
     sys.exit(f"the Chromium extension is {chromium['version']}, but the Firefox one is {version}")
 # What the app carries: the name in the extension's folder, and where the file comes from.
-carried = (ROOT / "src" / "native" / "addon_win.c").read_text("utf-8")
+carried = (ROOT / "src" / "native" / "addon_files.h").read_text("utf-8")
 sources = re.findall(r'#embed "\.\./\.\./(.+?)"', carried)
-names = re.findall(r'\{ L"(.+?)", ', carried)
+names = re.findall(r'\{ NAME\("(.+?)"\), ', carried)
 layout = {n: (ROOT / s).read_bytes() for n, s in zip(names, sources, strict=True)}
 exe = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "build" / "snifang.exe"
 program = exe.read_bytes()

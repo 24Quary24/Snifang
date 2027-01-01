@@ -7,6 +7,8 @@ pub const VERSION: str = "0.9.3"
 pub const ADDON: str = "0.8.0"
 const FEED: str = "https://api.github.com/repos/24Quary24/Snifang/releases/latest"
 const FILES: str = "https://github.com/24Quary24/Snifang/releases/download/"
+/// The program itself among the files of a release.
+pub const APP_FILE: str = if WINDOWS { "snifang.exe" } else { "snifang-linux-x64" }
 const MOST_BYTES: u64 = 200_000_000
 const CHECK_S: u64 = 3600
 
@@ -68,7 +70,7 @@ pub fn read_release(text: str, files: str) -> Option<Update> {
     let addon: Option<Asset> = .None
     for a in r.assets {
         if !a.browser_download_url.starts_with(files) || checksum(a).is_none() { continue }
-        if a.name == "snifang.exe" { app = .Some(a.clone()) }
+        if a.name == APP_FILE { app = .Some(a.clone()) }
         if a.name == "snifang.xpi" { addon = .Some(a.clone()) }
     }
     let .Some(program) = app else { return .None }
@@ -115,14 +117,14 @@ fn store(session: u64, a: Asset, path: str) -> Option<str> needs { WinHttp, std.
 fn install(s: Settings, u: Update, exe: str) -> Option<str> needs { WinHttp, Native, std.sys.Fs } {
     let session = open_session(s) catch { e => return .Some(e.text()) }
     defer { let _ = WinHttp.close(session) }
-    let here = exe.replace("\\", "/")
+    let here = plain_path(exe)
     if store(session, u.app, "$here.new") is .Some(why) { return .Some(why) }
     if u.addon is .Some(a) {
         let file = std.path.join(std.path.parent(here) ?? ".", "snifang.xpi")
         if store(session, a, file) is .Some(why) { return .Some(why) }
     }
-    let w = exe.replace("/", "\\")
-    // Windows lets a running program be renamed, but not replaced.
+    let w = os_path(exe)
+    // A running program can be renamed, but on Windows not replaced.
     if Native.swap(std.sys.utf8_to_utf16_nul(w), std.sys.utf8_to_utf16_nul("$w.new"), std.sys.utf8_to_utf16_nul("$w.old")) != 1 { return .Some("the app could not be replaced") }
     .None
 }
@@ -154,7 +156,7 @@ pub fn watch_updates(board: std.sync.Mutex<Board>, news: std.sync.Mutex<News>, e
     let ticks: u64 = 0
     while !board.with({ b => b.quit }) {
         // The program that was replaced may need a moment to close before it can be deleted.
-        if ticks < 50 { std.sys.Fs.remove("${exe.replace("\\", "/")}.old") ?? () }
+        if ticks < 50 { std.sys.Fs.remove("${plain_path(exe)}.old") ?? () }
         ticks += 1
         let (s, idle) = board.with { b =>
             let busy = false

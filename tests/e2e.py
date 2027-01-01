@@ -23,12 +23,25 @@ import sys
 import tempfile
 import threading
 import time
-import winreg
 import zipfile
 import io
 
+WIN = os.name == "nt"
+if WIN:
+    import winreg
+else:
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import linux_desktop
+# The names that differ: of programs, of the app in a release, and of its folder.
+EXE = ".exe" if WIN else ""
+RELEASED = "snifang.exe" if WIN else "snifang-linux-x64"
+OWN = "Snifang" if WIN else "snifang"
+YTDLP = "yt-dlp.exe" if WIN else "yt-dlp_linux"
+DENO = "deno-x86_64-pc-windows-msvc.zip" if WIN else "deno-x86_64-unknown-linux-gnu.zip"
+FFMPEG = ["ffmpeg-essentials_build.7z", "ffmpeg-essentials_build.zip"] if WIN else ["ffmpeg-linux-x64.zip"]
+
 # Test windows must not pop up on the desktop of whoever runs this.
-HIDDEN = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=subprocess.SW_HIDE)
+HIDDEN = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=subprocess.SW_HIDE) if WIN else None
 DATA = random.Random(7).randbytes(24 * 1024 * 1024 + 123)
 LOCK = threading.Lock()
 HITS = {}
@@ -37,6 +50,19 @@ AGENTS = {}
 SENT = {}
 BUSY = {}
 PEAK = {}
+
+
+def home_env(home):
+    """Variables that give the app a home of its own. Both systems also get LOCALAPPDATA, where the tests look."""
+    return {**(os.environ if WIN else linux_desktop.environment(home)), "LOCALAPPDATA": str(home), "USERPROFILE": str(home)}
+
+
+def end(pid):
+    """Ends a program by force, as Task Manager does."""
+    if WIN:
+        subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)
+    else:
+        linux_desktop.kill(pid)
 
 
 def hit(path):
@@ -135,9 +161,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not path.endswith("/latest"):
                 return self.reply(200, {}, path.encode())
             n = min(n, 3)
-            file = f"/{kind}/ytdlp/{n}/yt-dlp.exe"
+            file = f"/{kind}/ytdlp/{n}/{YTDLP}"
             digest = hashlib.sha256(b"other" if n == 3 else file.encode()).hexdigest()
-            return self.reply(200, {}, json.dumps({"tag_name": f"2026.0{n}.01", "assets": [{"name": "yt-dlp.exe", "browser_download_url": f"{base}{n}/yt-dlp.exe", "digest": "sha256:" + digest}]}).encode())
+            return self.reply(200, {}, json.dumps({"tag_name": f"2026.0{n}.01", "assets": [{"name": YTDLP, "browser_download_url": f"{base}{n}/{YTDLP}", "digest": "sha256:" + digest}]}).encode())
         if "/deno/" in path or "/ffmpeg/" in path:
             # Real archives with a small program in them. The 7z is broken, so the zip has to do.
             _, kind, slug, rest = path.split("/", 3)
@@ -145,7 +171,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.reply(404, {}, b"")
             if rest != "latest":
                 return self.reply(200, {}, self.server.kits[rest])
-            names = {"deno": ["deno-x86_64-pc-windows-msvc.zip"], "ffmpeg": ["ffmpeg-essentials_build.7z", "ffmpeg-essentials_build.zip"]}[slug]
+            names = {"deno": [DENO], "ffmpeg": FFMPEG}[slug]
             tag = {"deno": "v2.0.1", "ffmpeg": "9.1"}[slug] if n == 1 else {"deno": "v2.1.0", "ffmpeg": "9.2"}[slug]
             base = f"http://127.0.0.1:{self.server.server_port}/kits/{slug}/"
             sums = {x: hashlib.sha256(b"other" if n > 1 and slug == "deno" else self.server.kits[x]).hexdigest() for x in names}
@@ -154,11 +180,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # The new version is offered once, so the updated app does not update again.
             kind = path.split("/")[1]
             base = f"http://127.0.0.1:{self.server.server_port}/{kind}/"
-            wrong = {"snifang.exe": b"damaged"} if kind == "damaged" else {}
-            files = {"snifang.exe": self.server.fresh, "snifang.xpi": b"new extension"}
+            wrong = {RELEASED: b"damaged"} if kind == "damaged" else {}
+            files = {RELEASED: self.server.fresh, "snifang.xpi": b"new extension"}
             assets = [{"name": k, "browser_download_url": base + k, "digest": "sha256:" + hashlib.sha256(wrong.get(k, v)).hexdigest()} for k, v in files.items()]
             return self.reply(200 if n == 1 else 404, {}, json.dumps({"tag_name": "v99.0.0", "assets": assets}).encode())
-        if path.endswith("/snifang.exe"):
+        if path.endswith("/" + RELEASED):
             return self.reply(200, {}, self.server.fresh)
         if path.endswith("/snifang.xpi"):
             return self.reply(200, {}, b"new extension")
@@ -306,6 +332,9 @@ def main():
         assert only(downloads("/normal.bin")).name == "normal.bin"
         assert 4 <= HITS["/normal.bin"] < 40, f"{HITS['/normal.bin']} requests"
 
+    def not_runnable(f):
+        assert not f.stat().st_mode & 0o111, "a download can be run"
+
     def named():
         assert only(downloads("/named.bin")).name == ".._.._evil name.bin"
 
@@ -369,6 +398,9 @@ def main():
         assert extra < 6 * 1024 * 1024 and extra < saved, f"downloaded {extra} bytes again, saved {saved}"
 
     def marked():
+        if not WIN:
+            # Linux has no such mark. A download must not be ready to run instead.
+            return not_runnable(only(downloads("/marked.exe")))
         f = only(downloads("/marked.exe"))
         with open(str(f) + ":Zone.Identifier") as z:
             assert "ZoneId=3" in z.read()
@@ -385,9 +417,9 @@ def main():
     def app(name, program=exe, feed="1", **settings):
         """Runs the window with its own settings. Gives a way to send it links, and its download folder."""
         home = root / name
-        (home / "Snifang").mkdir(parents=True)
-        (home / "Snifang" / "settings.json").write_text(json.dumps(settings))
-        env = {**os.environ, "LOCALAPPDATA": str(home), "USERPROFILE": str(home), "SNIFANG_TEST": feed}
+        (home / OWN).mkdir(parents=True)
+        (home / OWN / "settings.json").write_text(json.dumps(settings))
+        env = {**home_env(home), "SNIFANG_TEST": feed}
 
         def send(path, caller="snifang@snifang.app", url=None, headers=(), media=False):
             raw = json.dumps({"url": url or base + path, "headers": list(headers), "media": media, "name": ""}).encode()
@@ -397,7 +429,7 @@ def main():
         window = subprocess.Popen([str(program)], env=env, startupinfo=HIDDEN)
         send.window = window
         try:
-            wait_for(lambda: (home / "Snifang" / ".window.lock.lock").exists(), "window start")
+            wait_for(lambda: (home / OWN / ".window.lock.lock").exists(), "window start")
             time.sleep(0.5)
             # An update may replace the window this early.
             assert program != exe or window.poll() is None, f"window exited with {window.returncode}"
@@ -435,10 +467,10 @@ def main():
             p = subprocess.run([exe, "host.json", "snifang@snifang.app"], input=struct.pack("<I", len(raw)) + raw, capture_output=True, env=env, timeout=10)
             assert json.loads(p.stdout[4:]) .items() >= {"ok": True, "accent": "#0f766e"}.items(), p.stdout
             assert re.fullmatch(r"\d+\.\d+\.\d+", json.loads(p.stdout[4:])["version"]), p.stdout
-            seen, version = (pathlib.Path(env["LOCALAPPDATA"]) / "Snifang" / "browser.seen").read_text().split()
+            seen, version = (pathlib.Path(env["LOCALAPPDATA"]) / OWN / "browser.seen").read_text().split()
             assert abs(int(seen) - time.time()) < 20 and version == "0.5.9", (seen, version)
             # The user hears once that it is old, and once that it was updated.
-            told = pathlib.Path(env["LOCALAPPDATA"]) / "Snifang" / "addon.told"
+            told = pathlib.Path(env["LOCALAPPDATA"]) / OWN / "addon.told"
             newest = json.loads(p.stdout[4:])["addon"]
             wait_for(lambda: told.exists() and told.read_text() == f"old {newest};", "word of the old extension")
             raw = json.dumps({"hello": True, "version": newest}).encode()
@@ -447,22 +479,24 @@ def main():
 
     def running(program):
         """Process ids of a program, by its full path."""
+        if not WIN:
+            return linux_desktop.running(program)
         query = f"Get-CimInstance Win32_Process -Filter \"Name='{program.name}'\" | ? {{ $_.ExecutablePath -eq '{program}' -and $_.CommandLine -notlike '*--watch*' }} | % ProcessId"
         return [int(x) for x in subprocess.run(["powershell", "-NoProfile", "-Command", query], capture_output=True, text=True, timeout=30).stdout.split()]
 
     def updated(kind):
         place = root / ("place " + kind)
         place.mkdir()
-        program = place / f"snifang-{kind}.exe"
+        program = place / f"snifang-{kind}{EXE}"
         shutil.copy2(exe, program)
         before = program.read_bytes()
         try:
             with app(kind, program=program, feed=f"{base}/{kind}", auto_update=True):
                 if kind == "damaged":
-                    wait_for(lambda: HITS.get("/damaged/snifang.exe"), "download of the update")
+                    wait_for(lambda: HITS.get("/damaged/" + RELEASED), "download of the update")
                     time.sleep(2)
                     assert program.read_bytes() == before and running(program), "a damaged update was used"
-                    assert HITS["/damaged/snifang.exe"] == 1, "keeps downloading a damaged update"
+                    assert HITS["/damaged/" + RELEASED] == 1, "keeps downloading a damaged update"
                     return
                 wait_for(lambda: program.exists() and program.read_bytes() == server.fresh, "new program in place")
                 assert (place / "snifang.xpi").read_bytes() == b"new extension"
@@ -471,7 +505,7 @@ def main():
                 assert len(running(program)) == 1, running(program)
         finally:
             for pid in running(program):
-                subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)
+                end(pid)
 
     def speed(path):
         p = subprocess.run([exe, "speed"], env={**os.environ, "SNIFANG_TEST": base + path}, capture_output=True, text=True, timeout=40)
@@ -482,9 +516,9 @@ def main():
         assert got and 110 < float(got[1]) < 140 and int(got[2]) < 200, p.stderr
 
     def own_ytdlp():
-        tools = root / "tool" / "Snifang" / "tools"
-        env = {**os.environ, "LOCALAPPDATA": str(root / "tool"), "USERPROFILE": str(root / "tool"), "SNIFANG_TEST": f"{base}/tool"}
-        (root / "tool" / "Snifang").mkdir(parents=True)
+        tools = root / "tool" / OWN / "tools"
+        env = {**home_env(root / "tool"), "SNIFANG_TEST": f"{base}/tool"}
+        (root / "tool" / OWN).mkdir(parents=True)
 
         def start(check, what):
             window = subprocess.Popen([exe], env=env, startupinfo=HIDDEN)
@@ -497,28 +531,38 @@ def main():
 
         version = lambda: (tools / "yt-dlp.version").read_text() if (tools / "yt-dlp.version").exists() else ""
         start(lambda: version() == "2026.01.01", "first install")
-        assert (tools / "yt-dlp.exe").read_bytes() == b"/tool/ytdlp/1/yt-dlp.exe"
+        assert (tools / ("yt-dlp" + EXE)).read_bytes() == f"/tool/ytdlp/1/{YTDLP}".encode()
         start(lambda: version() == "2026.02.01", "update")
-        assert (tools / "yt-dlp.exe").read_bytes() == b"/tool/ytdlp/2/yt-dlp.exe"
-        start(lambda: HITS.get("/tool/ytdlp/3/yt-dlp.exe"), "third download")
-        assert version() == "2026.02.01" and (tools / "yt-dlp.exe").read_bytes() == b"/tool/ytdlp/2/yt-dlp.exe", "used a damaged yt-dlp"
+        assert (tools / ("yt-dlp" + EXE)).read_bytes() == f"/tool/ytdlp/2/{YTDLP}".encode()
+        start(lambda: HITS.get(f"/tool/ytdlp/3/{YTDLP}"), "third download")
+        assert version() == "2026.02.01" and (tools / ("yt-dlp" + EXE)).read_bytes() == f"/tool/ytdlp/2/{YTDLP}".encode(), "used a damaged yt-dlp"
 
     def own_kits():
-        windows = os.environ["SystemRoot"] + "\\System32"
-        small = (pathlib.Path(windows) / "where.exe").read_bytes()
+        # A small program, and a folder without any of the ones that are looked for.
+        if WIN:
+            windows = os.environ["SystemRoot"] + "\\System32"
+            small = (pathlib.Path(windows) / "where.exe").read_bytes()
+        else:
+            windows = str(root / "nothing")
+            small = pathlib.Path("/bin/true").read_bytes()
 
         def packed(*names):
             out = io.BytesIO()
             with zipfile.ZipFile(out, "w") as z:
                 for x in names:
-                    z.writestr(x, small)
+                    about = zipfile.ZipInfo(x)
+                    about.external_attr = 0o100755 << 16
+                    z.writestr(about, small)
             return out.getvalue()
-        server.kits = {"deno-x86_64-pc-windows-msvc.zip": packed("deno.exe"), "ffmpeg-essentials_build.7z": b"not an archive",
-                       "ffmpeg-essentials_build.zip": packed("ffmpeg-9/bin/ffmpeg.exe", "ffmpeg-9/bin/ffplay.exe", "ffmpeg-9/bin/ffprobe.exe")}
+        server.kits = {DENO: packed("deno" + EXE)}
+        if WIN:
+            server.kits |= {"ffmpeg-essentials_build.7z": b"not an archive", "ffmpeg-essentials_build.zip": packed("ffmpeg-9/bin/ffmpeg.exe", "ffmpeg-9/bin/ffplay.exe", "ffmpeg-9/bin/ffprobe.exe")}
+        else:
+            server.kits |= {FFMPEG[0]: packed("ffmpeg", "ffplay", "ffprobe")}
         home = root / "kits"
-        tools = home / "Snifang" / "tools"
+        tools = home / OWN / "tools"
         tools.mkdir(parents=True)
-        env = {**os.environ, "LOCALAPPDATA": str(home), "USERPROFILE": str(home), "SNIFANG_TEST": f"{base}/kits"}
+        env = {**home_env(home), "SNIFANG_TEST": f"{base}/kits"}
         version = lambda name: (tools / f"{name}.version").read_text().split()[0] if (tools / f"{name}.version").exists() else ""
 
         def start(path, check, what):
@@ -532,18 +576,19 @@ def main():
 
         own = home / "own"
         own.mkdir()
-        for x in ("ffmpeg.exe", "node.exe"):
-            (own / x).write_bytes(small)
-        start(f"{windows};{own}", lambda: time.sleep(3), None)
+        for x in ("ffmpeg", "node"):
+            (own / (x + EXE)).write_bytes(small)
+        start(f"{windows}{os.pathsep}{own}", lambda: time.sleep(3), None)
         assert not HITS.get("/kits/ffmpeg/latest") and not HITS.get("/kits/deno/latest"), "ignored the copies on the computer"
         start(windows, lambda: version("ffmpeg") == "9.1" and version("deno") == "v2.0.1", "installation")
-        assert sorted(x.name for x in tools.iterdir()) == ["deno.exe", "deno.version", "ffmpeg.exe", "ffmpeg.version", "ffprobe.exe"], list(tools.iterdir())
+        ours = {"snifang-unpack", "snifang-helpers-licenses.txt"}
+        assert sorted(x.name for x in tools.iterdir() if x.name not in ours) == sorted(["deno" + EXE, "deno.version", "ffmpeg" + EXE, "ffmpeg.version", "ffprobe" + EXE]), list(tools.iterdir())
         start(windows, lambda: time.sleep(3), None)
         assert HITS["/kits/ffmpeg/latest"] == 1, "looked for a new one too soon"
         for name in ("deno", "ffmpeg"):
             (tools / f"{name}.version").write_text(version(name) + " 1000")
-        start(windows, lambda: version("ffmpeg") == "9.2" and HITS.get("/kits/deno/deno-x86_64-pc-windows-msvc.zip") == 2, "update")
-        assert version("deno") == "v2.0.1" and (tools / "deno.exe").read_bytes() == small, "used a damaged download"
+        start(windows, lambda: version("ffmpeg") == "9.2" and HITS.get(f"/kits/deno/{DENO}") == 2, "update")
+        assert version("deno") == "v2.0.1" and (tools / ("deno" + EXE)).read_bytes() == small, "used a damaged download"
 
     def refused_video():
         with app("refused", retries=3) as (send, folder, env):
@@ -554,6 +599,20 @@ def main():
             wait_for(lambda: any(j["state"] == "Failed" and "403" in j["error"] for j in saved_list(env).values()), "giving up", 40)
 
     def in_tray():
+        if not WIN:
+            with app("tray", closing="Tray", autostart=True) as (send, folder, env):
+                start = (pathlib.Path(env["LOCALAPPDATA"]) / OWN / "start.desktop").read_text()
+                assert f'Exec="{exe}" --tray\n' in start, start
+                pid = send.window.pid
+                linux_desktop.close(pid, wait_for(lambda: windows_of(pid), "main window")[0][1])
+                wait_for(lambda: not [t for t, _, _ in windows_of(pid) if t == "Snifang"], "the window to go", 5)
+                assert send.window.poll() is None, "closing ended the app instead of hiding it"
+                assert send("/tray.bin")["ok"]
+                wait_for((folder / "tray.bin").exists, "download while hidden")
+            with app("quits", closing="Quit") as (send, _, _env):
+                linux_desktop.close(send.window.pid, wait_for(lambda: windows_of(send.window.pid), "main window")[0][1])
+                assert send.window.wait(10) == 0
+            return
         run_key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_ALL_ACCESS)
         user = ctypes.windll.user32
         user.FindWindowExW.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p]
@@ -590,12 +649,14 @@ def main():
         """The saved downloads by name. The file is replaced while the app runs, so reading may take a few tries."""
         for _ in range(30):
             with contextlib.suppress(OSError, ValueError):
-                return {j["name"]: j for j in json.loads((pathlib.Path(env["LOCALAPPDATA"]) / "Snifang" / "downloads.json").read_text("utf-8"))}
+                return {j["name"]: j for j in json.loads((pathlib.Path(env["LOCALAPPDATA"]) / OWN / "downloads.json").read_text("utf-8"))}
             time.sleep(0.1)
         return {}
 
     def windows_of(pid):
         """Titles, handles and visibility of a program's windows, front to back."""
+        if not WIN:
+            return linux_desktop.windows_of(pid)
         user, found = ctypes.windll.user32, []
 
         @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
@@ -612,6 +673,8 @@ def main():
 
     def crash(pid):
         """Makes a program read memory that is not there, as a real bug would."""
+        if not WIN:
+            return linux_desktop.crash(pid)
         k = ctypes.windll.kernel32
         k.OpenProcess.restype = ctypes.c_void_p
         h = ctypes.c_void_p(k.OpenProcess(0x1F0FFF, False, pid))
@@ -621,7 +684,7 @@ def main():
     def crashed():
         place = root / "place crash"
         place.mkdir()
-        program = place / "snifang-crash.exe"
+        program = place / ("snifang-crash" + EXE)
         shutil.copy2(exe, program)
         try:
             with app("crash", program=program, connections=4, after="Nothing") as (send, folder, env):
@@ -630,21 +693,21 @@ def main():
                 wait_for(lambda: saved_list(env).get("slow-crash.bin", {}).get("part") and SENT.get("/slow-crash.bin", 0) > 8 << 20, "some progress", 40)
                 crash(first)
                 # Blood reports a bad memory access with its own code.
-                assert send.window.wait(15) in (101, 0xC0000005), hex(send.window.returncode)
+                assert send.window.wait(15) in (101, 0xC0000005, -11), hex(send.window.returncode)
                 again = wait_for(lambda: running(program), "start after the crash")
                 assert again != [first] and len(again) == 1, again
                 wait_for((folder / "slow-crash.bin").exists, "end of the download")
                 assert digest(folder / "slow-crash.bin") == good
                 assert wait_for(lambda: saved_list(env)["slow-crash.bin"]["ended"] and saved_list(env)["slow-crash.bin"]["spent_ms"], "time taken") < 60_000
                 assert SENT["/slow-crash.bin"] < len(DATA) * 1.5, f"{SENT['/slow-crash.bin']} bytes sent for {len(DATA)}"
-                assert " code " in (pathlib.Path(env["LOCALAPPDATA"]) / "Snifang" / "crashes.txt").read_text()
+                assert " code " in (pathlib.Path(env["LOCALAPPDATA"]) / OWN / "crashes.txt").read_text()
                 # Ended by Task Manager, it stays closed.
-                subprocess.run(["taskkill", "/F", "/PID", str(again[0])], capture_output=True)
+                end(again[0])
                 time.sleep(2)
                 assert running(program) == [], "came back after Task Manager ended it"
         finally:
             for pid in running(program):
-                subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)
+                end(pid)
 
     def reopen(env, *args):
         return subprocess.Popen([exe, *args], env=env, startupinfo=HIDDEN)
@@ -670,22 +733,34 @@ def main():
         # A stand-in for Explorer, which would start the program with the real user's settings.
         place = root / "place quiet"
         place.mkdir()
-        for name in ("snifang-quiet.exe", "explorer.exe"):
+        for name in ("snifang-quiet" + EXE, "explorer" + EXE):
             shutil.copy2(exe, place / name)
-        env = {**os.environ, "LOCALAPPDATA": str(place), "USERPROFILE": str(place), "SNIFANG_TEST": "1", "PATH": f"{place};{os.environ['PATH']}"}
+        env = {**home_env(place), "SNIFANG_TEST": "1", "PATH": f"{place}{os.pathsep}{os.environ['PATH']}"}
         raw = json.dumps({"url": base + "/quiet.bin", "headers": [], "media": False, "name": ""}).encode()
-        p = subprocess.run([str(place / "snifang-quiet.exe"), "host.json", "snifang@snifang.app"], input=struct.pack("<I", len(raw)) + raw, capture_output=True, env=env, timeout=30)
+        p = subprocess.run([str(place / ("snifang-quiet" + EXE)), "host.json", "snifang@snifang.app"], input=struct.pack("<I", len(raw)) + raw, capture_output=True, env=env, timeout=30)
         assert json.loads(p.stdout[4:])["ok"]
-        assert abs(int((place / "Snifang" / "quiet.start").read_text()) - time.time()) < 20
+        assert abs(int((place / OWN / "quiet.start").read_text()) - time.time()) < 20
+        if not WIN:
+            # Here the real window starts, and has to outlive the program that the browser started.
+            pid = wait_for(lambda: running(place / "snifang-quiet"), "start of the window")[0]
+            try:
+                wait_for((place / "Downloads" / "Snifang" / "quiet.bin").exists, "download")
+                assert [t for t, _, _ in windows_of(pid) if t == "Snifang"] == [], "the main window is there"
+            finally:
+                end(pid)
         home = root / "quiet"
-        (home / "Snifang").mkdir(parents=True)
-        (home / "Snifang" / "settings.json").write_text('{"welcomed":true}')
-        (home / "Snifang" / "quiet.start").write_text(str(int(time.time())))
-        env = {**os.environ, "LOCALAPPDATA": str(home), "USERPROFILE": str(home), "SNIFANG_TEST": "1"}
+        (home / OWN).mkdir(parents=True)
+        (home / OWN / "settings.json").write_text('{"welcomed":true}')
+        (home / OWN / "quiet.start").write_text(str(int(time.time())))
+        env = {**home_env(home), "SNIFANG_TEST": "1"}
         # Without HIDDEN: the program itself must keep the window away.
         window = subprocess.Popen([exe], env=env)
         try:
-            wait_for(lambda: windows_of(window.pid), "window")
+            if WIN:
+                wait_for(lambda: windows_of(window.pid), "window")
+            else:
+                time.sleep(2)  # hidden windows cannot be found there
+                assert window.poll() is None
             for _ in range(15):
                 assert not any(seen for _, _, seen in windows_of(window.pid)), windows_of(window.pid)
                 time.sleep(0.1)
@@ -694,7 +769,6 @@ def main():
             window.wait()
 
     def card_on_top():
-        user = ctypes.windll.user32
         with app("front", welcomed=True) as (send, _, _env):
             pid = send.window.pid
             card = lambda n: next((w for t, w, _ in windows_of(pid) if t.startswith(f"Download {n}:")), None)
@@ -703,15 +777,16 @@ def main():
                 raw = json.dumps({"url": base + "/slow-front.mp4", "headers": [], "media": True, "name": "", "quality": quality}).encode()
                 p = subprocess.run([exe, "host.json", "snifang@snifang.app"], input=struct.pack("<I", len(raw)) + raw, capture_output=True, env=_env, timeout=30)
                 assert json.loads(p.stdout[4:])["ok"]
-                w = ctypes.c_void_p(wait_for(lambda: card(n), f"small window {n}"))
-                main = ctypes.c_void_p(next(w for t, w, _ in windows_of(pid) if t == "Snifang"))
-                # Shown off the screen and behind the main window, as if another program were in front.
-                user.SetWindowPos(w, main, -6000, 0, 0, 0, 0x1 | 0x10 | 0x40)
+                w = wait_for(lambda: card(n), f"small window {n}")
+                if WIN:
+                    main = ctypes.c_void_p(next(w for t, w, _ in windows_of(pid) if t == "Snifang"))
+                    # Shown off the screen and behind the main window, as if another program were in front.
+                    ctypes.windll.user32.SetWindowPos(ctypes.c_void_p(w), main, -6000, 0, 0, 0, 0x1 | 0x10 | 0x40)
                 wait_for(lambda: [t.split(":")[0] for t, _, _ in windows_of(pid)][0] == f"Download {n}", f"small window {n} in front", 5)
 
     def at_the_end():
         with app("end", welcomed=True, after="ShutDown") as (send, folder, env):
-            here = pathlib.Path(env["LOCALAPPDATA"]) / "Snifang"
+            here = pathlib.Path(env["LOCALAPPDATA"]) / OWN
             wait_for(lambda: '"after":"Nothing"' in (here / "settings.json").read_text().replace(" ", ""), "forgetting the old choice")
             assert send("/end1.bin")["ok"]
             wait_for((folder / "end1.bin").exists, "download")
@@ -734,8 +809,16 @@ def main():
 
     def clicker(pid, title="Snifang", wide=980):
         """Shows a window off the screen and gives a way to click in it, in sizes of a window this wide."""
+        w = wait_for(lambda: next((w for t, w, _ in windows_of(pid) if t.startswith(title)), None), title)
+        if not WIN:
+            def real_click(x, y):
+                # The desktop's title bar takes the place of ours, which is 36 high.
+                linux_desktop.click(pid, w, x, y - 36)
+                time.sleep(0.5)
+            time.sleep(1)
+            return real_click
         user = ctypes.windll.user32
-        w = ctypes.c_void_p(wait_for(lambda: next((w for t, w, _ in windows_of(pid) if t.startswith(title)), None), title))
+        w = ctypes.c_void_p(w)
         # Never the active window, or windows of other tests would interrupt a press.
         user.SetWindowLongW(w, -20, user.GetWindowLongW(w, -20) | 0x80 | 0x08000000)
         user.SetWindowPos(w, None, -6000, 0, 0, 0, 0x1 | 0x4 | 0x10 | 0x40)
@@ -754,7 +837,7 @@ def main():
 
     def removing():
         with app("removing", welcomed=True) as (send, folder, env):
-            kept = lambda: json.loads((pathlib.Path(env["LOCALAPPDATA"]) / "Snifang" / "settings.json").read_text())
+            kept = lambda: json.loads((pathlib.Path(env["LOCALAPPDATA"]) / OWN / "settings.json").read_text())
             click = clicker(send.window.pid)
             for name in ("one", "two", "three"):
                 assert send(f"/rm-{name}.zip")["ok"]
@@ -786,7 +869,7 @@ def main():
             time.sleep(1)  # the window shrinks when the download is done
             click = clicker(send.window.pid, "Download 1:", 480)
             click(140, 282)
-            shown = pathlib.Path(env["LOCALAPPDATA"]) / "Snifang" / "shown.txt"
+            shown = pathlib.Path(env["LOCALAPPDATA"]) / OWN / "shown.txt"
             wait_for(shown.exists, "the folder", 5)
             assert pathlib.Path(shown.read_text()) == folder / "shown.bin"
             wait_for(lambda: not [t for t, _, _ in windows_of(send.window.pid) if t.startswith("Download 1:")], "the small window to close", 5)
@@ -796,7 +879,7 @@ def main():
         for shown in (True, False):
             with app(f"kofi-{shown}", welcomed=True, kofi=shown) as (send, _folder, env):
                 click = clicker(send.window.pid)
-                opened = pathlib.Path(env["LOCALAPPDATA"]) / "Snifang" / "opened.txt"
+                opened = pathlib.Path(env["LOCALAPPDATA"]) / OWN / "opened.txt"
                 click(90, 486)
                 if shown:
                     wait_for(opened.exists, "the page", 5)
@@ -811,8 +894,8 @@ def main():
             click = clicker(send.window.pid)
             for _ in range(3):
                 click(790, 657)
-            wait_for((pathlib.Path(env["LOCALAPPDATA"]) / "Snifang" / "menu.lnk").exists, "Start menu shortcut", 5)
-            assert not (pathlib.Path(env["LOCALAPPDATA"]) / "Snifang" / "desktop.lnk").exists()
+            wait_for((pathlib.Path(env["LOCALAPPDATA"]) / OWN / ("menu.lnk" if WIN else "menu.desktop")).exists, "Start menu shortcut", 5)
+            assert not (pathlib.Path(env["LOCALAPPDATA"]) / OWN / ("desktop.lnk" if WIN else "desktop.desktop")).exists()
 
     def many_connections():
         # Three files with 64 connections each, so all of them need room at once.
@@ -831,7 +914,7 @@ def main():
         with app("sealed", limit_kb=2000) as (send, folder, env):
             start = time.monotonic()
             assert send("/sealed.bin", headers=["Cookie: s=topsecret"]) == {"ok": True, "accent": "#7c3aed"}
-            saved = pathlib.Path(env["LOCALAPPDATA"]) / "Snifang" / "downloads.json"
+            saved = pathlib.Path(env["LOCALAPPDATA"]) / OWN / "downloads.json"
             wait_for(lambda: saved.exists() and "sealed:" in saved.read_text("utf-8"), "saved list")
             assert "topsecret" not in saved.read_text("utf-8")
             # Windows can buffer several ranges ahead of the reader. Time the completed download.
@@ -860,8 +943,9 @@ def main():
             tool = folder / "Archives" / "tools" / "inner" / "tool.exe"
             wait_for(tool.exists, "unpacked file")
             wait_for(lambda: not (folder / "Archives" / "tools.zip").exists(), "archive removal")
-            with open(str(tool) + ":Zone.Identifier") as z:
-                assert "ZoneId=3" in z.read()
+            if WIN:
+                with open(str(tool) + ":Zone.Identifier") as z:
+                    assert "ZoneId=3" in z.read()
             assert send("/login.mp4") == {"ok": True, "accent": "#7c3aed"}
             wait_for((folder / "Videos" / "login.mp4").exists, "download with a login")
 
@@ -927,6 +1011,8 @@ def main():
             except Exception as e:  # report every failing test, not just the first
                 bad += 1
                 print(f"FAIL {name}: {type(e).__name__}: {e}")
+    if not WIN:
+        linux_desktop.stop()
     print(f"{len(tests) - bad}/{len(tests)} passed" + (f"; files in {root}" if bad else ""))
     if not bad:
         shutil.rmtree(root, ignore_errors=True)

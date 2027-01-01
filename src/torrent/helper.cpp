@@ -29,8 +29,12 @@
 #include <condition_variable>
 #include <cstdio>
 #include <deque>
+#ifdef _WIN32
 #include <fcntl.h>
 #include <io.h>
+#else
+#include <unistd.h>
+#endif
 #include <iostream>
 #include <map>
 #include <mutex>
@@ -41,6 +45,11 @@ using namespace std::chrono_literals;
 
 namespace {
 
+#ifdef _WIN32
+constexpr char SLASH = '\\';
+#else
+constexpr char SLASH = '/';
+#endif
 constexpr int CELLS = 48;
 constexpr size_t MOST_PEOPLE = 24;
 constexpr int ENOUGH = 10; // people to have before the DHT is left alone
@@ -65,7 +74,7 @@ std::string state_dir;
 std::map<int, Torrent> torrents;
 bool pex = true;
 
-std::string state_file(int id, char const* ending) { return state_dir + "\\" + std::to_string(id) + ending; }
+std::string state_file(int id, char const* ending) { return state_dir + "/" + std::to_string(id) + ending; }
 
 void fail(int id, std::string const& why) { say(Json("error").num("id", id).str("why", why)); }
 
@@ -213,7 +222,7 @@ void move(int id, Torrent& t, std::string const& folder, std::string const& name
         if (top != name) t.h.rename_file(i, name + path.substr(top.size()));
     }
     t.moving = true;
-    t.move_to = folder + "\\" + name;
+    t.move_to = folder + SLASH + name;
     t.h.move_storage(folder, lt::move_flags_t::fail_if_exist);
 }
 
@@ -376,13 +385,20 @@ bool obey(std::vector<std::string> const& w) {
 } // namespace
 
 int main(int argc, char** argv) {
+#ifdef _WIN32
     _setmode(_fileno(stdin), _O_BINARY);
     _setmode(_fileno(stdout), _O_BINARY);
+#endif
     if (argc != 2) {
         std::fputs("This belongs to Snifang, which starts it for torrents.\n", stderr);
         return 2;
     }
     state_dir = decode(argv[1]);
+#ifndef _WIN32
+    // Each distribution keeps its certificates elsewhere, and OpenSSL in here only knows where it was built.
+    for (auto* file : {"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem"})
+        if (access(file, R_OK) == 0) { setenv("SSL_CERT_FILE", file, 0); break; }
+#endif
     std::mutex lock;
     std::deque<std::string> lines;
     bool ended = false;

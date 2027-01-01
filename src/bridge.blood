@@ -38,15 +38,7 @@ fn good_quality(q: str) -> bool {
     true
 }
 
-pub fn app_dir() -> str needs { std.sys.Env } {
-    std.path.join(std.sys.Env.var("LOCALAPPDATA") ?? ".", "Snifang")
-}
-
 pub fn inbox_dir() -> str needs { std.sys.Env } { std.path.join(app_dir(), "inbox") }
-
-pub fn download_dir() -> str needs { std.sys.Env } {
-    std.path.join(std.sys.Env.var("USERPROFILE") ?? ".", "Downloads/Snifang")
-}
 
 /// The extension saying it is there.
 @derive(std.Json, Eq, Show)
@@ -103,7 +95,7 @@ pub fn addon_news(seen: str, told: str, since: u64, now: u64, patience: u64) -> 
     }
 }
 
-/// Says with a Windows notification that the extension is old, and later that it was updated.
+/// Says with a notification of the system that the extension is old, and later that it was updated.
 pub fn tell_about_addon(since: u64, hidden: bool) needs { Native, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let file = std.path.join(app_dir(), "addon.told")
     let told = std.sys.Fs.read_text(file) ?? ""
@@ -227,10 +219,7 @@ pub fn serve_browser(exe: str) -> u8 needs { WinHttp, Native, std.sys.Stdio, std
     std.sys.Fs.write_atomic(file, std.bytes.of_str(sealed)) catch { _ => { reply(false, "could not store the download"); return 1 } }
     if !window_open() {
         std.sys.Fs.write_atomic(quiet_file(), std.bytes.of_str("${now_s()}")) ?? ()
-        // Explorer starts the window outside the browser's process group, so it outlives the browser.
-        let cmd = std.sys.command("explorer.exe")
-        std.sys.arg(mut cmd, exe.replace("/", "\\"))
-        let _ = try std.sys.Process.run_status(cmd)
+        start_window(exe)
     }
     reply(true, "")
     0
@@ -270,7 +259,7 @@ pub fn leave_torrent(what: str) -> bool needs { Native, std.sys.Fs, std.sys.Env,
     }
     let bytes = std.sys.Fs.read(what) catch { _ => return false }
     if !looks_like_torrent(bytes) { return false }
-    let name = std.path.file_name(what.replace("\\", "/")) ?? "x.torrent"
+    let name = std.path.file_name(plain_path(what)) ?? "x.torrent"
     std.sys.Fs.write_atomic("$at $name", bytes) catch { _ => return false }
     true
 }
@@ -309,23 +298,39 @@ pub fn chromium_dir() -> str needs { std.sys.Env } { std.path.join(app_dir(), "c
 pub fn write_chromium() -> bool needs { Native, std.sys.Fs, std.sys.Env } {
     let dir = chromium_dir()
     std.sys.Fs.make_dir_all(dir) catch { _ => return false }
-    Native.write_addon(std.sys.utf8_to_utf16_nul(dir.replace("/", "\\"))) == 1
+    Native.write_addon(std.sys.utf8_to_utf16_nul(os_path(dir))) == 1
 }
 
 /// Tells the browsers where this program is. Only touches the current user.
 pub fn connect_browsers(exe: str) needs { Native, std.sys.Fs, std.sys.Env } {
     let origins: Vec<str> = []
     for id in CHROMIUM_IDS { origins.push("$CHROMIUM$id/") }
-    connect(exe, "$HOST_NAME.json", "\"allowed_extensions\":[\"$EXTENSION\"]", ["Mozilla"])
-    connect(exe, "$HOST_NAME.chromium.json", "\"allowed_origins\":${std.json.encode(origins)}", CHROMIUM_KEYS)
+    let firefox = "\"allowed_extensions\":[\"$EXTENSION\"]"
+    let chromium = "\"allowed_origins\":${std.json.encode(origins)}"
+    if !WINDOWS {
+        // On Linux, browsers look in folders of their own.
+        for (dirs, allowed) in [(browser_dirs(true), firefox), (browser_dirs(false), chromium)] {
+            for d in dirs {
+                std.sys.Fs.make_dir_all(d) catch { _ => continue }
+                std.sys.Fs.write_atomic(std.path.join(d, "$HOST_NAME.json"), std.bytes.of_str(host_text(exe, allowed))) ?? ()
+            }
+        }
+        return
+    }
+    connect(exe, "$HOST_NAME.json", firefox, ["Mozilla"])
+    connect(exe, "$HOST_NAME.chromium.json", chromium, CHROMIUM_KEYS)
+}
+
+/// Describes this program to a browser, and says which extensions may start it.
+fn host_text(exe: str, allowed: str) -> str {
+    let program = std.json.encode(os_path(exe))
+    "{\"name\":\"$HOST_NAME\",\"description\":\"Snifang\",\"path\":$program,\"type\":\"stdio\",$allowed}"
 }
 
 fn connect(exe: str, name: str, allowed: str, keys: [str]) needs { Native, std.sys.Fs, std.sys.Env } {
     let file = std.path.join(app_dir(), name)
-    let program = std.json.encode(exe.replace("/", "\\"))
-    let text = "{\"name\":\"$HOST_NAME\",\"description\":\"Snifang\",\"path\":$program,\"type\":\"stdio\",$allowed}"
-    std.sys.Fs.write_atomic(file, std.bytes.of_str(text)) catch { _ => return }
+    std.sys.Fs.write_atomic(file, std.bytes.of_str(host_text(exe, allowed))) catch { _ => return }
     for key in keys {
-        let _ = Native.register(std.sys.utf8_to_utf16_nul("Software\\$key\\NativeMessagingHosts\\$HOST_NAME"), std.sys.utf8_to_utf16_nul(file.replace("/", "\\")))
+        let _ = Native.register(std.sys.utf8_to_utf16_nul("Software\\$key\\NativeMessagingHosts\\$HOST_NAME"), std.sys.utf8_to_utf16_nul(os_path(file)))
     }
 }

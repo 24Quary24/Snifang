@@ -75,9 +75,9 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
     needs { WinHttp, Native, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.tasks.Tasks, ui.WindowHost, ui.desktop.Host } {
     let file = std.path.join(app_dir(), "downloads.json")
     let board = std.sync.Mutex.new(load_board(file))
-    let tar = std.path.join(std.sys.Env.var("SystemRoot") ?? "C:/Windows", "System32/tar.exe")
     let news = std.sync.Mutex.new(News {})
     let tools = tools_dir()
+    let tar = find_tar(tools)
     let found = find_tools(tools, std.sys.Env.var("PATH") ?? "")
     let missing = tools_missing(found)
     let tool = std.sync.Mutex.new(move found)
@@ -86,6 +86,10 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
     // Tests must not touch the real browser link or put windows on the screen.
     let fake = std.sys.Env.var("SNIFANG_TEST") ?? ""
     let hidden = !fake.is_empty()
+    // On Linux, tests have a screen of their own.
+    let unseen = hidden && WINDOWS
+    // How much lower windows are where the desktop draws the title bar.
+    let no_bar: f32 = if WINDOWS { 0.0 } else { BAR_H }
     let was_hidden = false
     board.with { mut b => b.tools_coming = missing && b.settings.ytdlp_auto && may_fetch(fake) }
     let speed = std.sync.Mutex.new(Speed {})
@@ -113,7 +117,7 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
         let _ = Native.torrent_links(3)
         s.find_shortcuts()
         let _ = Native.note_version(std.sys.utf8_to_utf16_nul(VERSION))
-        if start.autostart { let _ = Native.autostart(std.sys.utf8_to_utf16_nul(exe.replace("/", "\\")), 1) }
+        if start.autostart { let _ = Native.autostart(std.sys.utf8_to_utf16_nul(os_path(exe)), 1) }
         let ticks: u64 = 0
         let started = now_s()
         let _ = Native.front()
@@ -122,22 +126,22 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
         defer r.close()
         while r.next(mut s,
             { s, mut sh =>
-                sh.window_with(.Main, "Snifang", ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: 980.0, h: 690.0 }, min: .Some(ui.Size { w: 760.0, h: 480.0 }), visible: !s.in_tray, toolbar: .Unified {} } })
+                sh.window_with(.Main, "Snifang", ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: 980.0, h: 690.0 - no_bar }, min: .Some(ui.Size { w: 760.0, h: 480.0 - no_bar }), visible: !s.in_tray, toolbar: .Unified {} } })
                 sh.on_close(.Quit)
                 for c in s.cards {
                     for r in s.rows {
                         if r.job.id == c.id {
-                            sh.window_with(.Card(c.id), card_title(r.job), ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: CARD_W, h: card_height(r.job, false) }, visible: !hidden, toolbar: .Unified {} } })
+                            sh.window_with(.Card(c.id), card_title(r.job), ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: CARD_W, h: card_height(r.job, false) }, visible: !unseen, toolbar: .Unified {} } })
                             sh.on_close(.CloseCard(c.id))
                         }
                     }
                 }
                 for p in s.picking {
-                    sh.window_with(.Files(p.id), FILES_TITLE, ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: 620.0, h: 560.0 }, visible: !hidden, toolbar: .Unified {} } })
+                    sh.window_with(.Files(p.id), FILES_TITLE, ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: 620.0, h: 560.0 - no_bar }, visible: !unseen, toolbar: .Unified {} } })
                     sh.on_close(.PickBack(p.id))
                 }
                 if s.ending.left > 0 {
-                    sh.window_with(.End, END_TITLE, ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: 420.0, h: 190.0 }, visible: !hidden, toolbar: .Unified {} } })
+                    sh.window_with(.End, END_TITLE, ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: 420.0, h: 190.0 - no_bar }, visible: !unseen, toolbar: .Unified {} } })
                     sh.on_close(.SetAfter(.Nothing))
                 }
                 sh.every("tick", std.time.millis(250), .Tick)
@@ -181,7 +185,7 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
                             board.with { mut b => b.dirty = true }
                             save_if_changed(board, file)
                             if hidden { std.sys.Fs.write_atomic(std.path.join(app_dir(), "ended.txt"), std.bytes.of_str(after_text(what))) ?? () }
-                            else if Native.power(if what == .Sleep { 1 } else { 2 }) != 1 { s.note = "Windows did not allow that" }
+                            else if Native.power(if what == .Sleep { 1 } else { 2 }) != 1 { s.note = "$SYSTEM did not allow that" }
                         }
                         save_if_changed(board, file)
                         empty_trash(board)
@@ -226,7 +230,7 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
                             let there = true
                             // Tests must not open folders on the screen.
                             if hidden { std.sys.Fs.write_atomic(std.path.join(app_dir(), "shown.txt"), std.bytes.of_str(row.job.path)) ?? () }
-                            else { ui.desktop.reveal_file(row.job.path.replace("/", "\\")) catch { _ => there = false } }
+                            else { there = show_file(row.job.path) }
                             if there { s.close_card(id) } else { s.note = "That file is no longer there" }
                         }
                     }
@@ -279,7 +283,7 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
                         s.dropping = 0
                     }
                     .Shortcut(which, on) => {
-                        if Native.shortcut(which, if on { 1 } else { 2 }) != 1 { s.form.note = "Windows did not allow that" }
+                        if Native.shortcut(which, if on { 1 } else { 2 }) != 1 { s.form.note = "$SYSTEM did not allow that" }
                         s.find_shortcuts()
                     }
                     .EndNow => if s.ending.left > 0 { s.ending.left = 1 }
@@ -300,8 +304,11 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
                     .AddLogin => s.form.add_login()
                     .DropLogin(i) => s.form.drop_login(i)
                     .Browse => {
-                        let asked = ui.desktop.open_files(ui.desktop.OpenFileOptions { title: .Some("Save downloads to"), can_choose_files: false, can_choose_directories: true }) catch { _ => .None }
-                        if asked is .Some(list) { if list.len() > 0 { s.form.folder.set(list[0]) } }
+                        match choose_folder("Save downloads to") {
+                            .Ok(.Some(dir)) => s.form.folder.set(dir)
+                            .Ok(.None) => ()
+                            .Err(why) => s.form.note = why
+                        }
                     }
                     .Save => {
                         match s.form.finish() {
@@ -334,12 +341,12 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
                     }
                     .ShowAddon(chromium) => {
                         let why = if chromium { "The folder could not be made" } else { "snifang.xpi is not next to the app. Download it from the Snifang page." }
-                        let file = if chromium { chromium_dir() } else { std.path.join(std.path.parent(exe.replace("\\", "/")) ?? ".", "snifang.xpi") }
-                        ui.desktop.reveal_file(file.replace("/", "\\")) catch { _ => s.form.note = why }
+                        let file = if chromium { chromium_dir() } else { std.path.join(std.path.parent(plain_path(exe)) ?? ".", "snifang.xpi") }
+                        if !show_file(file) { s.form.note = why }
                     }
                     .Open(id) => {
                         for row in s.rows {
-                            if row.job.id == id && Native.open_file(std.sys.utf8_to_utf16_nul(row.job.path.replace("/", "\\")), std.sys.utf8_to_utf16_nul("")) != 1 { s.note = "That file could not be opened" }
+                            if row.job.id == id && Native.open_file(std.sys.utf8_to_utf16_nul(os_path(row.job.path)), std.sys.utf8_to_utf16_nul("")) != 1 { s.note = "That file could not be opened" }
                         }
                         s.close_card(id)
                     }

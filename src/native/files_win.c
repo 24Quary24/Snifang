@@ -6,6 +6,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define PATH_CHAR wchar_t
+#define OPEN(path, mode) _wfopen(path, L##mode)
+#include "unmask.h"
+
 /* Lets parts be written anywhere in a file without Windows filling the gaps with zeros first. */
 int snifang_mark_sparse(const wchar_t *path) {
     HANDLE h = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
@@ -49,41 +53,7 @@ unsigned snifang_seal(const unsigned char *in, unsigned len, unsigned char *out,
     return n;
 }
 
-/* Some sites hide video by gluing a picture in front of each MPEG-TS piece. Copies only the video
-   packets. Returns 1 when it cleaned the file, 0 when the file was not disguised, -1 on failure. */
-int snifang_unmask(const wchar_t *from, const wchar_t *to) {
-    enum { PACKET = 188, SIZE = 4 << 20 };
-    static const unsigned char png[] = { 0x89, 'P', 'N', 'G' };
-    FILE *in = _wfopen(from, L"rb"), *out = NULL;
-    unsigned char *b = malloc(SIZE);
-    size_t have = in && b ? fread(b, 1, SIZE, in) : 0;
-    int result = !in || !b ? -1 : 0;
-    if (have > 4 && (!memcmp(b, png, 4) || !memcmp(b, "GIF8", 4) || !memcmp(b, "\xff\xd8\xff", 3)) && (out = _wfopen(to, L"wb"))) {
-        size_t at = 0, packets = 0;
-        int synced = 0, end = 0;
-        while (result == 0) {
-            if (have - at < 3 * PACKET && !end) {
-                memmove(b, b + at, have - at);
-                have -= at; at = 0;
-                size_t got = fread(b + have, 1, SIZE - have, in);
-                have += got;
-                end = got == 0;
-                continue;
-            }
-            if (have - at < PACKET) break;
-            if (!synced) synced = have - at > 2 * PACKET && b[at] == 0x47 && b[at + PACKET] == 0x47 && b[at + 2 * PACKET] == 0x47;
-            if (synced && b[at] == 0x47) {
-                if (fwrite(b + at, 1, PACKET, out) != PACKET) result = -1;
-                at += PACKET; packets++;
-            } else { synced = 0; at++; }
-        }
-        if (ferror(in) || fclose(out)) result = -1;
-        if (result == 0) result = packets > 0;
-    }
-    if (in) fclose(in);
-    free(b);
-    return result;
-}
+int snifang_unmask(const wchar_t *from, const wchar_t *to) { return unmask(from, to); }
 
 /* Points a registry key of the current user at a file. Browsers look there for their helpers. */
 int snifang_register(const wchar_t *key, const wchar_t *value) {

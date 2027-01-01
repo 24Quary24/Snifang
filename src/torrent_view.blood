@@ -68,7 +68,7 @@ fn Screen.tell_about_torrents(mut s: Screen, board: std.sync.Mutex<Board>) -> bo
 fn ask_for_links(on: bool) -> str needs { Native } {
     let r = Native.torrent_links(if on { 1 } else { 2 })
     if !on { return "" }
-    match r { 2 => "Magnet links open with Snifang now", 1 => "Another program opens them now. Choose Snifang in the Windows settings that just opened.", _ => "Windows did not allow that" }
+    match r { 2 => "Magnet links open with Snifang now", 1 => if WINDOWS { "Another program opens them now. Choose Snifang in the Windows settings that just opened." } else { "Another program still opens them. Choose Snifang for them in the settings of your desktop." }, _ => "$SYSTEM did not allow that" }
 }
 
 pub fn draw_torrent_notice(s: Screen, mut v: ui.View<Msg>) {

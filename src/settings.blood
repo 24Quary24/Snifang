@@ -110,7 +110,7 @@ pub fn Settings.parse(text: str) -> Settings {
     s
 }
 
-/// Encrypts text so only this Windows user can read it. Returns "" if Windows refuses.
+/// Encrypts text so only this user can read it. Returns "" if the system refuses.
 pub fn seal(text: str) -> str needs { Native } {
     if text.is_empty() { return "" }
     let out: Vec<u8> = Vec.filled(text.len() + 1024, 0)

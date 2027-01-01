@@ -160,8 +160,8 @@ fn wrong(why: str, page: Page) -> Result<Settings, Wrong> { .Err(Wrong { why: wh
 /// Checks the text boxes and returns finished settings, or what is wrong.
 pub fn Form.finish(f: Form) -> Result<Settings, Wrong> {
     let s = f.s.clone()
-    s.folder = f.folder.value.trim().replace("\\", "/")
-    if !std.path.is_abs_in(.Windows, s.folder) { return wrong("The download folder must be a full path, such as D:\\Downloads", .Files) }
+    s.folder = plain_path(f.folder.value.trim().clone())
+    if !is_full_path(s.folder) { return wrong(if WINDOWS { "The download folder must be a full path, such as D:\\Downloads" } else { "The download folder must be a full path, such as /home/me/Downloads" }, .Files) }
     let limit: Option<u64> = try std.num.parse_u64(f.limit.value.trim())
     let .Some(kb) = limit else { return wrong("The speed limit must be a whole number; 0 means no limit", .Downloads) }
     if kb > 100_000_000 { return wrong("That speed limit is too large", .Downloads) }

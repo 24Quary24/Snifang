@@ -29,11 +29,21 @@ pub struct Kit {
 
 /// yt-dlp is first, as nothing works without it, and ffmpeg is the largest.
 pub fn kits() -> Vec<Kit> {
+    if !WINDOWS { return linux_kits() }
     [
         // Video sites change often, so an old yt-dlp soon stops working.
         Kit { name: "yt-dlp", about: "Finds the videos", repo: "yt-dlp/yt-dlp", slug: "ytdlp", gets: ["yt-dlp.exe"], exes: ["yt-dlp.exe"], inside: "", strip: 0, others: [], check_s: 21_600, rest_s: 0 }
         Kit { name: "Deno", about: "Needed for YouTube", repo: "denoland/deno", slug: "deno", gets: ["deno-x86_64-pc-windows-msvc.zip"], exes: ["deno.exe"], inside: "deno.exe", strip: 0, others: ["deno.exe", "node.exe"], check_s: 86_400, rest_s: 1_209_600 }
         Kit { name: "ffmpeg", about: "Joins picture and sound", repo: "GyanD/codexffmpeg", slug: "ffmpeg", gets: ["-essentials_build.7z", "-essentials_build.zip"], exes: ["ffmpeg.exe", "ffprobe.exe"], inside: "*/bin/", strip: 2, others: ["ffmpeg.exe"], check_s: 86_400, rest_s: 1_209_600 }
+    ]
+}
+
+/// The same programs for Linux. This ffmpeg needs nothing else installed.
+fn linux_kits() -> Vec<Kit> {
+    [
+        Kit { name: "yt-dlp", about: "Finds the videos", repo: "yt-dlp/yt-dlp", slug: "ytdlp", gets: ["yt-dlp_linux"], exes: ["yt-dlp"], inside: "", strip: 0, others: [], check_s: 21_600, rest_s: 0 }
+        Kit { name: "Deno", about: "Needed for YouTube", repo: "denoland/deno", slug: "deno", gets: ["deno-x86_64-unknown-linux-gnu.zip"], exes: ["deno"], inside: "deno", strip: 0, others: ["deno", "node"], check_s: 86_400, rest_s: 1_209_600 }
+        Kit { name: "ffmpeg", about: "Joins picture and sound", repo: "Tyrrrz/FFmpegBin", slug: "ffmpeg", gets: ["ffmpeg-linux-x64.zip"], exes: ["ffmpeg", "ffprobe"], inside: "./", strip: 0, others: ["ffmpeg"], check_s: 86_400, rest_s: 1_209_600 }
     ]
 }
 
@@ -59,14 +69,16 @@ fn has_file(dir: str, name: str) -> bool needs { std.sys.Fs } {
 
 /// The program to run: our own, or else whatever is on the `PATH`.
 pub fn tool_in(dir: str, name: str) -> str needs { std.sys.Fs } {
-    if has_file(dir, "$name.exe") { std.path.join(dir, "$name.exe") } else { name.clone() }
+    let file = program(name)
+    if has_file(dir, file) { std.path.join(dir, file) } else { name.clone() }
 }
 
 /// Tells yt-dlp about our own copies of the others. It prefers Deno over Node.js.
 pub fn helper_args(dir: str) -> Vec<str> needs { std.sys.Fs } {
     let out: Vec<str> = ["--js-runtimes", "node"]
-    if has_file(dir, "deno.exe") { out.push("--js-runtimes"); out.push("deno:${windows_path(std.path.join(dir, "deno.exe"))}") }
-    if has_file(dir, "ffmpeg.exe") { out.push("--ffmpeg-location"); out.push(windows_path(dir)) }
+    let deno = program("deno")
+    if has_file(dir, deno) { out.push("--js-runtimes"); out.push("deno:${os_path(std.path.join(dir, deno))}") }
+    if has_file(dir, program("ffmpeg")) { out.push("--ffmpeg-location"); out.push(os_path(dir)) }
     out
 }
 
@@ -80,7 +92,7 @@ fn tool_version(dir: str, k: Kit) -> (str, u64) needs { std.sys.Fs } {
 
 /// Whether one of these programs is in a folder of the `PATH`.
 pub fn on_path(paths: str, names: [str]) -> bool needs { std.sys.Fs } {
-    for p in paths.split(";") {
+    for p in paths.split(if WINDOWS { ";" } else { ":" }) {
         if p.trim().is_empty() { continue }
         for n in names { if std.sys.Fs.exists(std.path.join(p.trim().clone(), n)) ?? false { return true } }
     }
@@ -132,7 +144,7 @@ fn open_kit(k: Kit, pack: str, fresh: str, tar: str) -> bool needs { std.sys.Fs,
     std.sys.Fs.remove_tree(fresh) ?? ()
     std.sys.Fs.make_dir_all(fresh) catch { _ => return false }
     let cmd = std.sys.command(tar)
-    for a in ["-xf", windows_path(pack), "-C", windows_path(fresh), "--strip-components=${k.strip}"] { std.sys.arg(mut cmd, a) }
+    for a in ["-xf", os_path(pack), "-C", os_path(fresh), "--strip-components=${k.strip}"] { std.sys.arg(mut cmd, a) }
     for e in k.exes { std.sys.arg(mut cmd, if k.inside.ends_with("/") { "${k.inside}$e" } else { k.inside.clone() }) }
     let r = try std.sys.Process.run_status(cmd)
     match r { .Ok(o) => if o.status != (std.sys.Exit.Code { code: 0 }) { return false }, .Err(_) => return false }
@@ -141,16 +153,17 @@ fn open_kit(k: Kit, pack: str, fresh: str, tar: str) -> bool needs { std.sys.Fs,
         std.sys.arg(mut start, if k.name == "ffmpeg" { "-version" } else { "--version" })
         let ran = try std.sys.Process.run_status(start)
         // A program that this processor or Windows cannot run ends with a very large number.
-        match ran { .Ok(o) => match o.status { .Code { code } => if code < 0 || code > 255 { return false }, _ => return false }, .Err(_) => return false }
+        match ran { .Ok(o) => match o.status { .Code { code } => if code < 0 || code > 255 || (!WINDOWS && code >= 126) { return false }, _ => return false }, .Err(_) => return false }
     }
     true
 }
 
 /// Puts one program in place. A running copy can be renamed, so videos that are downloading carry on.
 fn place(from: str, to: str) -> bool needs { Native, std.sys.Fs } {
-    if !(std.sys.Fs.exists(to) ?? true) { std.sys.Fs.rename(from, to) catch { _ => return false }; return true }
-    let w = windows_path(to)
-    Native.swap(std.sys.utf8_to_utf16_nul(w), std.sys.utf8_to_utf16_nul(windows_path(from)), std.sys.utf8_to_utf16_nul("$w.old")) == 1
+    // On Linux, `swap` also allows a new file to be run.
+    if WINDOWS && !(std.sys.Fs.exists(to) ?? true) { std.sys.Fs.rename(from, to) catch { _ => return false }; return true }
+    let w = os_path(to)
+    Native.swap(std.sys.utf8_to_utf16_nul(w), std.sys.utf8_to_utf16_nul(os_path(from)), std.sys.utf8_to_utf16_nul("$w.old")) == 1
 }
 
 /// Installs the newest version if it is not there yet. Returns what to tell the user, and whether it worked.

@@ -152,6 +152,8 @@ pub fn graph(mut v: ui.View<Msg>, key: str, history: [u64], bars: u64, height: f
 pub const BAR_H: f32 = 36.0
 
 pub fn title_bar(mut v: ui.View<Msg>, title: str, accent: u32) {
+    // On Linux, the desktop puts its own above the window.
+    if !WINDOWS { return }
     let back = v.style(ui.Style {
         gradient: .Some(ui.Gradient { from: ui.Color.from_rgb(mix(accent, 0, 62), 1.0), to: ui.Color.from_rgb(0x141417, 1.0) })
         pad: ui.Insets { left: 12.0, top: 0.0, right: 146.0, bottom: 0.0 }
@@ -172,4 +174,10 @@ pub fn title_bar(mut v: ui.View<Msg>, title: str, accent: u32) {
         }
         v.text("title", title, words)
     }
+}
+
+/// The switch for the entry in the menu of programs.
+pub fn menu_text(there: bool) -> str {
+    if WINDOWS { return if there { "Snifang is in the Start menu, so Windows search finds it" } else { "Add Snifang to the Start menu, so Windows search finds it" } }
+    if there { "Snifang is in the menu with your programs" } else { "Add Snifang to the menu with your programs" }
 }

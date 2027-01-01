@@ -170,5 +170,5 @@ fn keep_settings(board: std.sync.Mutex<Board>, wanted: Settings, exe: str) -> bo
     if !save_settings(new) { return false }
     let before = board.with { mut b => let was = b.settings.autostart; b.settings = new.clone(); was }
     if before == new.autostart { return true }
-    Native.autostart(std.sys.utf8_to_utf16_nul(exe.replace("/", "\\")), if new.autostart { 1 } else { 0 }) == 1
+    Native.autostart(std.sys.utf8_to_utf16_nul(os_path(exe)), if new.autostart { 1 } else { 0 }) == 1
 }

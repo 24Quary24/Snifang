@@ -44,8 +44,8 @@ pub fn draw_welcome(s: Screen, mut v: ui.View<Msg>) {
                     flip(mut v, a, "sort", "Sort into Videos, Music, Archives and so on", s.form.s.sort, .Sort)
                 }
                 v.col("popups", ui.Box { gap: 4.0, style: card }) { mut v =>
-                    if !s.in_menu { flip(mut v, a, "menu", "Add Snifang to the Start menu, so Windows search finds it", s.form.menu, .Menu) }
-                    flip(mut v, a, "autostart", "Start with Windows, so no download is missed", s.form.s.autostart, .Autostart)
+                    if !s.in_menu { flip(mut v, a, "menu", menu_text(false), s.form.menu, .Menu) }
+                    flip(mut v, a, "autostart", if WINDOWS { "Start with Windows, so no download is missed" } else { "Start when you log in, so no download is missed" }, s.form.s.autostart, .Autostart)
                     flip(mut v, a, "progress", "Show a small window for each download", s.form.s.progress, .Progress)
                     flip(mut v, a, "done", "Show a popup when a download finishes", s.form.s.done, .Done)
                 }

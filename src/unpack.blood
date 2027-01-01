@@ -1,4 +1,4 @@
-/// Unpacks archives with the tar that comes with Windows, which also reads zip, 7z and rar.
+/// Unpacks archives with the tar that comes with Windows, or our own on Linux. Both also read zip, 7z and rar.
 namespace dm
 
 pub fn can_unpack(name: str) -> bool {
@@ -29,11 +29,11 @@ pub fn unpack(board: std.sync.Mutex<Board>, id: u64, archive: str, tar: str) -> 
     std.sys.Fs.make_dir_all(folder) catch { _ => return .Err("could not create the folder") }
     let cmd = std.sys.command(tar)
     // Without -P, tar refuses names that would land outside the folder.
-    for a in ["-xf", archive.replace("/", "\\"), "-C", folder.replace("/", "\\")] { std.sys.arg(mut cmd, a) }
+    for a in ["-xf", os_path(archive), "-C", os_path(folder)] { std.sys.arg(mut cmd, a) }
     let started = try std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Capture, own_group: true, reset_sigpipe: false })
     let child = match move started {
         .Ok(c) => move c
-        .Err(_) => { std.sys.Fs.remove_tree(folder) ?? (); return .Err("Windows' tar was not found") }
+        .Err(_) => { std.sys.Fs.remove_tree(folder) ?? (); return .Err(if WINDOWS { "Windows' tar was not found" } else { "the program that opens archives did not start" }) }
     }
     let exit: Option<std.sys.Exit> = .None
     while exit.is_none() {

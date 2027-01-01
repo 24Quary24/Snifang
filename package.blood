@@ -11,6 +11,7 @@ Package {
     ]
     ffi: Ffi {
         symbols: ["WinHttp*", "snifang_*"]
+        linux: Link { c_sources: ["src/native/linux/files.c", "src/native/linux/http.c", "src/native/linux/relay.c", "src/native/linux/tray.c", "src/native/linux/run.c", "src/native/linux/menu.c", "src/native/linux/window.c", "src/native/linux/embed.c"], c_flags: ["-std=gnu23", "-Wno-c23-extensions", "-I/usr/include/dbus-1.0", "-I/usr/lib/x86_64-linux-gnu/dbus-1.0/include"], libs: ["dbus-1", "xcb", "dl", "pthread"] }
         windows: Link { c_sources: ["src/native/files_win.c", "src/native/relay_win.c", "src/native/tray_win.c", "src/native/run_win.c", "src/native/menu_win.c", "src/native/addon_win.c", "src/native/links_win.c", "src/native/torrent_win.c"], c_flags: ["-std=c17", "-DUNICODE", "-D_CRT_SECURE_NO_WARNINGS", "-DWIN32_LEAN_AND_MEAN"], libs: ["winhttp", "crypt32", "ws2_32", "iphlpapi", "advapi32", "shell32", "user32", "powrprof", "ole32", "shlwapi"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }
     windows: Windows { icon: "assets/snifang.ico", product: "Snifang", description: "Snifang download manager" }

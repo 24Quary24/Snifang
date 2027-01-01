@@ -32,7 +32,7 @@ fn facts_list(j: Job, mut v: ui.View<Msg>) {
     let size = if j.total > 0 { size_text(j.total) } else if j.received > 0 { size_text(j.received) } else { "–" }
     let quality = if j.quality.is_empty() { "From the settings" } else if j.quality == "audio" { "Audio only" } else { "${j.quality}p" }
     let list: Vec<(str, str)> = [
-        ("Saved to", if j.path.is_empty() { j.folder.replace("/", "\\") } else { j.path.replace("/", "\\") })
+        ("Saved to", if j.path.is_empty() { os_path(j.folder) } else { os_path(j.path) })
         ("Started", or_none(j.started))
         ("Finished", or_none(j.ended))
         ("Time taken", spent_text(j))
