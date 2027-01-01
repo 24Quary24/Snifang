@@ -53,152 +53,20 @@ pub enum Msg {
     DropFile
     DropGo
     DropBack
-}
-
-@derive(Copy, Eq)
-pub enum Filter { All, Active, Done, Failed }
-
-/// The main window, the small one of a download, or the countdown at the end.
-@derive(Copy, Eq)
-pub enum Win { Main, Card(u64), End }
-
-@derive(Copy, Eq)
-pub struct Card { pub id: u64, pub details: bool }
-
-/// How many past speeds the graphs remember, four per second.
-pub const HISTORY: u64 = 74
-
-pub struct Shown { pub job: Job, pub speed: u64, pub history: Vec<u64> }
-
-pub struct Screen {
-    pub rows: Vec<Shown> = []
-    pub link: ui.TextField = ui.TextField {}
-    pub note: str = ""
-    pub form: Form = Form {}
-    pub editing: bool = false
-    pub filter: Filter = .All
-    pub accent: u32 = 0x7c3aed
-    pub browser: Browser = .Never
-    /// The page of the first-run setup, from 1; 0 when it is done.
-    pub welcome: u64 = 0
-    pub cards: Vec<Card> = []
-    /// The close question is open, and its switch.
-    pub asking: bool = false
-    pub remember: bool = false
-    /// The window is hidden and only the tray icon shows.
-    pub in_tray: bool = false
-    pub raise: bool = false
-    pub speed_page: bool = false
-    pub speed: Speed = Speed {}
-    pub update: Option<Update> = .None
-    pub updating: bool = false
-    pub update_problem: str = ""
-    pub update_said: str = ""
-    pub tool: Tool = Tool {}
-    pub links: Vec<Link> = []
-    pub parts: Vec<Parts> = []
-    pub loaded: bool = false
-    pub progress: bool = true
-    pub done: bool = true
-    pub kofi: bool = true
-    /// Small windows whose size must change.
-    pub resize: Vec<u64> = []
-    /// Small windows that should come above the other programs.
-    pub front: Vec<u64> = []
-    pub after: After = .Nothing
-    pub ending: Ending = Ending {}
-    pub end_front: bool = false
-    pub awake: bool = false
-    /// The download whose link was copied last, for the button to say so.
-    pub copied: u64 = 0
-    /// Where there are shortcuts to the app.
-    pub in_menu: bool = false
-    /// The download the question about removing is for, or 0.
-    pub dropping: u64 = 0
-    pub drop_file: bool = false
-    pub on_desktop: bool = false
-}
-
-fn save_if_changed(board: std.sync.Mutex<Board>, file: str) needs { Native, std.sys.Fs } {
-    let changed: Option<Vec<Job>> = board.with { mut b =>
-        if b.dirty { b.dirty = false; .Some(b.jobs.clone()) } else { .None }
-    }
-    let .Some(jobs) = changed else { return }
-    // Cookies are only written to disk encrypted.
-    for i in 0..jobs.len() {
-        if jobs[i].headers.len() > 0 { jobs[i].headers = [seal(lines(jobs[i].headers))] }
-    }
-    std.sys.Fs.write_atomic(file, std.bytes.of_str(std.json.encode(jobs))) catch { _ => board.with { mut b => b.dirty = true } }
-}
-
-fn lines(list: [str]) -> str {
-    let out = ""
-    for l in list { out.push(l); out.push("\n") }
-    out
-}
-
-fn load_board(file: str) -> Board needs { Native, std.sys.Fs, std.sys.Env } {
-    let b = Board.load(std.sys.Fs.read_text(file) ?? "[]")
-    for i in 0..b.jobs.len() {
-        let all: Vec<str> = []
-        for h in b.jobs[i].headers { for l in unseal(h).split("\n") { if !l.is_empty() { all.push(l.clone()) } } }
-        b.jobs[i].headers = move all
-    }
-    b.settings = load_settings()
-    b
-}
-
-/// Copies the shared list for drawing, and works out speeds from the last copy.
-fn refresh(mut s: Screen, board: std.sync.Mutex<Board>, elapsed_ms: u64) {
-    let (jobs, links, parts, asked) = board.with { mut b => b.spend(elapsed_ms); let a = b.asked.clone(); b.asked = []; (b.jobs.clone(), b.links.clone(), b.parts.clone(), a) }
-    for i in 0..links.len() {
-        for old in s.links {
-            if old.job == links[i].job && old.no == links[i].no && links[i].got >= old.got {
-                links[i].speed = (old.speed * 3 + (links[i].got - old.got) * 1000 / std.num.max(elapsed_ms, 1)) / 4
-            }
-        }
-    }
-    s.links = move links
-    s.parts = move parts
-    let rows: Vec<Shown> = []
-    for j in jobs {
-        let speed: u64 = 0
-        let history: Vec<u64> = []
-        for old in s.rows {
-            if old.job.id == j.id && j.state == .Active && j.received >= old.job.received {
-                let now = (j.received - old.job.received) * 1000 / std.num.max(elapsed_ms, 1)
-                speed = (old.speed * 3 + now) / 4
-                let from = if old.history.len() >= HISTORY { old.history.len() + 1 - HISTORY } else { 0 }
-                for i in from..old.history.len() { history.push(old.history[i]) }
-                history.push(speed)
-            }
-        }
-        rows.push(Shown { job: j.clone(), speed, history: move history })
-    }
-    s.update_cards(rows, asked)
-    s.rows = move rows
-}
-
-fn Screen.find_shortcuts(mut s: Screen) needs { Native } {
-    s.in_menu = Native.shortcut(1, 0) == 1
-    s.on_desktop = Native.shortcut(2, 0) == 1
-}
-
-fn Screen.use_settings(mut s: Screen, now: Settings) {
-    s.accent = now.accent.to_u32()
-    s.progress = now.progress
-    s.done = now.done
-    s.kofi = now.kofi
-}
-
-/// Saves settings and sets up starting with Windows to match.
-fn keep_settings(board: std.sync.Mutex<Board>, wanted: Settings, exe: str) -> bool needs { Native, std.sys.Fs, std.sys.Env } {
-    let new = wanted.clone()
-    new.after = board.with { b => b.settings.after }
-    if !save_settings(new) { return false }
-    let before = board.with { mut b => let was = b.settings.autostart; b.settings = new.clone(); was }
-    if before == new.autostart { return true }
-    Native.autostart(std.sys.utf8_to_utf16_nul(exe.replace("/", "\\")), if new.autostart { 1 } else { 0 }) == 1
+    SettingsPage(Page)
+    /// The only network adapter for torrents, or "" for any.
+    Adapter(str)
+    /// Opens magnet links with Snifang, or no longer.
+    TorrentLinks(bool)
+    /// The answer to what the first torrent says about uploading.
+    TorrentOk(bool)
+    StopSharing(u64)
+    /// Choosing the files of a torrent.
+    AskFiles(u64)
+    PickFile(u64, u64)
+    PickAll(u64, bool)
+    PickGo(u64)
+    PickBack(u64)
 }
 
 /// Runs until the app quits. Returns something when a new version is in place and should be
@@ -211,6 +79,8 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
     let news = std.sync.Mutex.new(News {})
     let tool = std.sync.Mutex.new(Tool {})
     let tools = tools_dir()
+    let torrents = torrents_dir()
+    sweep_torrents(board, torrents)
     // Tests must not touch the real browser link or put windows on the screen.
     let fake = std.sys.Env.var("SNIFANG_TEST") ?? ""
     let hidden = !fake.is_empty()
@@ -220,7 +90,8 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
         let keeper = fork { watch_ytdlp(board, tool, tools, fake) }
         let gauge = fork { watch_speed(board, speed, fake) }
         let scout = fork { watch_updates(board, news, exe, fake) }
-        let crew = fork { std.tasks.for_n_unordered(MOST_AT_ONCE, MOST_AT_ONCE, { _w => work(board, tar, tools) }) }
+        let sharer = fork { watch_torrents(board, tools, torrents, hidden) }
+        let crew = fork { std.tasks.for_n_unordered(MOST_AT_ONCE, MOST_AT_ONCE, { _w => work(board, tar, tools, torrents) }) }
         let s = Screen {}
         let tray = Native.tray_start() == 1
         defer Native.tray_stop()
@@ -236,6 +107,7 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
         // The program may have been moved since.
         let _ = Native.shortcut(1, 3)
         let _ = Native.shortcut(2, 3)
+        let _ = Native.torrent_links(3)
         s.find_shortcuts()
         let _ = Native.note_version(std.sys.utf8_to_utf16_nul(VERSION))
         if start.autostart { let _ = Native.autostart(std.sys.utf8_to_utf16_nul(exe.replace("/", "\\")), 1) }
@@ -256,6 +128,10 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
                         }
                     }
                 }
+                for p in s.picking {
+                    sh.window_with(.Files(p.id), FILES_TITLE, ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: 620.0, h: 560.0 }, visible: !hidden, toolbar: .Unified {} } })
+                    sh.on_close(.PickBack(p.id))
+                }
                 if s.ending.left > 0 {
                     sh.window_with(.End, END_TITLE, ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: 420.0, h: 190.0 }, visible: !hidden, toolbar: .Unified {} } })
                     sh.on_close(.SetAfter(.Nothing))
@@ -269,10 +145,11 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
                             title_bar(mut v, "Snifang", s.accent)
                             v.stack("body", ui.Box { h: .Fill }) { mut v =>
                                 v.col("under", ui.Box { h: .Fill }) { mut v => draw_main(s, mut v) }
-                                if s.asking { draw_close(s, mut v) } else if s.dropping > 0 { draw_remove(s, mut v) }
+                                if s.asking { draw_close(s, mut v) } else if s.dropping > 0 { draw_remove(s, mut v) } else if s.telling { draw_torrent_notice(s, mut v) }
                             }
                         }
                         .Card(n) => { title_bar(mut v, s.card_heading(n), s.accent); draw_card(s, n, mut v) }
+                        .Files(n) => { title_bar(mut v, FILES_TITLE, s.accent); draw_files(s, n, mut v) }
                         .End => { title_bar(mut v, END_TITLE, s.accent); draw_end(s, mut v) }
                     }
                 }
@@ -286,6 +163,7 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
                         ticks += 1
                         refresh(mut s, board, last.elapsed_ms())
                         last = std.time.Timer.start()
+                        if s.tell_about_torrents(board) { s.in_tray = false; s.raise = true }
                         let busy = false
                         for r in s.rows { if r.job.state == .Active || r.job.state == .Queued { busy = true } }
                         if busy != s.awake { s.awake = busy; let _ = Native.awake(if busy { 1 } else { 0 }) }
@@ -303,6 +181,7 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
                         }
                         save_if_changed(board, file)
                         empty_trash(board)
+                        if recycle_torrents(board) is .Some(why) { s.note = why }
                         let ready = news.with { n =>
                             s.update = n.found.clone()
                             s.updating = n.busy || n.ready
@@ -325,13 +204,14 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
                     .InstallUpdate => news.with { mut n => n.go = true }
                     .Link(c) => { let _ = s.link.apply_change(c) }
                     .Add(media) => {
-                        let url = s.link.value.trim().clone()
+                        let url = s.link.value.trim().replace("\"", "")
+                        if !media && paste_torrent(board, url, torrents) { s.link.set(""); s.note = ""; return }
                         let ok: Result<Url, NetError> = try Url.parse(url)
                         if ok.is_ok() {
                             board.with { mut b => let _ = b.add(url, b.settings.folder.clone(), [], media, "") }
                             s.link.set("")
                             s.note = ""
-                        } else { s.note = "Paste a link that starts with http:// or https://" }
+                        } else { s.note = "Paste a link that starts with http://, https:// or magnet:" }
                     }
                     .Pause(id) => board.with { mut b => b.pause(id) }
                     .Resume(id) => board.with { mut b => b.resume(id) }
@@ -343,7 +223,24 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
                     }
                     .Unpack(id) => board.with { mut b => b.ask_unpack(id) }
                     .ClearDone => board.with { mut b => b.clear_done() }
-                    .Settings => { s.find_shortcuts(); s.form = Form.of(board.with { b => b.settings.clone() }); s.editing = true }
+                    .Settings => { s.find_shortcuts(); s.open_settings(board.with { b => b.settings.clone() }) }
+                    .SettingsPage(p) => s.form.page = p
+                    .Adapter(name) => s.form.s.adapter = name
+                    .TorrentLinks(on) => { s.form.note = ask_for_links(on); s.form.links = Native.torrent_links(0) }
+                    .TorrentOk(yes) => {
+                        s.telling = false
+                        if yes {
+                            let new = board.with { b => b.settings.clone() }
+                            new.torrent_ok = true
+                            if !keep_settings(board, new, exe) { s.note = "Could not save the settings" }
+                        } else { board.with { mut b => b.hold_torrents() } }
+                    }
+                    .StopSharing(id) => board.with { mut b => b.stop_sharing(id) }
+                    .AskFiles(id) => board.with { mut b => b.list_wanted.push(id) }
+                    .PickFile(id, no) => s.pick_file(id, no)
+                    .PickAll(id, on) => s.pick_all(id, on)
+                    .PickGo(id) => if s.finish_picking(id, board) { s.stop_picking(id) }
+                    .PickBack(id) => s.stop_picking(id)
                     .SetAfter(a) => { s.after = a; s.ending.left = 0; choose_after(board, a) }
                     .Info(id) => { s.show_card(id); s.show_info(id); s.bring(id) }
                     .CopyLink(id) => {
@@ -406,7 +303,7 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
                                     s.note = "Settings saved"
                                 } else { s.form.note = "Could not save the settings" }
                             }
-                            .Err(why) => s.form.note = why
+                            .Err(w) => { s.form.note = w.why; s.form.page = w.page }
                         }
                     }
                     .Guide => { s.form = Form.of(board.with { b => b.settings.clone() }); s.welcome = 2 }
@@ -422,7 +319,7 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
                                         s.welcome = 0
                                     } else { s.form.note = "Could not save the settings" }
                                 }
-                                .Err(why) => { s.form.note = why; s.welcome = 1 }
+                                .Err(w) => { s.form.note = w.why; s.welcome = 1 }
                             }
                         }
                     }
@@ -479,6 +376,7 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
             }
             s.resize = move later
             s.front_cards()
+            if s.raise_files { s.raise_files = Native.float(std.sys.utf8_to_utf16_nul(FILES_TITLE)) != 1 }
             if s.end_front { s.end_front = Native.float(std.sys.utf8_to_utf16_nul(END_TITLE)) != 1 }
         }
         was_hidden = s.in_tray
@@ -488,6 +386,7 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
         let _ = std.tasks.Task.join(move scout)
         let _ = std.tasks.Task.join(move keeper)
         let _ = std.tasks.Task.join(move gauge)
+        let _ = std.tasks.Task.join(move sharer)
     }
     board.with { mut b => b.dirty = true }
     save_if_changed(board, file)

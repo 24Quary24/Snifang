@@ -28,7 +28,7 @@ pub struct Incoming {
 pub fn Incoming.parse(text: str) -> Option<Incoming> {
     let m = std.json.decode<Incoming>(text) ?? return .None
     let url: Result<Url, NetError> = try Url.parse(m.url)
-    if url.is_err() || m.headers.len() > 32 || m.name.len() > 2000 || !good_quality(m.quality) { return .None }
+    if (url.is_err() && !is_magnet(m.url)) || m.headers.len() > 32 || m.name.len() > 2000 || !good_quality(m.quality) { return .None }
     .Some(m)
 }
 
@@ -143,7 +143,7 @@ fn read_message() -> Option<str> needs { std.sys.Stdio } {
 /// Asks for the first byte with the browser's own headers. If the app cannot have the file, the
 /// browser still holds its own copy of the request and carries on, so no download gets lost.
 fn refusal(m: Incoming, s: Settings) -> Option<str> needs { WinHttp, Native } {
-    if m.media { return .None }
+    if m.media || is_magnet(m.url) { return .None }
     let session = open_session(s) catch { e => return .Some(e.text()) }
     defer { let _ = WinHttp.close(session) }
     let r = try get(session, m.url, s.headers_for(m.url, m.headers), "bytes=0-0", "")
@@ -221,18 +221,43 @@ fn window_open() -> bool needs { std.sys.Fs, std.sys.Env } {
     }
 }
 
+/// Puts a magnet link or .torrent file that was opened with Snifang in the inbox.
+pub fn leave_torrent(what: str) -> bool needs { Native, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let dir = inbox_dir()
+    std.sys.Fs.make_dir_all(dir) catch { _ => return false }
+    let at = std.path.join(dir, "${std.time.wall_ns()}")
+    if is_magnet(what) {
+        let sealed = seal(std.json.encode(Incoming { url: what.clone(), headers: [], media: false, name: "" }))
+        if sealed.is_empty() { return false }
+        std.sys.Fs.write_atomic("$at.json", std.bytes.of_str(sealed)) catch { _ => return false }
+        return true
+    }
+    let bytes = std.sys.Fs.read(what) catch { _ => return false }
+    if !looks_like_torrent(bytes) { return false }
+    let name = std.path.file_name(what.replace("\\", "/")) ?? "x.torrent"
+    std.sys.Fs.write_atomic("$at $name", bytes) catch { _ => return false }
+    true
+}
+
 /// Takes every waiting download out of the inbox.
-pub fn take_inbox(board: std.sync.Mutex<Board>) -> u64 needs { Native, std.sys.Fs, std.sys.Env } {
+pub fn take_inbox(board: std.sync.Mutex<Board>) -> u64 needs { Native, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let dir = inbox_dir()
     let added: u64 = 0
     for f in std.sys.Fs.list(dir) ?? [] {
+        if f.name.ends_with(".torrent") {
+            // Opened with Snifang. The name was kept behind the time.
+            let path = std.path.join(dir, f.name)
+            if take_torrent_file(board, path, torrents_dir()) is .Some(id) { added += 1; board.with { mut b => b.asked.push(id) } }
+            std.sys.Fs.remove(path) ?? ()
+            continue
+        }
         if !f.name.ends_with(".json") { continue }
         let path = std.path.join(dir, f.name)
         let text = std.sys.Fs.read_text(path) ?? continue
         std.sys.Fs.remove(path) catch { _ => continue }
         if Incoming.parse(unseal(text)) is .Some(m) {
             board.with { mut b =>
-                let id = b.add_as(m.url, b.settings.folder.clone(), m.headers, m.media, m.name, m.quality)
+                let id = if is_magnet(m.url) { b.add_torrent(m.url, magnet_name(m.url)) } else { b.add_as(m.url, b.settings.folder.clone(), m.headers, m.media, m.name, m.quality) }
                 b.asked.push(id)
             }
             added += 1

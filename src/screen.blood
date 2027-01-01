@@ -1,0 +1,174 @@
+/// What the window shows, and how the list and the settings are kept on the disk.
+namespace dm
+
+@derive(Copy, Eq)
+pub enum Filter { All, Active, Done, Failed }
+
+/// The main window, the small one of a download, the files of a torrent, or the countdown at the end.
+@derive(Copy, Eq)
+pub enum Win { Main, Card(u64), Files(u64), End }
+
+@derive(Copy, Eq)
+pub struct Card { pub id: u64, pub details: bool }
+
+/// How many past speeds the graphs remember, four per second.
+pub const HISTORY: u64 = 74
+
+pub struct Shown { pub job: Job, pub speed: u64, pub history: Vec<u64> }
+
+pub struct Screen {
+    pub rows: Vec<Shown> = []
+    pub link: ui.TextField = ui.TextField {}
+    pub note: str = ""
+    pub form: Form = Form {}
+    pub editing: bool = false
+    pub filter: Filter = .All
+    pub accent: u32 = 0x7c3aed
+    pub browser: Browser = .Never
+    /// The page of the first-run setup, from 1; 0 when it is done.
+    pub welcome: u64 = 0
+    pub cards: Vec<Card> = []
+    /// The close question is open, and its switch.
+    pub asking: bool = false
+    pub remember: bool = false
+    /// The window is hidden and only the tray icon shows.
+    pub in_tray: bool = false
+    pub raise: bool = false
+    pub speed_page: bool = false
+    pub speed: Speed = Speed {}
+    pub update: Option<Update> = .None
+    pub updating: bool = false
+    pub update_problem: str = ""
+    pub update_said: str = ""
+    pub tool: Tool = Tool {}
+    pub links: Vec<Link> = []
+    pub parts: Vec<Parts> = []
+    pub loaded: bool = false
+    pub progress: bool = true
+    pub done: bool = true
+    pub kofi: bool = true
+    /// Small windows whose size must change.
+    pub resize: Vec<u64> = []
+    /// Small windows that should come above the other programs.
+    pub front: Vec<u64> = []
+    pub after: After = .Nothing
+    pub ending: Ending = Ending {}
+    pub end_front: bool = false
+    pub awake: bool = false
+    /// The download whose link was copied last, for the button to say so.
+    pub copied: u64 = 0
+    /// Where there are shortcuts to the app.
+    pub in_menu: bool = false
+    /// The download the question about removing is for, or 0.
+    pub dropping: u64 = 0
+    pub drop_file: bool = false
+    pub on_desktop: bool = false
+    /// Torrents whose files are being chosen.
+    pub picking: Vec<Picking> = []
+    /// Telling the user about uploading, before the first torrent.
+    pub telling: bool = false
+    pub raise_files: bool = false
+}
+
+fn save_if_changed(board: std.sync.Mutex<Board>, file: str) needs { Native, std.sys.Fs } {
+    let changed: Option<Vec<Job>> = board.with { mut b =>
+        if b.dirty { b.dirty = false; .Some(b.jobs.clone()) } else { .None }
+    }
+    let .Some(jobs) = changed else { return }
+    // Cookies are only written to disk encrypted.
+    for i in 0..jobs.len() {
+        if jobs[i].headers.len() > 0 { jobs[i].headers = [seal(lines(jobs[i].headers))] }
+    }
+    std.sys.Fs.write_atomic(file, std.bytes.of_str(std.json.encode(jobs))) catch { _ => board.with { mut b => b.dirty = true } }
+}
+
+fn lines(list: [str]) -> str {
+    let out = ""
+    for l in list { out.push(l); out.push("\n") }
+    out
+}
+
+fn load_board(file: str) -> Board needs { Native, std.sys.Fs, std.sys.Env } {
+    let b = Board.load(std.sys.Fs.read_text(file) ?? "[]")
+    for i in 0..b.jobs.len() {
+        let all: Vec<str> = []
+        for h in b.jobs[i].headers { for l in unseal(h).split("\n") { if !l.is_empty() { all.push(l.clone()) } } }
+        b.jobs[i].headers = move all
+    }
+    b.settings = load_settings()
+    b
+}
+
+/// Copies the shared list for drawing, and works out speeds from the last copy.
+fn refresh(mut s: Screen, board: std.sync.Mutex<Board>, elapsed_ms: u64) {
+    let (jobs, links, parts, asked, listings) = board.with { mut b =>
+        b.spend(elapsed_ms)
+        let a = b.asked.clone()
+        let l = b.listings.clone()
+        b.asked = []
+        b.listings = []
+        (b.jobs.clone(), b.links.clone(), b.parts.clone(), a, l)
+    }
+    for l in listings { s.start_picking(l) }
+    for i in 0..links.len() {
+        for old in s.links {
+            if old.job == links[i].job && old.no == links[i].no && links[i].got >= old.got {
+                links[i].speed = (old.speed * 3 + (links[i].got - old.got) * 1000 / std.num.max(elapsed_ms, 1)) / 4
+            }
+        }
+    }
+    s.links = move links
+    s.parts = move parts
+    let rows: Vec<Shown> = []
+    for j in jobs {
+        let speed: u64 = 0
+        let history: Vec<u64> = []
+        for old in s.rows {
+            if old.job.id == j.id && j.state == .Active && j.received >= old.job.received {
+                let now = (j.received - old.job.received) * 1000 / std.num.max(elapsed_ms, 1)
+                speed = (old.speed * 3 + now) / 4
+                let from = if old.history.len() >= HISTORY { old.history.len() + 1 - HISTORY } else { 0 }
+                for i in from..old.history.len() { history.push(old.history[i]) }
+                history.push(speed)
+            }
+        }
+        rows.push(Shown { job: j.clone(), speed, history: move history })
+    }
+    s.update_cards(rows, asked)
+    s.rows = move rows
+}
+
+fn Screen.find_shortcuts(mut s: Screen) needs { Native } {
+    s.in_menu = Native.shortcut(1, 0) == 1
+    s.on_desktop = Native.shortcut(2, 0) == 1
+}
+
+/// Shows the settings as they are saved, on the page that was open last.
+fn Screen.open_settings(mut s: Screen, now: Settings) needs { Native } {
+    let page = s.form.page
+    s.form = Form.of(now)
+    s.form.page = page
+    s.form.links = Native.torrent_links(0)
+    let out: Vec<u8> = Vec.filled(4096, 0)
+    let n = Native.adapters(mut out, 4096).to_u64()
+    let text: Option<str> = try std.text.from_utf8(out[0..n].to_vec())
+    for l in (text ?? "").split("\n") { if !l.is_empty() { s.form.adapters.push(l.clone()) } }
+    s.editing = true
+}
+
+fn Screen.use_settings(mut s: Screen, now: Settings) {
+    s.accent = now.accent.to_u32()
+    s.progress = now.progress
+    s.done = now.done
+    s.kofi = now.kofi
+}
+
+/// Saves settings and sets up starting with Windows to match.
+fn keep_settings(board: std.sync.Mutex<Board>, wanted: Settings, exe: str) -> bool needs { Native, std.sys.Fs, std.sys.Env } {
+    let new = wanted.clone()
+    new.after = board.with { b => b.settings.after }
+    if !save_settings(new) { return false }
+    let before = board.with { mut b => let was = b.settings.autostart; b.settings = new.clone(); was }
+    if before == new.autostart { return true }
+    Native.autostart(std.sys.utf8_to_utf16_nul(exe.replace("/", "\\")), if new.autostart { 1 } else { 0 }) == 1
+}

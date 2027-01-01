@@ -1,0 +1,222 @@
+/// Keeps the torrent helper running while there is a torrent, and turns what it says into the list.
+namespace dm
+
+fn windows_path(p: str) -> str { p.replace("/", "\\") }
+
+/// Runs the helper whenever there is a torrent, until the app closes.
+pub fn watch_torrents(board: std.sync.Mutex<Board>, tools: str, state: str, local: bool)
+    needs { Native, std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
+    let starts: u64 = 0
+    while !board.with({ b => b.quit }) {
+        if board.with({ mut b => b.torrents_wanted().is_empty() }) {
+            starts = 0
+            std.tasks.sleep(std.time.millis(200)) ?? ()
+            continue
+        }
+        let began = std.time.Timer.start()
+        let why = run_helper(board, tools, state, local)
+        board.with { mut b =>
+            for id in b.torrents_on.clone() { b.let_go(id) }
+            b.torrents_on = []
+        }
+        if why.is_empty() { starts = 0; continue }
+        // One crash is not the end of a torrent, but a helper that keeps stopping is.
+        starts = if began.elapsed_ms() > 60_000 { 1 } else { starts + 1 }
+        if starts >= MOST_STARTS {
+            starts = 0
+            board.with { mut b => for j in b.torrents_wanted() { b.torrent_failed(j.id, why) } }
+        }
+        std.tasks.sleep(std.time.millis(1000)) ?? ()
+    }
+}
+
+/// A torrent that cannot go on, or whose sharing is over.
+pub fn Board.torrent_failed(mut b: Board, id: u64, why: str) {
+    b.failed(id, why)
+    if b.find(id) is .Some(i) { if b.jobs[i].sharing { b.jobs[i].sharing = false; b.dirty = true } }
+}
+
+/// One life of the helper. Returns why it ended too early, or "".
+fn run_helper(board: std.sync.Mutex<Board>, tools: str, state: str, local: bool) -> str
+    needs { Native, std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
+    std.sys.Fs.make_dir_all(tools) ?? ()
+    std.sys.Fs.make_dir_all(state) ?? ()
+    let exe = std.path.join(tools, "snifang-torrent.exe")
+    let there = Native.write_helper(std.sys.utf8_to_utf16_nul(windows_path(exe)))
+    if there != 1 { return if there < 0 { "this copy of Snifang was built without torrents" } else { "the torrent program could not be put in its folder" } }
+    let cmd = std.sys.command(exe)
+    std.sys.arg(mut cmd, percent_encode(windows_path(state)))
+    let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: false }
+    let started = try std.sys.spawn_io(cmd, options)
+    let child = match move started { .Ok(c) => move c, .Err(_) => return "the torrent program did not start. Your virus scanner may have blocked it" }
+    let pending = std.bytes.Bytes.new()
+    let told = ""
+    let open: Vec<(u64, bool)> = []  // whether it was asked to let go
+    let idle = std.time.Timer.start()
+    let problem = ""
+    while true {
+        let quit = board.with { b => b.quit }
+        let (wanted, line, lists, choices) = board.with { mut b =>
+            let w = if quit { [] } else { b.torrents_wanted() }
+            let l = b.list_wanted.clone()
+            let c = b.choices.clone()
+            b.list_wanted = []
+            b.choices = []
+            (w, torrent_settings(b.settings, b.limit_part(true), local), l, c)
+        }
+        if quit { break }
+        let say = ""
+        if line != told { say.push(line); told = line }
+        for i in 0..open.len() {
+            let (id, leaving) = open[i]
+            let keep = false
+            for w in wanted { if w.id == id { keep = true } }
+            if keep || leaving { continue }
+            // Paused and failed ones go on later. Anything else is over.
+            let later = board.with { b => if b.find(id) is .Some(at) { b.jobs[at].state != .Done } else { false } }
+            say.push(torrent_line([if later { "stop" } else { "forget" }, "$id"]))
+            open[i] = (id, true)
+        }
+        for w in wanted {
+            let known = false
+            for (id, _) in open { if id == w.id { known = true } }
+            if known { continue }
+            let part = media_part(w)
+            board.with { mut b =>
+                if !w.sharing { if b.find(w.id) is .Some(i) { b.jobs[i].part = part.clone() } }
+                b.torrents_on.push(w.id)
+                say.push(torrent_line(["add", "${w.id}", windows_path(part), if w.chosen { "0" } else { "1" }, if b.settings.torrent_order { "1" } else { "0" }, w.url.clone()]))
+            }
+            open.push((w.id, false))
+        }
+        for id in lists { say.push(torrent_line(["list", "$id"])) }
+        for (id, which) in choices { say.push(torrent_line(["files", "$id", which.clone()])) }
+        if open.len() > 0 { idle = std.time.Timer.start() } else if idle.elapsed_ms() > IDLE_MS { break }
+        if !say.is_empty() {
+            let sent = try child.write_all(std.bytes.of_str(say))
+            if sent.is_err() { problem = "the torrent program stopped"; break }
+        }
+        let got = child.read_stdout_within(mut pending, 200_000_000) catch { e => if e.kind is .TimedOut { continue } else { problem = "the torrent program stopped"; break } }
+        if got == 0 { problem = "the torrent program stopped"; break }
+        let text = pending.to_str() ?? continue
+        let from: u64 = 0
+        let answers = ""
+        for i in 0..text.len() {
+            if text.byte(i) != '\n' { continue }
+            let heard: Option<Said> = try std.json.decode<Said>(text[from..i].clone())
+            from = i + 1
+            let .Some(m) = heard else { continue }
+            if m.e == "gone" {
+                let left: Vec<(u64, bool)> = []
+                for (id, leaving) in open { if id != m.id { left.push((id, leaving)) } }
+                open = move left
+                board.with { mut b =>
+                    b.let_go(m.id)
+                    let on: Vec<u64> = []
+                    for id in b.torrents_on { if id != m.id { on.push(id) } }
+                    b.torrents_on = move on
+                }
+            } else { answers.push(hear(board, m, state)) }
+        }
+        let rest = text[from..text.len()].clone()
+        pending.clear()
+        pending.push_str(rest)
+        if !answers.is_empty() { child.write_all(std.bytes.of_str(answers)) ?? () }
+    }
+    // It saves how far everything is before it ends.
+    child.close_stdin()
+    let _ = try std.sys.IoChild.close(move child)
+    problem
+}
+
+/// Notes what the helper said. Returns what to answer.
+fn hear(board: std.sync.Mutex<Board>, m: Said, state: str) -> str needs { std.sys.Fs, std.sys.Clock } {
+    if m.e == "tick" {
+        let at = clock_text()
+        board.with { mut b =>
+            b.torrent_tick(m)
+            // The time spent choosing files does not count.
+            if b.find(m.id) is .Some(i) { if b.jobs[i].started.is_empty() && m.stage != "choose" { b.jobs[i].started = at.clone() } }
+        }
+        return ""
+    }
+    if m.e == "error" { board.with { mut b => b.torrent_failed(m.id, m.why) }; return "" }
+    if m.e == "network" { board.with { mut b => b.no_adapter = m.missing }; return "" }
+    if m.e == "files" {
+        let (old, answer) = board.with { mut b => b.torrent_files(m) }
+        // The helper has its own copy by now.
+        if old.ends_with(".torrent") && old.starts_with(state) { std.sys.Fs.remove(old) ?? () }
+        return answer
+    }
+    if m.e == "done" {
+        let job: Option<(Job, bool)> = board.with { b => if b.find(m.id) is .Some(i) { .Some((b.jobs[i].clone(), b.settings.sort)) } else { .None } }
+        let .Some((j, sort)) = job else { return "" }
+        if j.state != .Active { return "" }
+        let folder = if sort { std.path.join(j.folder, kind_folder(m.largest)) } else { j.folder.clone() }
+        std.sys.Fs.make_dir_all(folder) catch { _ => { board.with { mut b => b.torrent_failed(m.id, "could not create the folder $folder") }; return "" } }
+        let to = free_path(folder, safe_name(m.name))
+        return torrent_line(["move", "${m.id}", windows_path(folder), std.path.file_name(to) ?? m.name.clone()])
+    }
+    if m.e == "moved" {
+        let at = clock_text()
+        board.with { mut b => b.torrent_done(m.id, m.path.replace("\\", "/"), at) }
+    }
+    ""
+}
+
+/// How far a torrent is, and who is connected.
+pub fn Board.torrent_tick(mut b: Board, m: Said) {
+    let .Some(i) = b.find(m.id) else { return }
+    b.jobs[i].peers = m.peers
+    b.jobs[i].seeds = m.seeds
+    b.jobs[i].sent = m.sent
+    b.jobs[i].up = m.up
+    b.jobs[i].shared_s = m.shared_s
+    if b.jobs[i].state == .Active && !b.jobs[i].unpack_only {
+        b.jobs[i].received = m.got
+        b.jobs[i].total = m.total
+        b.jobs[i].stage = if m.stage == "choose" { CHOOSE.clone() } else if b.no_adapter { "Waiting for the network adapter" } else { m.stage.clone() }
+        b.show_parts(m.id, m.cells.clone())
+    } else if b.jobs[i].sharing && shared_enough(b.settings, b.jobs[i]) { b.jobs[i].sharing = false; b.dirty = true }
+    let links: Vec<Link> = []
+    for l in b.links { if l.job != m.id { links.push(l.clone()) } }
+    for p in m.people { links.push(Link { job: m.id, no: p.no, got: p.got, stage: p.name.clone(), speed: 0 }) }
+    b.links = move links
+}
+
+/// The list of files arrived. Returns the link used until now, and what to answer.
+pub fn Board.torrent_files(mut b: Board, m: Said) -> (str, str) {
+    let .Some(i) = b.find(m.id) else { return ("", "") }
+    let old = b.jobs[i].url.clone()
+    if !m.link.is_empty() { b.jobs[i].url = m.link.clone() }
+    b.dirty = true
+    if b.jobs[i].state != .Active { return (old, "") }
+    b.jobs[i].name = safe_name(m.name)
+    // With one file there is nothing to choose.
+    let only = m.files.len() == 1 && !b.jobs[i].chosen
+    if only { b.jobs[i].chosen = true }
+    if !only && (m.asked || !b.jobs[i].chosen) { b.listings.push(Listing { job: m.id, files: m.files.clone() }) }
+    (old, if only { torrent_line(["files", "${m.id}", "all"]) } else { "" })
+}
+
+/// Applies what the user picked. `picked` has the numbers of the files, in order.
+pub fn Board.choose_files(mut b: Board, id: u64, picked: [u64], all: bool) {
+    let .Some(i) = b.find(id) else { return }
+    if picked.is_empty() { return }
+    b.jobs[i].chosen = true
+    b.choices.push((id, if all { "all" } else { ranges(picked) }))
+    b.dirty = true
+}
+
+/// The files are in their folder.
+pub fn Board.torrent_done(mut b: Board, id: u64, path: str, at: str) {
+    let .Some(i) = b.find(id) else { return }
+    let part = b.jobs[i].part.clone()
+    b.jobs[i].name = std.path.file_name(path) ?? b.jobs[i].name.clone()
+    b.jobs[i].ended = at.clone()
+    b.jobs[i].sharing = b.settings.share != .Stop
+    b.jobs[i].up = 0
+    b.finished(id, path)
+    if !part.is_empty() { b.trash.push(Trash { id: 0, path: part }) }
+    if b.settings.unpack && can_unpack(path) { b.jobs[i].unpack_only = true; b.jobs[i].state = .Queued }
+}

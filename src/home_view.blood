@@ -25,18 +25,24 @@ fn status_line(r: Shown) -> str {
         .Queued => "Waiting"
         .Active => {
             if !j.stage.is_empty() { return "${j.stage}…" }
-            if r.speed == 0 { return of }
+            if r.speed == 0 { return if j.torrent { "$of  ·  ${people_text(j)}" } else { of } }
             let left = if j.total > j.received { "  ·  ${time_text((j.total - j.received) / r.speed)} left" } else { "" }
-            "$of  ·  ${size_text(r.speed)}/s$left"
+            let people = if j.torrent { "  ·  ${people_text(j)}" } else { "" }
+            "$of  ·  ${size_text(r.speed)}/s$left$people"
         }
         .Paused => "Paused  ·  $of"
+        .Done if j.sharing => "Finished  ·  $got  ·  Sharing with ${people_text(j)}${if j.up > 0 { "  ·  ${size_text(j.up)}/s up" } else { "" }}"
         .Done => if j.received > 0 { "Finished  ·  $got" } else { "Finished" }
         .Failed => "Failed: ${j.error}"
     }
 }
 
+/// Who is connected in a torrent.
+pub fn people_text(j: Job) -> str { if j.peers == 1 { "1 person" } else { "${j.peers} people" } }
+
 /// The picture and its color for a kind of file.
 fn kind_look(j: Job) -> (str, u32) {
+    if j.torrent && kind_folder(j.name) == "Other" { return ("person.2.wave.2", 0x2dd4bf) }
     let kind = if j.media && j.quality == "audio" { "Music" } else if j.media { "Videos" } else { kind_folder(j.name) }
     if kind == "Videos" { ("video.fill", 0xa78bfa) }
     else if kind == "Music" { ("waveform", 0xf06bb2) }
@@ -213,10 +219,12 @@ fn job_row(r: Shown, accent: u32, mut v: ui.View<Msg>) {
         }
         v.row("act", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
             match j.state {
+                .Active if j.stage == CHOOSE => press(mut v, "choose", "Choose files", .Main(accent), .AskFiles(j.id))
                 .Active | .Queued => press_icon(mut v, "pause", "Pause", "pause.fill", .Bare, .Pause(j.id))
                 .Paused => press_icon(mut v, "resume", "Resume", "play.fill", .Plain, .Resume(j.id))
                 .Failed => press_icon(mut v, "retry", "Try again", "arrow.clockwise", .Plain, .Resume(j.id))
                 .Done => {
+                    if j.sharing { press(mut v, "unshare", "Stop sharing", .Plain, .StopSharing(j.id)) }
                     if can_unpack(j.path) { press(mut v, "unpack", "Unpack", .Plain, .Unpack(j.id)) }
                     press(mut v, "open", "Open", .Plain, .Open(j.id))
                     press_icon(mut v, "show", "Show in folder", "folder", .Bare, .Show(j.id))
@@ -249,7 +257,7 @@ pub fn draw_main(s: Screen, mut v: ui.View<Msg>) {
                 press(mut v, "clear", "Clear finished", .Bare, .ClearDone)
             }
             v.row("add", ui.Box { gap: 10.0, align: .Center, style: card }) { mut v =>
-                v.col("link", ui.Box {}) { mut v => text_box(mut v, "field", "Paste a link here", s.link, { move c => Msg.Link(move c) }) }
+                v.col("link", ui.Box {}) { mut v => text_box(mut v, "field", "Paste a link or magnet link here", s.link, { move c => Msg.Link(move c) }) }
                 press(mut v, "file", "Download", .Main(s.accent), .Add(false))
                 press(mut v, "video", "Video page", .Plain, .Add(true))
             }

@@ -21,6 +21,13 @@ pub enum Removing { Ask, List, File }
 @derive(std.Json, Copy, Eq, Show)
 pub enum After { Nothing, Sleep, ShutDown }
 
+/// How much of a finished torrent goes back to others: nothing more, as much as it has, twice that, or no end.
+@derive(std.Json, Copy, Eq, Show)
+pub enum Share { Stop, Once, Twice, Always }
+
+@derive(std.Json, Copy, Eq, Show)
+pub enum Encryption { Allow, Only, Off }
+
 @derive(std.Json, Eq, Show)
 pub struct Login { pub site: str, pub user: str, pub pass: str }
 
@@ -62,6 +69,33 @@ pub struct Settings {
     pub after: After = .Nothing
     /// The first-run setup was finished.
     pub welcomed: bool = false
+    /// The user knows that torrents upload too and show others the address of this computer.
+    pub torrent_ok: bool = false
+    /// Ask which files to download, and start .torrent files as soon as they are downloaded.
+    pub torrent_ask: bool = true
+    pub torrent_files: bool = true
+    pub torrents_at_once: u64 = 3
+    /// From the start to the end, so a video can be watched early.
+    pub torrent_order: bool = false
+    pub share: Share = .Stop
+    /// Stop sharing after so many hours in any case; 0 means never.
+    pub share_hours: u64 = 0
+    /// Upload limit in kilobytes per second; 0 means none.
+    pub up_kb: u64 = 0
+    pub peers: u64 = 200
+    /// 0 lets Windows pick one.
+    pub torrent_port: u64 = 0
+    /// Open the port in the router.
+    pub upnp: bool = true
+    /// Ways to find people: the public network, the people already connected, and this network.
+    pub dht: bool = true
+    pub pex: bool = true
+    pub lsd: bool = true
+    pub encryption: Encryption = .Allow
+    /// Do not say which program this is.
+    pub hide: bool = false
+    /// The only network adapter torrents may use, such as a VPN's; "" means any.
+    pub adapter: str = ""
 }
 
 pub fn Settings.parse(text: str) -> Settings {
@@ -70,6 +104,9 @@ pub fn Settings.parse(text: str) -> Settings {
     s.at_once = std.num.clamp(s.at_once, 1, MOST_AT_ONCE)
     s.accent = std.num.min(s.accent, 0xffffff)
     s.retries = std.num.clamp(s.retries, 1, 50)
+    s.torrents_at_once = std.num.clamp(s.torrents_at_once, 1, 20)
+    s.peers = std.num.clamp(s.peers, 10, 2000)
+    if s.torrent_port > 65535 { s.torrent_port = 0 }
     s
 }
 

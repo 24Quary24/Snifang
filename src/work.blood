@@ -23,7 +23,7 @@ fn run_job(board: std.sync.Mutex<Board>, job: Job, s: Settings, tar: str, tools:
     board.with { mut b => if b.find(job.id) is .Some(i) { b.jobs[i].stage = "Unpacking"; b.jobs[i].part = "" } }
     match unpack(board, job.id, path, tar) {
         .Ok(folder) => {
-            if s.drop_archive { std.sys.Fs.remove(path) ?? () }
+            if s.drop_archive && !job.sharing { std.sys.Fs.remove(path) ?? () }
             .Ok(folder)
         }
         // The download itself is fine, so the job must not start over.
@@ -43,7 +43,7 @@ fn clock_text() -> str needs { std.sys.Clock } {
 fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
 
 /// Runs queued downloads until the app closes.
-fn work(board: std.sync.Mutex<Board>, tar: str, tools: str) needs { WinHttp, Native, std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
+fn work(board: std.sync.Mutex<Board>, tar: str, tools: str, torrents: str) needs { WinHttp, Native, std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
     while !board.with({ b => b.quit }) {
         let next = board.with { mut b => b.claim() }
         let .Some(job) = next else {
@@ -54,6 +54,8 @@ fn work(board: std.sync.Mutex<Board>, tar: str, tools: str) needs { WinHttp, Nat
         if !job.unpack_only { let at = clock_text(); board.with { mut b => if b.find(job.id) is .Some(i) { if b.jobs[i].started.is_empty() { b.jobs[i].started = at.clone() } } } }
         match run_job(board, job, s, tar, tools) {
             .Ok(path) => {
+                let link = s.torrent_files && !job.unpack_only && !job.media && ending(path) == "torrent"
+                if link && become_torrent(board, job.id, path, torrents) { board.with { mut b => b.let_go(job.id) }; continue }
                 let at = if job.unpack_only { job.ended.clone() } else { clock_text() }
                 board.with { mut b => if b.find(job.id) is .Some(i) { b.jobs[i].ended = at.clone() }; b.finished(job.id, path) }
             }
@@ -69,7 +71,7 @@ fn empty_trash(board: std.sync.Mutex<Board>) needs { std.sys.Fs } {
         let now: Vec<str> = []
         let later: Vec<Trash> = []
         for t in b.trash {
-            if b.running.contains(t.id) { later.push(Trash { id: t.id, path: t.path.clone() }) } else { now.push(t.path.clone()) }
+            if b.running.contains(t.id) || b.torrents_on.contains(t.id) { later.push(Trash { id: t.id, path: t.path.clone() }) } else { now.push(t.path.clone()) }
         }
         b.trash = move later
         now

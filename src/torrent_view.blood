@@ -1,0 +1,167 @@
+/// What the window shows for torrents: choosing files, and what to know before the first one.
+namespace dm
+
+pub const FILES_TITLE: str = "Snifang: choose files"
+/// More rows than this would make the window slow. The rest goes with "All" and "None".
+const MOST_ROWS: u64 = 400
+
+/// The choice of files for one torrent. `on` has one switch for each of them.
+pub struct Picking { pub id: u64, pub files: Vec<TorrentFile>, pub on: Vec<bool>, pub note: str = "" }
+
+fn Screen.start_picking(mut s: Screen, l: Listing) {
+    s.stop_picking(l.job)
+    let on: Vec<bool> = []
+    let any = false
+    for f in l.files { if f.wanted { any = true } }
+    // Nothing is chosen yet in a new torrent, and most people want all of it.
+    for f in l.files { on.push(f.wanted || !any) }
+    s.picking.push(Picking { id: l.job, files: l.files.clone(), on: move on })
+    s.raise_files = true
+}
+
+fn Screen.stop_picking(mut s: Screen, id: u64) {
+    let keep: Vec<Picking> = []
+    for p in s.picking { if p.id != id { keep.push(Picking { id: p.id, files: p.files.clone(), on: p.on.clone() }) } }
+    s.picking = move keep
+}
+
+fn Screen.pick_file(mut s: Screen, id: u64, at: u64) {
+    for i in 0..s.picking.len() { if s.picking[i].id == id && at < s.picking[i].on.len() { s.picking[i].on[at] = !s.picking[i].on[at] } }
+}
+
+fn Screen.pick_all(mut s: Screen, id: u64, on: bool) {
+    for i in 0..s.picking.len() { if s.picking[i].id == id { for k in 0..s.picking[i].on.len() { s.picking[i].on[k] = on } } }
+}
+
+/// The numbers of the chosen files, in order.
+pub fn picked_files(p: Picking) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..p.files.len() { if p.on[i] { out.push(p.files[i].no) } }
+    out
+}
+
+/// Starts the download of the chosen files. False if there are none.
+fn Screen.finish_picking(mut s: Screen, id: u64, board: std.sync.Mutex<Board>) -> bool {
+    for i in 0..s.picking.len() {
+        if s.picking[i].id != id { continue }
+        let picked = picked_files(s.picking[i])
+        if picked.is_empty() { s.picking[i].note = "Choose at least one file"; return false }
+        let all = picked.len() == s.picking[i].files.len()
+        board.with { mut b => b.choose_files(id, picked, all) }
+    }
+    true
+}
+
+/// Whether the first torrent just came up, so its user must be told something first.
+fn Screen.tell_about_torrents(mut s: Screen, board: std.sync.Mutex<Board>) -> bool {
+    let waiting = board.with { b =>
+        let found = false
+        if !b.settings.torrent_ok { for j in b.jobs { if j.torrent && j.state == .Queued && !j.unpack_only { found = true } } }
+        found
+    }
+    let new = waiting && !s.telling
+    s.telling = waiting
+    new
+}
+
+/// Asks Windows to open magnet links here, or no longer. Returns what the user should know.
+fn ask_for_links(on: bool) -> str needs { Native } {
+    let r = Native.torrent_links(if on { 1 } else { 2 })
+    if !on { return "" }
+    match r { 2 => "Magnet links open with Snifang now", 1 => "Another program opens them now. Choose Snifang in the Windows settings that just opened.", _ => "Windows did not allow that" }
+}
+
+pub fn draw_torrent_notice(s: Screen, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.6)), pad: ui.Insets.zero(), fade_enter: true })
+    let card = v.style(ui.Style { bg: rgb(0x1d1d22), radius: ROUND, border_w: 1.0, border: rgb(0x3a3a43), pad: ui.Insets.all(22.0), fade_enter: true, enter_dy: 8.0 })
+    let title = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD) })
+    let muted = v.style(ui.Style { font: ui.Font.sized(13.5, ui.FACE_REGULAR), color: .Some(t.muted) })
+    v.button_box("shade", "", .Fill, .Fill, shade, .TorrentOk(false))
+    v.describe_label("Not now")
+    v.row("middle", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.col("tell", ui.Box { w: .Fixed(500.0), gap: 14.0, style: card }) { mut v =>
+            v.text("title", "Before your first torrent", title)
+            v.text("who", "A torrent comes from other people who have it, not from a website. All of them can see your IP address.", muted)
+            v.text("up", "While you download, Snifang also uploads the parts you already have to them. It stops when the download is finished, unless you change that in Settings under Torrents.", muted)
+            v.text("law", "Only download and share what you are allowed to.", muted)
+            v.row("act", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                press(mut v, "no", "Not now", .Bare, .TorrentOk(false))
+                v.space()
+                press(mut v, "yes", "Got it, start", .Main(s.accent), .TorrentOk(true))
+            }
+        }
+    }
+}
+
+fn file_row(mut v: ui.View<Msg>, accent: u32, id: u64, at: u64, f: TorrentFile, on: bool) {
+    let hit = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: rgb(0x26262c), radius: ROUND, pad: ui.Insets.zero() })
+    let inside = v.style(ui.Style { pad: ui.Insets.xy(10.0, 0.0) })
+    let words = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: rgb(if on { 0xf4f4f5 } else { 0x8a8a94 }) })
+    let muted = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: rgb(0xa1a1aa) })
+    let tick = v.style(ui.Style { bg: rgb(if on { accent } else { 0x1b1b20 }), radius: 2.0, border_w: 1.0, border: rgb(if on { accent } else { 0x5b5b66 }) })
+    v.stack("f$at", ui.Box { h: .Fixed(32.0) }) { mut v =>
+        v.button_box("press", "", .Fill, .Fill, hit, .PickFile(id, at))
+        v.describe_label(f.path)
+        v.describe_switch(on)
+        v.row("look", ui.Box { h: .Fill, gap: 11.0, align: .Center, style: inside }) { mut v =>
+            v.decorative()
+            v.row("tick", ui.Box { w: .Fixed(17.0), h: .Fixed(17.0), align: .Center, justify: .Center, style: tick }) { mut v => if on { symbol(mut v, "checkmark", 11.0, ink(accent)) } }
+            v.text("path", clip_start(inside_path(f.path), 66), words)
+            v.space()
+            v.text("size", size_text(f.size), muted)
+        }
+    }
+}
+
+/// Leaves out the folder that every file of a torrent is in.
+pub fn inside_path(path: str) -> str {
+    for i in 0..path.len() { if path.byte(i) == '/' { return path[i + 1..path.len()].clone() } }
+    path.clone()
+}
+
+/// Keeps the end of a path, which has the name of the file.
+pub fn clip_start(s: str, most: u64) -> str {
+    if s.len() <= most { return s.clone() }
+    let cut = s.floor_char_boundary(s.len() - most)
+    "…${s[cut..s.len()].clone()}"
+}
+
+pub fn draw_files(s: Screen, id: u64, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(18.0) })
+    let title = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD) })
+    let muted = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: rgb(0xa1a1aa) })
+    let list = v.style(ui.Style { bg: .Some(t.surface), radius: ROUND, border_w: 1.0, border: .Some(t.border), pad: ui.Insets.all(6.0) })
+    for p in s.picking {
+        if p.id != id { continue }
+        let name = "Torrent"
+        let chosen = false
+        for r in s.rows { if r.job.id == id { name = r.job.name.clone(); chosen = r.job.chosen } }
+        let count: u64 = 0
+        let size: u64 = 0
+        for i in 0..p.files.len() { if p.on[i] { count += 1; size += p.files[i].size } }
+        v.col("files", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
+            v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.col("names", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                    v.text("name", clip(name, 48), title)
+                    v.text("sum", "$count of ${p.files.len()} files  ·  ${size_text(size)}", muted)
+                }
+                press(mut v, "all", "All", .Plain, .PickAll(id, true))
+                press(mut v, "none", "None", .Plain, .PickAll(id, false))
+            }
+            v.col("box", ui.Box { h: .Fill, style: list }) { mut v =>
+                v.scroll("list", ui.Box { h: .Fill, gap: 0.0 }) { mut v =>
+                    for i in 0..std.num.min(p.files.len(), MOST_ROWS) { file_row(mut v, s.accent, id, i, p.files[i], p.on[i]) }
+                    if p.files.len() > MOST_ROWS { v.text("more", "And ${p.files.len() - MOST_ROWS} more, which All and None include", muted) }
+                }
+            }
+            v.row("act", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                if !p.note.is_empty() { v.text("note", p.note, muted) }
+                v.space()
+                press(mut v, "back", if chosen { "Cancel" } else { "Later" }, .Bare, .PickBack(id))
+                press(mut v, "go", if chosen { "Apply" } else { "Download" }, .Main(s.accent), .PickGo(id))
+            }
+        }
+    }
+}

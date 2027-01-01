@@ -1,0 +1,228 @@
+/// Torrents. A helper program built on libtorrent downloads them, so if that ever crashes, Snifang
+/// does not. This starts the helper when there is a torrent, tells it what to do and notes what it
+/// says. `src/torrent/helper.cpp` describes the language they speak.
+namespace dm
+
+@derive(std.Json, Eq, Show)
+pub struct TorrentFile { pub no: u64, pub path: str, pub size: u64, pub wanted: bool }
+
+/// The files of one torrent.
+@derive(Eq, Show)
+pub struct Listing { pub job: u64, pub files: Vec<TorrentFile> }
+
+@derive(std.Json, Eq, Show)
+pub struct Person { pub no: u64, pub name: str, pub got: u64 }
+
+/// Anything the helper says. `e` tells which of the others count.
+@derive(std.Json, Eq, Show)
+pub struct Said {
+    pub e: str
+    pub id: u64 = 0
+    pub why: str = ""
+    pub name: str = ""
+    pub largest: str = ""
+    pub link: str = ""
+    pub path: str = ""
+    pub stage: str = ""
+    pub files: Vec<TorrentFile> = []
+    /// The user wants to see the files again.
+    pub asked: bool = false
+    pub got: u64 = 0
+    pub total: u64 = 0
+    pub sent: u64 = 0
+    pub up: u64 = 0
+    pub peers: u64 = 0
+    pub seeds: u64 = 0
+    pub shared_s: u64 = 0
+    pub cells: Vec<u64> = []
+    pub people: Vec<Person> = []
+    pub missing: bool = false
+}
+
+pub const CHOOSE: str = "Choose what to download"
+const IDLE_MS: u64 = 4000
+const MOST_STARTS: u64 = 3
+
+/// Where the helper keeps how far each torrent is.
+pub fn torrents_dir() -> str needs { std.sys.Env } { std.path.join(app_dir(), "torrents") }
+
+/// Whether this is a magnet link with a torrent in it.
+pub fn is_magnet(text: str) -> bool {
+    if text.len() > 32_000 { return false }
+    for i in 0..text.len() { if text.byte(i) <= 32 || text.byte(i) == 127 { return false } }
+    let low = std.text.ascii_lower_str(text)
+    low.starts_with("magnet:?") && (low.contains("xt=urn:btih:") || low.contains("xt=urn:btmh:") || low.contains("xt.1=urn:bt"))
+}
+
+/// The name a magnet link gives, which is only a hint.
+pub fn magnet_name(link: str) -> str {
+    for part in link[8..link.len()].clone().split("&") {
+        if part.starts_with("dn=") {
+            let name = percent_decode(part[3..part.len()].clone().replace("+", " ")).trim().clone()
+            if !name.is_empty() { return safe_name(name) }
+        }
+    }
+    "Torrent"
+}
+
+/// Adds a torrent, or goes on with the unfinished one that has the same link.
+pub fn Board.add_torrent(mut b: Board, link: str, name: str) -> u64 {
+    let id = b.add(link, b.settings.folder.clone(), [], false, name)
+    if b.find(id) is .Some(i) {
+        b.jobs[i].torrent = true
+        if b.jobs[i].received == 0 && !b.settings.torrent_ask { b.jobs[i].chosen = true }
+    }
+    id
+}
+
+/// Takes the .torrent file at `path` in: a copy goes to the helper's folder.
+pub fn take_torrent_file(board: std.sync.Mutex<Board>, path: str, state: str) -> Option<u64> needs { std.sys.Fs, std.sys.Clock } {
+    let bytes = std.sys.Fs.read(path) catch { _ => return .None }
+    if !looks_like_torrent(bytes) { return .None }
+    std.sys.Fs.make_dir_all(state) catch { _ => return .None }
+    let copy = std.path.join(state, "new-${std.time.wall_ns()}.torrent")
+    std.sys.Fs.write_atomic(copy, bytes) catch { _ => return .None }
+    let name = std.path.file_name(path.replace("\\", "/")) ?? "Torrent"
+    if std.text.ascii_lower_str(name).ends_with(".torrent") { name = name[0..name.len() - 8].clone() }
+    .Some(board.with { mut b => b.add_torrent(copy, safe_name(name)) })
+}
+
+/// Every .torrent file is a dictionary with one called "info". The helper checks the rest.
+pub fn looks_like_torrent(bytes: [u8]) -> bool {
+    if bytes.len() < 20 || bytes.len() > 10_000_000 || bytes[0] != 'd' { return false }
+    let sign = "4:info"
+    for i in 0..bytes.len() - 6 {
+        if bytes[i] != '4' { continue }
+        let same = true
+        for k in 0..6u64 { if bytes[i + k] != sign.byte(k) { same = false } }
+        if same { return true }
+    }
+    false
+}
+
+/// The torrents that should be open now. Starts waiting ones when there is room.
+pub fn Board.torrents_wanted(mut b: Board) -> Vec<Job> {
+    let out: Vec<Job> = []
+    if !b.settings.torrent_ok { return out }
+    let busy: u64 = 0
+    for j in b.jobs { if j.torrent && !j.unpack_only && j.state == .Active { busy += 1 } }
+    for i in 0..b.jobs.len() {
+        if !b.jobs[i].torrent { continue }
+        if b.jobs[i].sharing { out.push(b.jobs[i].clone()); continue }
+        if b.jobs[i].unpack_only { continue }
+        if b.jobs[i].state == .Queued && busy < b.settings.torrents_at_once && !b.quit {
+            b.jobs[i].state = .Active
+            b.jobs[i].error = ""
+            b.dirty = true
+            busy += 1
+        }
+        if b.jobs[i].state == .Active { out.push(b.jobs[i].clone()) }
+    }
+    out
+}
+
+/// Whether a finished torrent has uploaded for as long as the settings ask.
+pub fn shared_enough(s: Settings, j: Job) -> bool {
+    if s.share_hours > 0 && j.shared_s >= s.share_hours * 3600 { return true }
+    match s.share { .Stop => true, .Once => j.sent >= j.total, .Twice => j.sent >= j.total * 2, .Always => false }
+}
+
+/// "0,3,5-9" for the numbers in `picked`, which are in order.
+pub fn ranges(picked: [u64]) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < picked.len() {
+        let from = i
+        while i + 1 < picked.len() && picked[i + 1] == picked[i] + 1 { i += 1 }
+        if !out.is_empty() { out.push(",") }
+        out.push(if i > from { "${picked[from]}-${picked[i]}" } else { "${picked[from]}" })
+        i += 1
+    }
+    out
+}
+
+/// One command for the helper, whose words may hold anything.
+pub fn torrent_line(words: [str]) -> str {
+    let out = ""
+    for w in words { if !out.is_empty() { out.push(" ") }; out.push(percent_encode(w)) }
+    out.push("\n")
+    out
+}
+
+pub fn torrent_settings(s: Settings, limit_kb: u64, local: bool) -> str {
+    let mode = match s.proxy { .System => "windows", .Direct => "none", .Http => "http", .Socks => "socks" }
+    let encryption = match s.encryption { .Allow => "allow", .Only => "only", .Off => "off" }
+    let words: Vec<str> = ["set", "down", "$limit_kb", "up", "${s.up_kb}", "peers", "${s.peers}", "port", "${s.torrent_port}", "encryption", encryption, "proxy", mode]
+    for (name, on) in [("upnp", s.upnp), ("dht", s.dht), ("pex", s.pex), ("lsd", s.lsd), ("hide", s.hide), ("local", local)] { words.push(name.clone()); words.push(if on { "1" } else { "0" }) }
+    for (name, value) in [("adapter", s.adapter.clone()), ("host", s.proxy_host.clone()), ("host_port", "${s.proxy_port}"), ("user", s.proxy_user.clone()), ("pass", s.proxy_pass.clone())] {
+        if !value.is_empty() { words.push(name.clone()); words.push(value.clone()) }
+    }
+    torrent_line(words)
+}
+
+/// Turns the finished download of a .torrent file into the torrent itself.
+fn become_torrent(board: std.sync.Mutex<Board>, id: u64, path: str, state: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let bytes = std.sys.Fs.read(path) catch { _ => return false }
+    if !looks_like_torrent(bytes) { return false }
+    std.sys.Fs.make_dir_all(state) catch { _ => return false }
+    let copy = std.path.join(state, "new-${std.time.wall_ns()}.torrent")
+    std.sys.Fs.write_atomic(copy, bytes) catch { _ => return false }
+    board.with { mut b =>
+        if b.find(id) is .Some(i) {
+            b.jobs[i].torrent = true
+            b.jobs[i].chosen = !b.settings.torrent_ask
+            b.jobs[i].url = copy.clone()
+            b.jobs[i].headers = []
+            b.jobs[i].state = .Queued
+            b.jobs[i].received = 0
+            b.jobs[i].total = 0
+            b.jobs[i].part = ""
+            b.jobs[i].path = ""
+            b.dirty = true
+        }
+    }
+    std.sys.Fs.remove(path) ?? ()
+    true
+}
+
+/// Takes a magnet link or the path of a .torrent file from the link box.
+pub fn paste_torrent(board: std.sync.Mutex<Board>, text: str, state: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    if is_magnet(text) { board.with { mut b => let _ = b.add_torrent(text, magnet_name(text)) }; return true }
+    ending(text) == "torrent" && std.path.is_abs_in(.Windows, text) && take_torrent_file(board, text, state).is_some()
+}
+
+/// Removes what torrents that are no longer in the list left behind. Only for the start.
+pub fn sweep_torrents(board: std.sync.Mutex<Board>, state: str) needs { std.sys.Fs } {
+    for f in std.sys.Fs.list(state) ?? [] {
+        if f.name == "network.dat" { continue }
+        let used = board.with { b =>
+            let found = false
+            for j in b.jobs { if j.torrent && (j.state != .Done || j.sharing) && (f.name.starts_with("${j.id}.") || f.name.starts_with(".") || j.url.ends_with(f.name)) { found = true } }
+            found
+        }
+        if !used { std.sys.Fs.remove(std.path.join(state, f.name)) ?? () }
+    }
+}
+
+pub fn Board.stop_sharing(mut b: Board, id: u64) {
+    if b.find(id) is .Some(i) { b.jobs[i].sharing = false; b.jobs[i].up = 0; b.dirty = true }
+}
+
+/// The user does not want torrents after all, so the waiting ones pause.
+pub fn Board.hold_torrents(mut b: Board) {
+    for i in 0..b.jobs.len() { if b.jobs[i].torrent && b.jobs[i].state == .Queued && !b.jobs[i].unpack_only { b.jobs[i].state = .Paused; b.dirty = true } }
+}
+
+/// Deletes the files of removed torrents that the helper has closed by now.
+fn recycle_torrents(board: std.sync.Mutex<Board>) -> Option<str> needs { Native } {
+    let ready: Vec<str> = board.with { mut b =>
+        let now: Vec<str> = []
+        let later: Vec<Trash> = []
+        for t in b.recycle { if b.torrents_on.contains(t.id) { later.push(Trash { id: t.id, path: t.path.clone() }) } else { now.push(t.path.clone()) } }
+        b.recycle = move later
+        now
+    }
+    let problem: Option<str> = .None
+    for p in ready { if Native.recycle(std.sys.utf8_to_utf16_nul(p.replace("/", "\\"))) != 1 { problem = .Some("The files of a removed torrent could not be deleted") } }
+    problem
+}

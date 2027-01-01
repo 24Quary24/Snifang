@@ -34,7 +34,7 @@ fn details(s: Screen, j: Job, mut v: ui.View<Msg>) {
     let any = false
     for l in s.links { if l.job == j.id { any = true } }
     if !any {
-        v.text("none", if j.media { "This video comes in many small pieces, so there are no fixed connections to show." } else { "No open connections." }, muted)
+        v.text("none", if j.media { "This video comes in many small pieces, so there are no fixed connections to show." } else if j.torrent { "Nobody is connected yet." } else { "No open connections." }, muted)
         v.space()
         return
     }
@@ -43,9 +43,9 @@ fn details(s: Screen, j: Job, mut v: ui.View<Msg>) {
             if l.job != j.id { continue }
             v.row("l${l.no}", ui.Box { h: .Fixed(26.0), align: .Center, gap: 8.0 }) { mut v =>
                 v.row("no", ui.Box { w: .Fixed(28.0) }) { mut v => v.text("t", "${l.no}", muted) }
-                v.row("stage", ui.Box { w: .Fixed(150.0) }) { mut v => v.text("t", l.stage, plain) }
+                v.row("stage", ui.Box { w: .Fixed(150.0) }) { mut v => v.text("t", clip(l.stage, 21), plain) }
                 v.row("got", ui.Box { w: .Fill }) { mut v => v.text("t", size_text(l.got), plain) }
-                v.row("speed", ui.Box { w: .Fixed(96.0) }) { mut v => v.text("t", if l.speed > 0 && l.stage == "Receiving" { "${size_text(l.speed)}/s" } else { "" }, muted) }
+                v.row("speed", ui.Box { w: .Fixed(96.0) }) { mut v => v.text("t", if l.speed > 0 && (j.torrent || l.stage == "Receiving") { "${size_text(l.speed)}/s" } else { "" }, muted) }
             }
         }
     }
@@ -103,13 +103,15 @@ pub fn draw_card(s: Screen, id: u64, mut v: ui.View<Msg>) {
                     fact(mut v, 156.0, "got", "Downloaded", if j.total > 0 { "${size_text(j.received)} of ${size_text(j.total)}" } else { size_text(j.received) })
                     fact(mut v, 88.0, "speed", "Speed", if r.speed > 0 { "${size_text(r.speed)}/s" } else { "–" })
                     fact(mut v, 88.0, "left", "Time left", if r.speed > 0 && j.total > j.received { time_text((j.total - j.received) / r.speed) } else { "–" })
-                    fact(mut v, 78.0, "open", "Connections", if open > 0 { "$open" } else { "–" })
+                    if j.torrent { fact(mut v, 78.0, "open", "People", if j.peers > 0 { "${j.peers}" } else { "–" }) }
+                    else { fact(mut v, 78.0, "open", "Connections", if open > 0 { "$open" } else { "–" }) }
                 }
                 graph(mut v, "graph", r.history, HISTORY, 34.0, s.accent)
                 link_box(j, s.copied == id, mut v)
                 if wide { facts_list(j, mut v); details(s, j, mut v) } else { v.space() }
                 v.row("act", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                     press(mut v, "details", if wide { "Hide details" } else { "Details" }, .Plain, .Details(id))
+                    if j.torrent && j.state == .Active && (j.chosen && j.total > 0 || j.stage == CHOOSE) { press(mut v, "files", "Files", .Plain, .AskFiles(id)) }
                     press(mut v, "after", after_text(s.after), .Plain, .SetAfter(s.after.next()))
                     v.space()
                     press(mut v, "cancel", "Cancel", .Bare, .Remove(id))

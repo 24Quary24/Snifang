@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/icon.png" width="128" alt="Snifang icon"></p>
 <h1 align="center">Snifang</h1>
-<p align="center">A fast, modern download manager for Windows that also finds the video and audio pages try to hide.<br>Written in <a href="https://github.com/anomalyco/blood">Blood</a>, with extensions for Firefox and Chromium browsers.</p>
+<p align="center">A fast, modern download manager for Windows that also finds the video and audio pages try to hide, and downloads torrents.<br>Written in <a href="https://github.com/anomalyco/blood">Blood</a>, with extensions for Firefox and Chromium browsers.</p>
 
 <p align="center">
   <a href="https://www.firefox.com"><img src="https://img.shields.io/badge/Firefox-FF7139?style=flat-square&logo=firefoxbrowser&logoColor=white" alt="Works with Firefox"></a>
@@ -14,7 +14,7 @@
   <a href="https://buymeacoffee.com/quary"><img src="https://img.shields.io/badge/Buy_me_a_coffee-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Buy me a coffee"></a>
 </p>
 
-<p align="center"><img src="assets/downloads.png" width="760" alt="The Snifang window with four downloads"></p>
+<p align="center"><img src="assets/downloads.png" width="760" alt="The Snifang window with five downloads"></p>
 
 > **Early version.** It passes its tests, but it is new and Blood itself is still pre-alpha. Expect rough edges.
 
@@ -33,6 +33,14 @@
 - **Finds disguised media.** The extension reads the first bytes of what a page loads, so a video playlist named `.txt` or `.png` is still recognised. It also cleans videos that have pictures glued between their pieces.
 
 <p align="center"><img src="assets/player.png" width="400" alt="The button on a video with its list of qualities"></p>
+
+### Torrents
+- **Magnet links and `.torrent` files**, in the same list as everything else. Paste them, open them, or let Snifang handle them in every browser with one button under **Settings > Torrents**. Nothing else to install.
+- **Pick the files** before it starts, or later with **Files** in the small window.
+- **You decide what you give back.** Torrents upload while they download. By default that stops when the download is finished. Snifang can also go on until you have given back as much as you got, twice that, or for as long as you like.
+- **Goes through your proxy**, and can be tied to one network adapter, such as the one of your VPN. If that is gone, torrents wait instead of using another.
+
+<p align="center"><img src="assets/torrent.png" width="420" alt="Choosing the files of a torrent"></p>
 
 ### With your browser
 - **Takes over downloads** from Firefox, Zen, Chrome, Edge, Brave and others based on them, using the same cookies and headers, so file hosts you are signed in to work. It first checks that it can get the file. If it can't, the browser carries on with the download.
@@ -61,7 +69,7 @@ You need:
 
 Get it from the [latest release](https://github.com/24Quary24/Snifang/releases/latest), either way:
 - **Installer:** run `snifang-setup.exe`. It needs no administrator, adds Snifang to the Start menu and can be uninstalled in Windows' settings.
-- **Portable:** put `snifang.exe` and `snifang.xpi` in a folder where they can stay, and start `snifang.exe`. You can add it to the Start menu in the first setup, or later under **Settings > Starting and closing**.
+- **Portable:** put `snifang.exe` and `snifang.xpi` in a folder where they can stay, and start `snifang.exe`. You can add it to the Start menu in the first setup, or later under **Settings > General**.
 
 Both keep themselves up to date. A short setup lets you pick a color and a folder.
 
@@ -92,20 +100,21 @@ If you move the app later, start it once from its new place.
 | A video | Click the button on the player and pick a quality |
 | Anything else that plays | Click the Snifang icon in the toolbar to see what was found |
 | A link, player or page | Right-click it and send it to Snifang |
+| A torrent | Paste the magnet link at the top of the app, or click it after pressing **Set up** under **Settings > Torrents** |
 | A copied link | Paste it at the top of the app. Use **Video page** for a page with a video |
 
 ## Settings
 
 | | |
 |---|---|
-| **Look** | Main color, small download windows, popup when finished, the Ko-fi button |
-| **Starting and closing** | Start with Windows; ask, go to the tray or quit when the window closes; shortcuts in the Start menu and on the desktop |
-| **Saving files** | Folder, sorting by type, unpacking archives, what removing a download does |
-| **Downloading** | Connections, simultaneous downloads, tries, video quality, speed limit |
-| **Videos** | Install or update yt-dlp, automatically or with a button |
+| **General** | Start with Windows; ask, go to the tray or quit when the window closes; small windows and the popup; shortcuts in the Start menu and on the desktop |
+| **Look** | Main color, the Ko-fi button |
+| **Files** | Folder, sorting by type, unpacking archives, what removing a download does |
+| **Downloads** | Connections, simultaneous downloads, speed limit, tries |
+| **Videos** | Quality; install or update yt-dlp, automatically or with a button |
+| **Torrents** | Magnet links, choosing files, how long to share, upload limit, number of people, port, ways to find people, encryption, network adapter |
+| **Network** | Proxy: Windows' own, none, HTTP or SOCKS5, with a password. Names and passwords for sites that ask for them |
 | **Updates** | Hourly check, automatic installation |
-| **Proxy** | Windows' own, none, HTTP or SOCKS5, with a password |
-| **Site logins** | Names and passwords for sites that ask for them |
 
 The extension has its own settings for the sites it leaves alone, the button on videos with its size and shape, and, in Firefox, the file endings it takes over.
 
@@ -119,11 +128,15 @@ The extension has its own settings for the sites it leaves alone, the button on 
 - **No button on a video:** reload the page. Tabs that were open before the extension was installed don't have it.
 - **A video site stopped working:** open **Settings > Videos** and press **Update now**. Sites change often.
 
+- **Windows asks about `snifang-torrent.exe`:** that is the part of Snifang that downloads torrents. Allowing it lets others connect to you, which can be faster. Torrents work without it too.
+- **A torrent finds nobody:** it may have no one left who shares it. Under **Settings > Torrents**, check that **Find people without a tracker** is on. An HTTP proxy can't carry that part; SOCKS5 can.
+
 ## Limits
 
 - DRM-protected video, such as Netflix or Spotify, can't be downloaded.
 - Hosts that allow one connection or limit speed are downloaded within those limits.
 - Chromium browsers show extensions less than Firefox does. Snifang sees what a page's own code loads there, but not what is loaded as a picture or by a background script of the page. A video or music file you open directly plays in the browser; use the button on it to download it.
+- The extension's right-click menu does not take magnet links yet. Click or paste them instead.
 - Links that work only once stay with the browser, because it has already used them.
 - Only download what you are allowed to.
 
@@ -134,6 +147,7 @@ Snifang has no tracking and no server of its own.
 - The browser talks to the app directly, without opening a network port.
 - Cookies and passwords are encrypted on disk with your Windows account. Cookies are deleted when a download finishes.
 - The update check asks GitHub for the newest version and sends nothing about you beyond a normal web request. You can turn it off, and the same goes for the yt-dlp check. The browser also checks GitHub for new versions of the extension.
+- **Torrents are not private.** Everyone in a torrent can see the others' IP addresses, and with "Find people without a tracker" on, your computer also answers questions from strangers' torrent programs. Snifang says so before your first torrent, and connects to nobody until you have one.
 - The speed test downloads test data from Cloudflare, and only when you start it.
 
 ## Build
@@ -142,11 +156,12 @@ Needs [Blood 0.0.29](https://github.com/anomalyco/blood/releases/tag/v0.0.29), L
 
 ```
 export BLOOD_CPU=x86-64
+python scripts/torrent.py
 blood build dm.main -o build/snifang.exe
 python scripts/pack.py
 ```
 
-The first line makes the app run on older processors too. `pack.py` refuses a build without it.
+The first line makes the app run on older processors too. The second builds the part that downloads torrents. It needs Visual Studio 2022 with C++, CMake and Ninja, and takes about 15 minutes the first time, because it builds libtorrent, Boost and OpenSSL. `pack.py` refuses a build without either.
 
 This puts `snifang.exe`, `snifang.xpi` and `updates.json` in `dist`. [Inno Setup 6](https://jrsoftware.org/isinfo.php) then makes `dist/snifang-setup.exe` from them; the first lines of `scripts/setup.iss` show the command. An extension you packed yourself is not signed, so normal Firefox only loads it from `about:debugging` until it closes.
 
@@ -158,7 +173,10 @@ node --test tests/classify.test.mjs
 python -I tests/e2e.py build/snifang.exe
 python -I tests/zen.py build/snifang.exe dist/snifang.xpi
 python -I tests/chromium.py build/snifang.exe
+python tests/torrent.py build/snifang.exe
 ```
+
+`torrent.py` brings its own torrents and people to share them, all on this computer. `tests/links_test.c` checks the setup of magnet links in a registry key of its own.
 
 The `zen.py` test runs a hidden copy of Zen with a temporary profile. Add `--firefox` and pass `extension` instead of the `.xpi` to use Firefox, or add `--youtube` to try a real YouTube video. `chromium.py` does the same with Chrome, or with the browser whose `.exe` you name. With `--store` it tests the edition for the Chrome Web Store.
 
@@ -175,6 +193,7 @@ The `zen.py` test runs a hidden copy of Zen with a temporary profile. Add `--fir
 |---|---|
 | `src` | The app, in Blood |
 | `src/native` | Small C parts for Windows features Blood does not cover |
+| `src/torrent` | The program that downloads torrents, in C++ |
 | `extension` | The Firefox extension, and the parts both share |
 | `extension-chromium` | What is different for Chromium browsers |
 | `scripts` | Packing, the installer and drawing the icon |
@@ -187,6 +206,8 @@ Snifang is free and has no ads. If you like it, you can support it on [Ko-fi](ht
 ## License
 
 [MIT](LICENSE). You can use, change and share Snifang freely, as long as the license text stays with it.
+
+Torrents are downloaded by [libtorrent](https://libtorrent.org) (BSD), built with [Boost](https://www.boost.org) (Boost license) and [OpenSSL](https://www.openssl.org) (Apache 2.0). Their license texts are in `%LOCALAPPDATA%\Snifang\tools` once the first torrent has started.
 
 ## Made by
 

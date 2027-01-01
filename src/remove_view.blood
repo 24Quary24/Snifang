@@ -11,6 +11,12 @@ pub fn removing_of(file: bool) -> Removing { if file { .File } else { .List } }
 pub fn remove_job(board: std.sync.Mutex<Board>, id: u64, file: bool) -> Option<str> needs { Native, std.sys.Fs } {
     let job: Option<Job> = board.with { b => if b.find(id) is .Some(i) { .Some(b.jobs[i].clone()) } else { .None } }
     let .Some(j) = job else { return .None }
+    let open = board.with { b => b.torrents_on.contains(id) }
+    if open && file && can_delete(j) {
+        // The torrent helper closes the files first.
+        board.with { mut b => b.recycle.push(Trash { id, path: j.path.clone() }); b.remove(id) }
+        return .None
+    }
     if file && can_delete(j) && Native.recycle(std.sys.utf8_to_utf16_nul(j.path.replace("/", "\\"))) != 1 {
         return .Some("That file could not be deleted. It may be open in another program.")
     }

@@ -1,0 +1,107 @@
+namespace dm
+
+const HASH: str = "0123456789abcdef0123456789abcdef01234567"
+
+test "magnet links are recognised and named" {
+    assert is_magnet("magnet:?xt=urn:btih:$HASH&dn=x")
+    assert is_magnet("MAGNET:?dn=x&xt=urn:btmh:1220$HASH")
+    assert !is_magnet("magnet:?dn=x") && !is_magnet("https://a.test/?xt=urn:btih:$HASH") && !is_magnet("")
+    assert !is_magnet("magnet:?xt=urn:btih:$HASH --x") && !is_magnet("magnet:?xt=urn:btih:$HASH\nset")
+    assert magnet_name("magnet:?xt=urn:btih:$HASH&dn=My+film%20%281%29") == "My film (1)"
+    assert magnet_name("magnet:?xt=urn:btih:$HASH") == "Torrent" && magnet_name("magnet:?dn=&xt=x") == "Torrent"
+    assert !magnet_name("magnet:?dn=..%2F..%5Cevil").contains("/") && !magnet_name("magnet:?dn=..%2F..%5Cevil").contains("\\")
+}
+
+test "the browser may send magnet links" {
+    assert Incoming.parse("{\"url\":\"magnet:?xt=urn:btih:$HASH\",\"headers\":[],\"media\":false,\"name\":\"\"}").is_some()
+    assert Incoming.parse("{\"url\":\"magnet:?dn=nothing\",\"headers\":[],\"media\":false,\"name\":\"\"}").is_none()
+}
+
+test "only torrent files are taken for one" {
+    assert looks_like_torrent(std.bytes.of_str("d8:announce3:abc4:infod4:name1:xee"))
+    assert !looks_like_torrent(std.bytes.of_str("<html><body>4:info is not here</body></html>"))
+    assert !looks_like_torrent(std.bytes.of_str("d8:announce30:nothing else in this fileee")) && !looks_like_torrent([])
+}
+
+test "file numbers are written short" {
+    assert ranges([]) == "" && ranges([4]) == "4" && ranges([0, 1]) == "0-1"
+    assert ranges([0, 3, 5, 6, 7, 8, 9]) == "0,3,5-9"
+}
+
+test "words for the helper cannot add a command" {
+    let line = torrent_line(["add", "1", "C:\\My folder\nquit", "é %"])
+    let words = line.trim().split(" ")
+    assert words.len() == 4 && line.ends_with("\n") && !line[0..line.len() - 1].contains("\n")
+    assert percent_decode(words[2].clone()) == "C:\\My folder\nquit" && percent_decode(words[3].clone()) == "é %"
+}
+
+fn with_torrents(n: u64) -> Board {
+    let b = Board {}
+    b.settings.torrent_ok = true
+    b.settings.torrents_at_once = 2
+    for i in 0..n { let _ = b.add_torrent("magnet:?xt=urn:btih:$HASH&dn=$i", "t$i") }
+    b
+}
+
+test "torrents wait for their turn and for the first notice" {
+    let b = with_torrents(3)
+    b.settings.torrent_ok = false
+    assert b.torrents_wanted().is_empty() && b.jobs[0].state == .Queued
+    b.settings.torrent_ok = true
+    assert b.torrents_wanted().len() == 2 && b.jobs[2].state == .Queued
+    b.pause(1)
+    let now = b.torrents_wanted()
+    assert now.len() == 2 && now[0].id == 2 && now[1].id == 3
+    // The workers for plain files leave them alone.
+    assert b.claim().is_none()
+}
+
+test "sharing ends as the settings say" {
+    let b = with_torrents(1)
+    let j = b.jobs[0].clone()
+    j.total = 100
+    j.sent = 100
+    j.shared_s = 3600
+    assert shared_enough(Settings { share: .Stop, share_hours: 0 }, j) && shared_enough(Settings { share: .Once, share_hours: 0 }, j)
+    assert !shared_enough(Settings { share: .Twice, share_hours: 0 }, j) && !shared_enough(Settings { share: .Always, share_hours: 0 }, j)
+    assert shared_enough(Settings { share: .Always, share_hours: 1 }, j) && !shared_enough(Settings { share: .Always, share_hours: 2 }, j)
+}
+
+test "the speed limit is shared with other downloads" {
+    let b = with_torrents(1)
+    b.settings.limit_kb = 100
+    let _ = b.torrents_wanted()
+    assert b.limit_part(true) == 100 && b.limit_part(false) == 50
+    let _ = b.add("http://a/1.zip", "C:/d", [], false, "")
+    let _ = b.claim()
+    assert b.limit_part(true) == 50
+    b.settings.limit_kb = 0
+    assert b.limit_part(true) == 0
+}
+
+test "a torrent goes from its files to done" {
+    let b = with_torrents(1)
+    b.settings.share = .Once
+    let _ = b.torrents_wanted()
+    b.jobs[0].chosen = false
+    let two = [TorrentFile { no: 0, path: "a/1", size: 5, wanted: false }, TorrentFile { no: 1, path: "a/2", size: 6, wanted: false }]
+    let (_, answer) = b.torrent_files(Said { e: "files", id: 1, name: "a", link: "magnet:?new", files: two.to_vec() })
+    assert answer.is_empty() && b.listings.len() == 1 && b.jobs[0].url == "magnet:?new" && b.jobs[0].name == "a"
+    b.listings = []
+    b.jobs[0].chosen = true
+    let _ = b.torrent_files(Said { e: "files", id: 1, name: "a", files: two.to_vec() })
+    assert b.listings.is_empty()
+    let _ = b.torrent_files(Said { e: "files", id: 1, name: "a", files: two.to_vec(), asked: true })
+    assert b.listings.len() == 1
+    b.jobs[0].chosen = false
+    b.choose_files(1, [], false)
+    assert !b.jobs[0].chosen
+    b.choose_files(1, [1], false)
+    assert b.jobs[0].chosen && b.choices.len() == 1
+    b.torrent_tick(Said { e: "tick", id: 1, got: 3, total: 6, peers: 2, seeds: 1 })
+    assert b.jobs[0].received == 3 && b.jobs[0].peers == 2
+    b.torrent_done(1, "C:/d/a", "now")
+    assert b.jobs[0].state == .Done && b.jobs[0].sharing && b.jobs[0].path == "C:/d/a"
+    b.torrent_tick(Said { e: "tick", id: 1, sent: 9, total: 6 })
+    assert !b.jobs[0].sharing && b.torrents_wanted().is_empty()
+}

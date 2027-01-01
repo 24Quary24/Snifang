@@ -1,148 +1,5 @@
-/// The settings screen.
+/// The settings screen: a list of categories, and the one that is open.
 namespace dm
-
-@derive(Copy, Eq)
-pub enum Box1 { Folder, Limit, Host, Port, User, Pass, Site, SiteUser, SitePass, Hex }
-
-@derive(Copy, Eq)
-pub enum Flip { Sort, Unpack, DropArchive, Progress, Done, Updates, AutoUpdate, Autostart, Ytdlp, Menu, Kofi }
-
-@derive(Copy, Eq)
-pub enum Pick { Connections, AtOnce, Retries, Quality, Proxy, Closing, Removing }
-
-const CONNECTIONS: [u64; 6] = [1, 4, 8, 16, 32, 64]
-const AT_ONCE: [u64; 5] = [1, 2, 3, 5, 10]
-const RETRIES: [u64; 4] = [3, 6, 12, 50]
-
-/// The settings being edited. Nothing changes until they are saved.
-pub struct Form {
-    pub s: Settings = Settings {}
-    pub folder: ui.TextField = ui.TextField {}
-    pub limit: ui.TextField = ui.TextField {}
-    pub host: ui.TextField = ui.TextField {}
-    pub port: ui.TextField = ui.TextField {}
-    pub user: ui.TextField = ui.TextField {}
-    pub pass: ui.TextField = ui.TextField {}
-    pub site: ui.TextField = ui.TextField {}
-    pub site_user: ui.TextField = ui.TextField {}
-    pub site_pass: ui.TextField = ui.TextField {}
-    pub hex: ui.TextField = ui.TextField {}
-    pub note: str = ""
-    /// The first setup adds the app to the Start menu.
-    pub menu: bool = true
-}
-
-pub fn Form.of(s: Settings) -> Form {
-    let f = Form { s: s.clone() }
-    f.folder.set(s.folder)
-    f.limit.set("${s.limit_kb}")
-    f.host.set(s.proxy_host)
-    f.port.set(if s.proxy_port == 0 { "" } else { "${s.proxy_port}" })
-    f.user.set(s.proxy_user)
-    f.hex.set(color_text(s.accent))
-    f
-}
-
-pub fn Form.edit(mut f: Form, which: Box1, c: ui.FieldChange) {
-    match which {
-        .Folder => { let _ = f.folder.apply_change(c) }
-        .Limit => { let _ = f.limit.apply_change(c) }
-        .Host => { let _ = f.host.apply_change(c) }
-        .Port => { let _ = f.port.apply_change(c) }
-        .User => { let _ = f.user.apply_change(c) }
-        .Pass => { let _ = f.pass.apply_change(c) }
-        .Site => { let _ = f.site.apply_change(c) }
-        .SiteUser => { let _ = f.site_user.apply_change(c) }
-        .SitePass => { let _ = f.site_pass.apply_change(c) }
-        .Hex => {
-            let _ = f.hex.apply_change(c)
-            if parse_color(f.hex.value) is .Some(n) { f.s.accent = n }
-        }
-    }
-}
-
-pub fn Form.flip(mut f: Form, which: Flip) {
-    match which {
-        .Sort => f.s.sort = !f.s.sort
-        .Unpack => f.s.unpack = !f.s.unpack
-        .DropArchive => f.s.drop_archive = !f.s.drop_archive
-        .Progress => f.s.progress = !f.s.progress
-        .Done => f.s.done = !f.s.done
-        .Updates => f.s.updates = !f.s.updates
-        .AutoUpdate => f.s.auto_update = !f.s.auto_update
-        .Ytdlp => f.s.ytdlp_auto = !f.s.ytdlp_auto
-        .Kofi => f.s.kofi = !f.s.kofi
-        .Menu => f.menu = !f.menu
-        .Autostart => f.s.autostart = !f.s.autostart
-    }
-}
-
-pub fn Form.color(mut f: Form, c: u32) {
-    f.s.accent = c.to_u64()
-    f.hex.set(color_text(f.s.accent))
-}
-
-pub fn Form.pick(mut f: Form, which: Pick, i: u64) {
-    match which {
-        .Connections => f.s.connections = CONNECTIONS[i]
-        .AtOnce => f.s.at_once = AT_ONCE[i]
-        .Retries => f.s.retries = RETRIES[i]
-        .Quality => f.s.quality = match i { 0 => .Best, 1 => .P1080, 2 => .P720, _ => .Audio }
-        .Closing => f.s.closing = match i { 0 => .Ask, 1 => .Tray, _ => .Quit }
-        .Removing => f.s.removing = match i { 0 => .Ask, 1 => .List, _ => .File }
-        .Proxy => f.s.proxy = match i { 0 => .System, 1 => .Direct, 2 => .Http, _ => .Socks }
-    }
-}
-
-/// A site as people paste it, reduced to its host name.
-pub fn site_of(text: str) -> str {
-    let low = std.text.ascii_lower_str(text.trim())
-    for p in ["https://", "http://", "www."] { if low.starts_with(p) { low = low[p.len()..low.len()].clone() } }
-    let end = std.num.min(low.find("/") ?? low.len(), low.find(":") ?? low.len())
-    low[0..end].clone()
-}
-
-pub fn Form.add_login(mut f: Form) {
-    let site = site_of(f.site.value)
-    if !site.contains(".") || site.contains(" ") || f.site_user.value.is_empty() { f.note = "A login needs a site, such as example.com, and a user name"; return }
-    let keep: Vec<Login> = []
-    for l in f.s.logins { if l.site != site { keep.push(l.clone()) } }
-    keep.push(Login { site, user: f.site_user.value.clone(), pass: f.site_pass.value.clone() })
-    f.s.logins = move keep
-    f.site.set("")
-    f.site_user.set("")
-    f.site_pass.set("")
-    f.note = ""
-}
-
-pub fn Form.drop_login(mut f: Form, at: u64) {
-    let keep: Vec<Login> = []
-    for i in 0..f.s.logins.len() { if i != at { keep.push(f.s.logins[i].clone()) } }
-    f.s.logins = move keep
-}
-
-/// Checks the text boxes and returns finished settings, or what is wrong.
-pub fn Form.finish(f: Form) -> Result<Settings, str> {
-    let s = f.s.clone()
-    s.folder = f.folder.value.trim().replace("\\", "/")
-    if !std.path.is_abs_in(.Windows, s.folder) { return .Err("The download folder must be a full path, such as D:\\Downloads") }
-    let limit: Option<u64> = try std.num.parse_u64(f.limit.value.trim())
-    let .Some(kb) = limit else { return .Err("The speed limit must be a whole number; 0 means no limit") }
-    if kb > 100_000_000 { return .Err("That speed limit is too large") }
-    s.limit_kb = kb
-    if parse_color(f.hex.value).is_none() { return .Err("The color must look like #7c3aed") }
-    s.proxy_host = f.host.value.trim().clone()
-    s.proxy_user = f.user.value.clone()
-    if !f.pass.value.is_empty() { s.proxy_pass = f.pass.value.clone() }
-    if s.proxy_user.is_empty() { s.proxy_pass = "" }
-    let port: Option<u64> = try std.num.parse_u64(f.port.value.trim())
-    s.proxy_port = port ?? 0
-    if s.proxy == .Http || s.proxy == .Socks {
-        if s.proxy_host.is_empty() || s.proxy_host.contains("/") || s.proxy_host.contains(" ") { return .Err("The proxy needs an address, such as 127.0.0.1") }
-        if s.proxy_port == 0 || s.proxy_port > 65535 { return .Err("The proxy needs a port from 1 to 65535") }
-    }
-    .Ok(s)
-}
 
 fn index_of(list: [u64], n: u64) -> u64 {
     for i in 0..list.len() { if list[i] == n { return i } }
@@ -190,112 +47,260 @@ fn shortcut(mut v: ui.View<Msg>, key: str, label: str, there: bool, which: i32) 
     }
 }
 
-pub fn draw_settings(f: Form, said: str, tool: Tool, in_menu: bool, on_desktop: bool, mut v: ui.View<Msg>) {
+/// The name, icon and contents of each category.
+const PAGES: [(Page, str, str, str); 8] = [
+    (.General, "General", "gearshape", "Starting, closing and small windows")
+    (.Look, "Look", "paintpalette", "Colors and the sidebar")
+    (.Files, "Files", "folder", "Where downloads go and what happens to them")
+    (.Downloads, "Downloads", "arrow.down", "Speed and connections")
+    (.Videos, "Videos", "video.fill", "Video quality and yt-dlp")
+    (.Torrents, "Torrents", "person.2.wave.2", "Magnet links, sharing and privacy")
+    (.Network, "Network", "globe", "Proxy and site logins")
+    (.Updates, "Updates", "arrow.clockwise", "New versions of Snifang")
+]
+
+/// One group of settings with its heading.
+fn group(mut v: ui.View<Msg>, key: str, head: str, body: |mut ui.View<Msg>| -> ()) {
     let t = ui.Theme.dark()
-    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(24.0) })
-    let title = v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) })
-    let part = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD) })
-    let muted = v.style(ui.Style { color: .Some(t.muted) })
     let card = v.style(ui.Style { bg: .Some(t.surface), radius: ROUND, border_w: 1.0, border: .Some(t.border), pad: ui.Insets.all(16.0) })
+    let part = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD) })
+    v.col(key, ui.Box { gap: 12.0, style: card }) { mut v =>
+        v.text("t", head, part)
+        body(mut v)
+    }
+}
+
+/// A line that explains something.
+fn hint(mut v: ui.View<Msg>, key: str, text: str) {
+    v.text(key, text, v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(ui.Theme.dark().muted) }))
+}
+
+fn general_page(f: Form, in_menu: bool, on_desktop: bool, mut v: ui.View<Msg>) {
     let s = f.s
     let a = s.accent.to_u32()
-    v.col("settings", ui.Box { h: .Fill, gap: 14.0, style: root }) { mut v =>
-        v.row("head", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
-            v.text("title", "Settings", title)
-            v.space()
-            press(mut v, "back", "Cancel", .Bare, .Back)
-            press(mut v, "save", "Save", .Main(a), .Save)
+    group(mut v, "running", "Starting and closing") { mut v =>
+        flip(mut v, a, "autostart", "Start with Windows, in the tray, so no download is missed", s.autostart, .Autostart)
+        let c: u64 = match s.closing { .Ask => 0, .Tray => 1, .Quit => 2 }
+        choice(mut v, a, "closing", "When I close the window", ["Ask me", "Go to the tray", "Quit"], c, .Closing)
+    }
+    group(mut v, "windows", "Small windows") { mut v =>
+        flip(mut v, a, "progress", "Show a small window for each download", s.progress, .Progress)
+        flip(mut v, a, "done", "Show a popup when a download finishes", s.done, .Done)
+    }
+    group(mut v, "shortcuts", "Shortcuts") { mut v =>
+        shortcut(mut v, "menu", if in_menu { "Snifang is in the Start menu, so Windows search finds it" } else { "Add Snifang to the Start menu, so Windows search finds it" }, in_menu, 1)
+        shortcut(mut v, "desktop", if on_desktop { "Snifang is on the desktop" } else { "Put Snifang on the desktop" }, on_desktop, 2)
+    }
+}
+
+fn look_page(f: Form, mut v: ui.View<Msg>) {
+    let s = f.s
+    let a = s.accent.to_u32()
+    group(mut v, "look", "Color") { mut v =>
+        v.col("ready", ui.Box { w: .Hug }) { mut v => swatches(mut v, "colors", a) }
+        box(mut v, "hex", "Your own color", f.hex, .Hex)
+        hint(mut v, "where", "The button on videos in your browser gets the same color.")
+    }
+    group(mut v, "side", "Sidebar") { mut v => flip(mut v, a, "kofi", "Show the Ko-fi button", s.kofi, .Kofi) }
+}
+
+fn files_page(f: Form, mut v: ui.View<Msg>) {
+    let s = f.s
+    let a = s.accent.to_u32()
+    group(mut v, "files", "Folder") { mut v =>
+        v.row("where", ui.Box { gap: 8.0, align: .End }) { mut v =>
+            box(mut v, "folder", "Save to", f.folder, .Folder)
+            press(mut v, "browse", "Browse", .Plain, .Browse)
         }
-        if !f.note.is_empty() { v.text("note", f.note, muted) }
-        v.scroll("parts", ui.Box { h: .Fill, gap: 14.0 }) { mut v =>
-            v.col("look", ui.Box { gap: 12.0, style: card }) { mut v =>
-                v.text("t", "Look", part)
-                v.row("color", ui.Box { gap: 16.0, align: .End }) { mut v =>
-                    v.col("ready", ui.Box { w: .Hug }) { mut v => swatches(mut v, "colors", a) }
-                    box(mut v, "hex", "Your own color", f.hex, .Hex)
+        flip(mut v, a, "sort", "Sort into Videos, Music, Archives and so on", s.sort, .Sort)
+    }
+    group(mut v, "archives", "Archives") { mut v =>
+        flip(mut v, a, "unpack", "Unpack archives when they finish", s.unpack, .Unpack)
+        flip(mut v, a, "drop", "Delete the archive after unpacking", s.drop_archive, .DropArchive)
+    }
+    group(mut v, "gone", "Removing") { mut v =>
+        let how: u64 = match s.removing { .Ask => 0, .List => 1, .File => 2 }
+        choice(mut v, a, "removing", "When I remove a finished download", ["Ask me", "Keep the file", "Delete the file"], how, .Removing)
+    }
+}
+
+fn downloads_page(f: Form, mut v: ui.View<Msg>) {
+    let s = f.s
+    let a = s.accent.to_u32()
+    group(mut v, "speed", "Speed") { mut v =>
+        choice(mut v, a, "conns", "Connections per file", names(CONNECTIONS), index_of(CONNECTIONS, s.connections), .Connections)
+        choice(mut v, a, "once", "Downloads at the same time", names(AT_ONCE), index_of(AT_ONCE, s.at_once), .AtOnce)
+        box(mut v, "limit", "Speed limit in KB per second (0 = none)", f.limit, .Limit)
+        hint(mut v, "shared", "While torrents and other downloads both run, each of the two gets half of the limit.")
+    }
+    group(mut v, "trouble", "When something goes wrong") { mut v =>
+        choice(mut v, a, "tries", "Tries before giving up", names(RETRIES), index_of(RETRIES, s.retries), .Retries)
+    }
+}
+
+fn videos_page(f: Form, tool: Tool, mut v: ui.View<Msg>) {
+    let s = f.s
+    let a = s.accent.to_u32()
+    group(mut v, "quality", "Quality") { mut v =>
+        let q: u64 = match s.quality { .Best => 0, .P1080 => 1, .P720 => 2, .Audio => 3 }
+        choice(mut v, a, "quality", "Video quality", ["Best", "1080p", "720p", "Audio only"], q, .Quality)
+        hint(mut v, "button", "The button on a video in your browser can pick another one for that video.")
+    }
+    group(mut v, "videos", "Video downloader") { mut v =>
+        v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.text("said", tool_text(tool), v.style(ui.Style {}))
+            v.space()
+            if !tool.busy { press(mut v, "get", if tool.version.is_empty() { "Install" } else { "Update now" }, .Plain, .GetYtdlp) }
+        }
+        flip(mut v, a, "auto", "Keep yt-dlp up to date. Video sites stop working with an old one", s.ytdlp_auto, .Ytdlp)
+    }
+}
+
+/// The network adapters as buttons. The chosen one stays, even when it is not connected.
+fn adapter_row(f: Form, mut v: ui.View<Msg>) {
+    let a = f.s.accent.to_u32()
+    let all: Vec<str> = []
+    if !f.s.adapter.is_empty() && !f.adapters.contains(f.s.adapter) { all.push(f.s.adapter.clone()) }
+    for n in f.adapters { all.push(n.clone()) }
+    v.text("label", "Only use this network adapter, such as the one of your VPN", v.style(ui.Style {}))
+    v.col("adapters", ui.Box { gap: 6.0 }) { mut v =>
+        // Three in a row, so long names fit.
+        let n = all.len() + 1
+        for row in 0..(n + 2) / 3 {
+            v.row("r$row", ui.Box { gap: 6.0 }) { mut v =>
+                for i in row * 3..std.num.min(row * 3 + 3, n) {
+                    let name = if i == 0 { "" } else { all[i - 1].clone() }
+                    press(mut v, "a$i", if i == 0 { "Any" } else { clip(name, 26) }, if name == f.s.adapter { .Main(a) } else { .Plain }, .Adapter(name.clone()))
                 }
-                flip(mut v, a, "progress", "Show a small window for each download", s.progress, .Progress)
-                flip(mut v, a, "done", "Show a popup when a download finishes", s.done, .Done)
-                flip(mut v, a, "kofi", "Show the Ko-fi button in the sidebar", s.kofi, .Kofi)
             }
-            v.col("running", ui.Box { gap: 12.0, style: card }) { mut v =>
-                v.text("t", "Starting and closing", part)
-                flip(mut v, a, "autostart", "Start with Windows, in the tray, so no download is missed", s.autostart, .Autostart)
-                let c: u64 = match s.closing { .Ask => 0, .Tray => 1, .Quit => 2 }
-                choice(mut v, a, "closing", "When I close the window", ["Ask me", "Go to the tray", "Quit"], c, .Closing)
-                shortcut(mut v, "menu", if in_menu { "Snifang is in the Start menu, so Windows search finds it" } else { "Add Snifang to the Start menu, so Windows search finds it" }, in_menu, 1)
-                shortcut(mut v, "desktop", if on_desktop { "Snifang is on the desktop" } else { "Put Snifang on the desktop" }, on_desktop, 2)
+        }
+    }
+}
+
+fn torrents_page(f: Form, mut v: ui.View<Msg>) {
+    let s = f.s
+    let a = s.accent.to_u32()
+    group(mut v, "start", "Starting") { mut v =>
+        v.row("links", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            v.text("label", if f.links == 2 { "Magnet links open with Snifang" } else if f.links == 1 { "Another program opens magnet links" } else { "Open magnet links and .torrent files with Snifang" }, v.style(ui.Style {}))
+            v.space()
+            if f.links == 1 { press(mut v, "choose", "Choose Snifang", .Plain, .TorrentLinks(true)) }
+            press(mut v, "set", if f.links > 0 { "Remove" } else { "Set up" }, if f.links > 0 { .Bare } else { .Plain }, .TorrentLinks(f.links == 0))
+        }
+        flip(mut v, a, "ask", "Ask which files to download", s.torrent_ask, .TorrentAsk)
+        flip(mut v, a, "files", "Start a torrent as soon as its .torrent file is downloaded", s.torrent_files, .TorrentFiles)
+        flip(mut v, a, "order", "Download from start to end, to watch a video early. Slower for everyone", s.torrent_order, .TorrentOrder)
+        choice(mut v, a, "once", "Torrents at the same time", names(AT_ONCE), index_of(AT_ONCE, s.torrents_at_once), .TorrentsAtOnce)
+    }
+    group(mut v, "share", "Sharing") { mut v =>
+        let n: u64 = match s.share { .Stop => 0, .Once => 1, .Twice => 2, .Always => 3 }
+        choice(mut v, a, "after", "When a torrent is finished", ["Stop", "Share 1x", "Share 2x", "Keep sharing"], n, .Share)
+        if n > 0 { choice(mut v, a, "hours", "But stop after", ["1 hour", "1 day", "1 week", "No limit"], index_of(SHARE_HOURS, s.share_hours), .ShareHours) }
+        box(mut v, "up", "Upload limit in KB per second (0 = none)", f.up_limit, .UpLimit)
+        hint(mut v, "why", "1x gives back as much as you downloaded. While downloading, a torrent always uploads too. A very low limit can slow your download down.")
+    }
+    group(mut v, "people", "Connections") { mut v =>
+        choice(mut v, a, "most", "People connected at most", names(PEERS), index_of(PEERS, s.peers), .Peers)
+        box(mut v, "port", "Port for incoming connections (empty = any)", f.torrent_port, .TorrentPort)
+        flip(mut v, a, "upnp", "Open that port in my router by itself, for more connections", s.upnp, .Upnp)
+        flip(mut v, a, "dht", "Find people without a tracker (DHT)", s.dht, .Dht)
+        flip(mut v, a, "pex", "Find people through those already connected (PEX)", s.pex, .Pex)
+        flip(mut v, a, "lsd", "Find people in my own network", s.lsd, .Lsd)
+    }
+    group(mut v, "privacy", "Privacy") { mut v =>
+        let e: u64 = match s.encryption { .Allow => 0, .Only => 1, .Off => 2 }
+        choice(mut v, a, "encryption", "Encrypted connections", ["Allow", "Only these", "Never"], e, .Encryption)
+        flip(mut v, a, "hide", "Do not tell others which program I use", s.hide, .Hide)
+        adapter_row(f, mut v)
+        hint(mut v, "proxy", if s.proxy == .Http || s.proxy == .Socks { "Torrents go through your proxy too. Parts that it cannot carry are turned off." } else { "Others in a torrent always see an IP address. With a VPN or a SOCKS5 proxy it is not yours." })
+    }
+}
+
+fn network_page(f: Form, mut v: ui.View<Msg>) {
+    let s = f.s
+    let a = s.accent.to_u32()
+    group(mut v, "proxy", "Proxy") { mut v =>
+        let p: u64 = match s.proxy { .System => 0, .Direct => 1, .Http => 2, .Socks => 3 }
+        choice(mut v, a, "mode", "Connect through", ["Windows", "None", "HTTP", "SOCKS5"], p, .Proxy)
+        if p >= 2 {
+            v.row("where", ui.Box { gap: 8.0 }) { mut v =>
+                box(mut v, "host", "Address", f.host, .Host)
+                box(mut v, "port", "Port", f.port, .Port)
             }
-            v.col("files", ui.Box { gap: 12.0, style: card }) { mut v =>
-                v.text("t", "Saving files", part)
-                v.row("where", ui.Box { gap: 8.0, align: .End }) { mut v =>
-                    box(mut v, "folder", "Save to", f.folder, .Folder)
-                    press(mut v, "browse", "Browse", .Plain, .Browse)
-                }
-                flip(mut v, a, "sort", "Sort into Videos, Music, Archives and so on", s.sort, .Sort)
-                flip(mut v, a, "unpack", "Unpack archives when they finish", s.unpack, .Unpack)
-                flip(mut v, a, "drop", "Delete the archive after unpacking", s.drop_archive, .DropArchive)
-                let how: u64 = match s.removing { .Ask => 0, .List => 1, .File => 2 }
-                choice(mut v, a, "removing", "When I remove a finished download", ["Ask me", "Keep the file", "Delete the file"], how, .Removing)
+            v.row("who", ui.Box { gap: 8.0 }) { mut v =>
+                box(mut v, "user", "User (optional)", f.user, .User)
+                box(mut v, "pass", if s.proxy_pass.is_empty() { "Password" } else { "Password (saved; type to change)" }, f.pass, .Pass)
             }
-            v.col("speed", ui.Box { gap: 12.0, style: card }) { mut v =>
-                v.text("t", "Downloading", part)
-                choice(mut v, a, "conns", "Connections per file", names(CONNECTIONS), index_of(CONNECTIONS, s.connections), .Connections)
-                choice(mut v, a, "once", "Downloads at the same time", names(AT_ONCE), index_of(AT_ONCE, s.at_once), .AtOnce)
-                choice(mut v, a, "tries", "Tries before giving up", names(RETRIES), index_of(RETRIES, s.retries), .Retries)
-                let q: u64 = match s.quality { .Best => 0, .P1080 => 1, .P720 => 2, .Audio => 3 }
-                choice(mut v, a, "quality", "Video quality", ["Best", "1080p", "720p", "Audio only"], q, .Quality)
-                box(mut v, "limit", "Speed limit in KB per second (0 = none)", f.limit, .Limit)
+        }
+    }
+    group(mut v, "logins", "Site logins") { mut v =>
+        hint(mut v, "why", "For sites that ask for a name and password. Sites you are signed in to in your browser already work.")
+        for i in 0..s.logins.len() {
+            v.row("login$i", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.text("site", clip("${s.logins[i].site}  ·  ${s.logins[i].user}", 70), v.style(ui.Style {}))
+                v.space()
+                press(mut v, "drop", "Remove", .Bare, .DropLogin(i))
             }
-            v.col("videos", ui.Box { gap: 12.0, style: card }) { mut v =>
-                v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                    v.text("t", "Videos", part)
-                    v.text("said", tool_text(tool), muted)
-                    v.space()
-                    if !tool.busy { press(mut v, "get", if tool.version.is_empty() { "Install" } else { "Update now" }, .Plain, .GetYtdlp) }
-                }
-                flip(mut v, a, "auto", "Keep yt-dlp up to date. Video sites stop working with an old one", s.ytdlp_auto, .Ytdlp)
-            }
-            v.col("updates", ui.Box { gap: 12.0, style: card }) { mut v =>
-                v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                    v.text("t", "Updates", part)
-                    v.text("said", if said.is_empty() { "You have version $VERSION" } else { "You have version $VERSION  ·  $said" }, muted)
-                    v.space()
-                    press(mut v, "check", "Check now", .Plain, .CheckUpdates)
-                }
-                flip(mut v, a, "look", "Look for new versions every hour", s.updates, .Updates)
-                flip(mut v, a, "auto", "Install them automatically when nothing is downloading", s.auto_update, .AutoUpdate)
-            }
-            v.col("proxy", ui.Box { gap: 12.0, style: card }) { mut v =>
-                v.text("t", "Proxy", part)
-                let p: u64 = match s.proxy { .System => 0, .Direct => 1, .Http => 2, .Socks => 3 }
-                choice(mut v, a, "mode", "Connect through", ["Windows", "None", "HTTP", "SOCKS5"], p, .Proxy)
-                if p >= 2 {
-                    v.row("where", ui.Box { gap: 8.0 }) { mut v =>
-                        box(mut v, "host", "Address", f.host, .Host)
-                        box(mut v, "port", "Port", f.port, .Port)
+        }
+        v.row("new", ui.Box { gap: 8.0, align: .End }) { mut v =>
+            box(mut v, "site", "Site", f.site, .Site)
+            box(mut v, "user", "User", f.site_user, .SiteUser)
+            box(mut v, "pass", "Password", f.site_pass, .SitePass)
+            press(mut v, "add", "Add", .Plain, .AddLogin)
+        }
+    }
+}
+
+fn updates_page(f: Form, said: str, mut v: ui.View<Msg>) {
+    let s = f.s
+    let a = s.accent.to_u32()
+    group(mut v, "updates", "Snifang") { mut v =>
+        v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.text("said", if said.is_empty() { "You have version $VERSION" } else { "You have version $VERSION  ·  $said" }, v.style(ui.Style {}))
+            v.space()
+            press(mut v, "check", "Check now", .Plain, .CheckUpdates)
+        }
+        flip(mut v, a, "look", "Look for new versions every hour", s.updates, .Updates)
+        flip(mut v, a, "auto", "Install them automatically when nothing is downloading", s.auto_update, .AutoUpdate)
+    }
+}
+
+pub fn draw_settings(f: Form, said: str, tool: Tool, in_menu: bool, on_desktop: bool, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let back = v.style(ui.Style { bg: .Some(t.bg) })
+    let side = v.style(ui.Style { bg: rgb(SIDE), pad: ui.Insets.xy(12.0, 18.0) })
+    let root = v.style(ui.Style { pad: ui.Insets.all(24.0) })
+    let title = v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) })
+    let muted = v.style(ui.Style { color: .Some(t.muted) })
+    let a = f.s.accent.to_u32()
+    v.row("settings", ui.Box { h: .Fill, style: back }) { mut v =>
+        v.col("side", ui.Box { w: .Fixed(190.0), h: .Fill, gap: 4.0, style: side }) { mut v =>
+            for (page, name, icon, _) in PAGES { nav(mut v, a, name, name, icon, 0, f.page == page, .SettingsPage(page)) }
+        }
+        v.col("main", ui.Box { h: .Fill, gap: 14.0, style: root }) { mut v =>
+            for (page, name, _, about) in PAGES {
+                if page != f.page { continue }
+                v.row("head", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+                    v.col("names", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                        v.text("title", name, title)
+                        v.text("about", about, muted)
                     }
-                    v.row("who", ui.Box { gap: 8.0 }) { mut v =>
-                        box(mut v, "user", "User (optional)", f.user, .User)
-                        box(mut v, "pass", if s.proxy_pass.is_empty() { "Password" } else { "Password (saved; type to change)" }, f.pass, .Pass)
-                    }
+                    press(mut v, "back", "Cancel", .Bare, .Back)
+                    press(mut v, "save", "Save", .Main(a), .Save)
                 }
-            }
-            v.col("logins", ui.Box { gap: 12.0, style: card }) { mut v =>
-                v.text("t", "Site logins", part)
-                v.text("why", "For sites that ask for a name and password. Sites you are signed in to in your browser already work.", muted)
-                for i in 0..s.logins.len() {
-                    v.row("login$i", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                        v.text("site", clip("${s.logins[i].site}  ·  ${s.logins[i].user}", 70), v.style(ui.Style {}))
-                        v.space()
-                        press(mut v, "drop", "Remove", .Bare, .DropLogin(i))
+                if !f.note.is_empty() { v.text("note", f.note, v.style(ui.Style { color: rgb(0xf0a92e) })) }
+                // Each category scrolls on its own.
+                v.scroll("parts $name", ui.Box { h: .Fill, gap: 14.0 }) { mut v =>
+                    match page {
+                        .General => general_page(f, in_menu, on_desktop, mut v)
+                        .Look => look_page(f, mut v)
+                        .Files => files_page(f, mut v)
+                        .Downloads => downloads_page(f, mut v)
+                        .Videos => videos_page(f, tool, mut v)
+                        .Torrents => torrents_page(f, mut v)
+                        .Network => network_page(f, mut v)
+                        .Updates => updates_page(f, said, mut v)
                     }
-                }
-                v.row("new", ui.Box { gap: 8.0, align: .End }) { mut v =>
-                    box(mut v, "site", "Site", f.site, .Site)
-                    box(mut v, "user", "User", f.site_user, .SiteUser)
-                    box(mut v, "pass", "Password", f.site_pass, .SitePass)
-                    press(mut v, "add", "Add", .Plain, .AddLogin)
                 }
             }
         }

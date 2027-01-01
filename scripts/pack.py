@@ -34,6 +34,9 @@ exe = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "build" / "snif
 program = exe.read_bytes()
 if old := [n for n, data in layout.items() if data not in program]:
     sys.exit(f"{exe} carries an older extension ({', '.join(old)}). Delete .blood and build it again")
+helper = ROOT / "build" / "torrent" / "snifang-torrent.exe"
+if b"This belongs to Snifang, which starts it for torrents." not in program or (helper.exists() and helper.read_bytes() not in program):
+    sys.exit(f"{exe} does not carry the current torrent program. Run scripts/torrent.py, delete .blood and build it again")
 # Blood builds for processors from 2013 on unless told otherwise. Those builds are full of this instruction.
 if len(re.findall(rb"\xc4[\x43\x63\xc3\xe3]\x7b\xf0", program)) > 100:
     sys.exit(f"{exe} does not run on older processors. Build it with BLOOD_CPU=x86-64")

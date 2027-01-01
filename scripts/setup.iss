@@ -56,6 +56,7 @@ Type: files; Name: "{app}\snifang.exe.new"
 [Code]
 const
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+  Classes = 'Software\Classes\';
   HostKey = '\NativeMessagingHosts\app.snifang.bridge';
 
 { Closes a running Snifang as its tray menu does, so downloads are saved and go on later. }
@@ -123,6 +124,23 @@ begin
   if Result then DeleteFile(File);
 end;
 
+{ Magnet links and .torrent files, if they open with this copy. }
+procedure TakeBackTorrents(App: String);
+var
+  Value, Link: String;
+begin
+  if not RegQueryStringValue(HKCU, Classes + 'Snifang.Magnet\shell\open\command', '', Value) or (Pos(Lowercase(App), Lowercase(Value)) = 0) then exit;
+  if RegQueryStringValue(HKCU, Classes + 'magnet\shell\open\command', '', Link) and (CompareText(Link, Value) = 0) then
+    RegDeleteKeyIncludingSubkeys(HKCU, Classes + 'magnet');
+  if RegQueryStringValue(HKCU, Classes + '.torrent', '', Link) and (Link = 'Snifang.Torrent') then
+    RegDeleteValue(HKCU, Classes + '.torrent', '');
+  RegDeleteValue(HKCU, Classes + '.torrent\OpenWithProgids', 'Snifang.Torrent');
+  RegDeleteValue(HKCU, 'Software\RegisteredApplications', 'Snifang');
+  RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Snifang');
+  RegDeleteKeyIncludingSubkeys(HKCU, Classes + 'Snifang.Magnet');
+  RegDeleteKeyIncludingSubkeys(HKCU, Classes + 'Snifang.Torrent');
+end;
+
 { Takes back what the app itself set up, but only if it belongs to this copy. }
 procedure CurUninstallStepChanged(Step: TUninstallStep);
 var
@@ -135,6 +153,7 @@ begin
     if DesktopIsOurs then DeleteFile(ExpandConstant('{userdesktop}\Snifang.lnk'));
     if RegQueryStringValue(HKCU, RunKey, 'Snifang', Value) and (Pos(Lowercase(App), Lowercase(Value)) > 0) then
       RegDeleteValue(HKCU, RunKey, 'Snifang');
+    TakeBackTorrents(App);
     if TakeBack(Data + '\app.snifang.bridge.json') then
       RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Mozilla' + HostKey);
     if TakeBack(Data + '\app.snifang.bridge.chromium.json') then begin

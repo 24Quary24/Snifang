@@ -1,0 +1,189 @@
+/// The settings while they are being edited.
+namespace dm
+
+@derive(Copy, Eq)
+pub enum Box1 { Folder, Limit, Host, Port, User, Pass, Site, SiteUser, SitePass, Hex, UpLimit, TorrentPort }
+
+@derive(Copy, Eq)
+pub enum Flip { Sort, Unpack, DropArchive, Progress, Done, Updates, AutoUpdate, Autostart, Ytdlp, Menu, Kofi, TorrentAsk, TorrentFiles, TorrentOrder, Upnp, Dht, Pex, Lsd, Hide }
+
+@derive(Copy, Eq)
+pub enum Pick { Connections, AtOnce, Retries, Quality, Proxy, Closing, Removing, TorrentsAtOnce, Share, ShareHours, Peers, Encryption }
+
+/// The categories of the settings.
+@derive(Copy, Eq, Show)
+pub enum Page { General, Look, Files, Downloads, Videos, Torrents, Network, Updates }
+
+const CONNECTIONS: [u64; 6] = [1, 4, 8, 16, 32, 64]
+const AT_ONCE: [u64; 5] = [1, 2, 3, 5, 10]
+const RETRIES: [u64; 4] = [3, 6, 12, 50]
+const PEERS: [u64; 5] = [50, 100, 200, 500, 1000]
+const SHARE_HOURS: [u64; 4] = [1, 24, 168, 0]
+
+/// The settings being edited. Nothing changes until they are saved.
+pub struct Form {
+    pub s: Settings = Settings {}
+    pub folder: ui.TextField = ui.TextField {}
+    pub limit: ui.TextField = ui.TextField {}
+    pub host: ui.TextField = ui.TextField {}
+    pub port: ui.TextField = ui.TextField {}
+    pub user: ui.TextField = ui.TextField {}
+    pub pass: ui.TextField = ui.TextField {}
+    pub site: ui.TextField = ui.TextField {}
+    pub site_user: ui.TextField = ui.TextField {}
+    pub site_pass: ui.TextField = ui.TextField {}
+    pub hex: ui.TextField = ui.TextField {}
+    pub up_limit: ui.TextField = ui.TextField {}
+    pub torrent_port: ui.TextField = ui.TextField {}
+    /// The connected network adapters.
+    pub adapters: Vec<str> = []
+    /// Who opens magnet links: nobody knows Snifang (0), another program (1), or Snifang (2).
+    pub links: i32 = 0
+    pub page: Page = .General
+    pub note: str = ""
+    /// The first setup adds the app to the Start menu.
+    pub menu: bool = true
+}
+
+pub fn Form.of(s: Settings) -> Form {
+    let f = Form { s: s.clone() }
+    f.folder.set(s.folder)
+    f.limit.set("${s.limit_kb}")
+    f.host.set(s.proxy_host)
+    f.port.set(if s.proxy_port == 0 { "" } else { "${s.proxy_port}" })
+    f.user.set(s.proxy_user)
+    f.hex.set(color_text(s.accent))
+    f.up_limit.set("${s.up_kb}")
+    f.torrent_port.set(if s.torrent_port == 0 { "" } else { "${s.torrent_port}" })
+    f
+}
+
+pub fn Form.edit(mut f: Form, which: Box1, c: ui.FieldChange) {
+    match which {
+        .Folder => { let _ = f.folder.apply_change(c) }
+        .Limit => { let _ = f.limit.apply_change(c) }
+        .Host => { let _ = f.host.apply_change(c) }
+        .Port => { let _ = f.port.apply_change(c) }
+        .User => { let _ = f.user.apply_change(c) }
+        .Pass => { let _ = f.pass.apply_change(c) }
+        .Site => { let _ = f.site.apply_change(c) }
+        .SiteUser => { let _ = f.site_user.apply_change(c) }
+        .SitePass => { let _ = f.site_pass.apply_change(c) }
+        .UpLimit => { let _ = f.up_limit.apply_change(c) }
+        .TorrentPort => { let _ = f.torrent_port.apply_change(c) }
+        .Hex => {
+            let _ = f.hex.apply_change(c)
+            if parse_color(f.hex.value) is .Some(n) { f.s.accent = n }
+        }
+    }
+}
+
+pub fn Form.flip(mut f: Form, which: Flip) {
+    match which {
+        .Sort => f.s.sort = !f.s.sort
+        .Unpack => f.s.unpack = !f.s.unpack
+        .DropArchive => f.s.drop_archive = !f.s.drop_archive
+        .Progress => f.s.progress = !f.s.progress
+        .Done => f.s.done = !f.s.done
+        .Updates => f.s.updates = !f.s.updates
+        .AutoUpdate => f.s.auto_update = !f.s.auto_update
+        .Ytdlp => f.s.ytdlp_auto = !f.s.ytdlp_auto
+        .Kofi => f.s.kofi = !f.s.kofi
+        .Menu => f.menu = !f.menu
+        .Autostart => f.s.autostart = !f.s.autostart
+        .TorrentAsk => f.s.torrent_ask = !f.s.torrent_ask
+        .TorrentFiles => f.s.torrent_files = !f.s.torrent_files
+        .TorrentOrder => f.s.torrent_order = !f.s.torrent_order
+        .Upnp => f.s.upnp = !f.s.upnp
+        .Dht => f.s.dht = !f.s.dht
+        .Pex => f.s.pex = !f.s.pex
+        .Lsd => f.s.lsd = !f.s.lsd
+        .Hide => f.s.hide = !f.s.hide
+    }
+}
+
+pub fn Form.color(mut f: Form, c: u32) {
+    f.s.accent = c.to_u64()
+    f.hex.set(color_text(f.s.accent))
+}
+
+pub fn Form.pick(mut f: Form, which: Pick, i: u64) {
+    match which {
+        .Connections => f.s.connections = CONNECTIONS[i]
+        .AtOnce => f.s.at_once = AT_ONCE[i]
+        .Retries => f.s.retries = RETRIES[i]
+        .Quality => f.s.quality = match i { 0 => .Best, 1 => .P1080, 2 => .P720, _ => .Audio }
+        .Closing => f.s.closing = match i { 0 => .Ask, 1 => .Tray, _ => .Quit }
+        .Removing => f.s.removing = match i { 0 => .Ask, 1 => .List, _ => .File }
+        .Proxy => f.s.proxy = match i { 0 => .System, 1 => .Direct, 2 => .Http, _ => .Socks }
+        .TorrentsAtOnce => f.s.torrents_at_once = AT_ONCE[i]
+        .Share => f.s.share = match i { 0 => .Stop, 1 => .Once, 2 => .Twice, _ => .Always }
+        .ShareHours => f.s.share_hours = SHARE_HOURS[i]
+        .Peers => f.s.peers = PEERS[i]
+        .Encryption => f.s.encryption = match i { 0 => .Allow, 1 => .Only, _ => .Off }
+    }
+}
+
+/// A site as people paste it, reduced to its host name.
+pub fn site_of(text: str) -> str {
+    let low = std.text.ascii_lower_str(text.trim())
+    for p in ["https://", "http://", "www."] { if low.starts_with(p) { low = low[p.len()..low.len()].clone() } }
+    let end = std.num.min(low.find("/") ?? low.len(), low.find(":") ?? low.len())
+    low[0..end].clone()
+}
+
+pub fn Form.add_login(mut f: Form) {
+    let site = site_of(f.site.value)
+    if !site.contains(".") || site.contains(" ") || f.site_user.value.is_empty() { f.note = "A login needs a site, such as example.com, and a user name"; return }
+    let keep: Vec<Login> = []
+    for l in f.s.logins { if l.site != site { keep.push(l.clone()) } }
+    keep.push(Login { site, user: f.site_user.value.clone(), pass: f.site_pass.value.clone() })
+    f.s.logins = move keep
+    f.site.set("")
+    f.site_user.set("")
+    f.site_pass.set("")
+    f.note = ""
+}
+
+pub fn Form.drop_login(mut f: Form, at: u64) {
+    let keep: Vec<Login> = []
+    for i in 0..f.s.logins.len() { if i != at { keep.push(f.s.logins[i].clone()) } }
+    f.s.logins = move keep
+}
+
+/// Something in the settings that cannot be, and the category it is in.
+@derive(Eq, Show)
+pub struct Wrong { pub why: str, pub page: Page }
+
+fn wrong(why: str, page: Page) -> Result<Settings, Wrong> { .Err(Wrong { why: why.clone(), page }) }
+
+/// Checks the text boxes and returns finished settings, or what is wrong.
+pub fn Form.finish(f: Form) -> Result<Settings, Wrong> {
+    let s = f.s.clone()
+    s.folder = f.folder.value.trim().replace("\\", "/")
+    if !std.path.is_abs_in(.Windows, s.folder) { return wrong("The download folder must be a full path, such as D:\\Downloads", .Files) }
+    let limit: Option<u64> = try std.num.parse_u64(f.limit.value.trim())
+    let .Some(kb) = limit else { return wrong("The speed limit must be a whole number; 0 means no limit", .Downloads) }
+    if kb > 100_000_000 { return wrong("That speed limit is too large", .Downloads) }
+    s.limit_kb = kb
+    if parse_color(f.hex.value).is_none() { return wrong("The color must look like #7c3aed", .Look) }
+    let up: Option<u64> = try std.num.parse_u64(f.up_limit.value.trim())
+    let .Some(up_kb) = up else { return wrong("The upload limit must be a whole number; 0 means no limit", .Torrents) }
+    if up_kb > 100_000_000 { return wrong("That upload limit is too large", .Torrents) }
+    s.up_kb = up_kb
+    let own: Option<u64> = if f.torrent_port.value.trim().is_empty() { .Some(0) } else { try std.num.parse_u64(f.torrent_port.value.trim()) }
+    let torrent_port = own ?? 65536
+    if torrent_port > 65535 { return wrong("The port for torrents must be from 1 to 65535, or empty", .Torrents) }
+    s.torrent_port = torrent_port
+    s.proxy_host = f.host.value.trim().clone()
+    s.proxy_user = f.user.value.clone()
+    if !f.pass.value.is_empty() { s.proxy_pass = f.pass.value.clone() }
+    if s.proxy_user.is_empty() { s.proxy_pass = "" }
+    let port: Option<u64> = try std.num.parse_u64(f.port.value.trim())
+    s.proxy_port = port ?? 0
+    if s.proxy == .Http || s.proxy == .Socks {
+        if s.proxy_host.is_empty() || s.proxy_host.contains("/") || s.proxy_host.contains(" ") { return wrong("The proxy needs an address, such as 127.0.0.1", .Network) }
+        if s.proxy_port == 0 || s.proxy_port > 65535 { return wrong("The proxy needs a port from 1 to 65535", .Network) }
+    }
+    .Ok(s)
+}

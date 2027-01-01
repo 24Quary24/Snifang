@@ -21,6 +21,9 @@ pub fn average_text(j: Job) -> str {
     if j.spent_ms < 1000 || j.received == 0 { "–" } else { "${size_text(j.received * 1000 / j.spent_ms)}/s" }
 }
 
+/// How much was given back, such as "0.5x".
+pub fn ratio_text(j: Job) -> str { let tenths = j.sent * 10 / std.num.max(j.total, 1); "${tenths / 10}.${tenths % 10}x" }
+
 fn or_none(text: str) -> str { if text.is_empty() { "–" } else { text.clone() } }
 
 fn facts_list(j: Job, mut v: ui.View<Msg>) {
@@ -36,6 +39,7 @@ fn facts_list(j: Job, mut v: ui.View<Msg>) {
         ("Average speed", average_text(j))
         ("Size", if j.media { "$size  ·  Quality: $quality" } else { size })
     ]
+    if j.torrent { list.push(("Uploaded", if j.sent > 0 { "${size_text(j.sent)}${if j.total > 0 { "  ·  ${ratio_text(j)}" } else { "" }}" } else { "Nothing" })) }
     v.col("facts2", ui.Box { gap: 5.0 }) { mut v =>
         for (name, value) in list {
             v.row(name, ui.Box { gap: 8.0 }) { mut v =>

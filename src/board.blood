@@ -32,6 +32,18 @@ pub struct Job {
     pub ended: str = ""
     /// How long it has been downloading, without the time it was paused.
     pub spent_ms: u64 = 0
+    /// A torrent. Its `url` is the magnet link, or a .torrent file until that has been read.
+    pub torrent: bool = false
+    /// Which files of the torrent to download has been decided.
+    pub chosen: bool = false
+    /// Still uploading after it was done, until `Settings.share` says it is enough.
+    pub sharing: bool = false
+    /// Who is connected, how many of those have everything, and what went to them.
+    pub peers: u64 = 0
+    pub seeds: u64 = 0
+    pub sent: u64 = 0
+    pub up: u64 = 0
+    pub shared_s: u64 = 0
 }
 
 /// What one connection of a running download is doing.
@@ -62,17 +74,38 @@ pub struct Board {
     pub parts: Vec<Parts> = []
     /// Downloads the browser just asked for, so their windows come to the front.
     pub asked: Vec<u64> = []
+    /// Torrents the helper has open, including ones it is still letting go of.
+    pub torrents_on: Vec<u64> = []
+    /// Files of torrents that just became known, for the window where they are chosen.
+    pub listings: Vec<Listing> = []
+    /// Torrents whose list of files the window wants.
+    pub list_wanted: Vec<u64> = []
+    /// What the user chose, as the helper reads it: "all" or "0,3,5-9".
+    pub choices: Vec<(u64, str)> = []
+    /// Files for the Recycle Bin once their torrent is closed.
+    pub recycle: Vec<Trash> = []
+    /// The network adapter that torrents must use is not there.
+    pub no_adapter: bool = false
 }
 
 pub const MOST_AT_ONCE: u64 = 10
 
 /// Books `n` bytes against the speed limit and returns how long to wait, in milliseconds.
 pub fn Board.pace(mut b: Board, n: u64, now: u64) -> u64 {
-    if b.settings.limit_kb == 0 { b.free_at = 0; return 0 }
+    let limit_kb = b.limit_part(false)
+    if limit_kb == 0 { b.free_at = 0; return 0 }
     // A clock that jumped back must not stall downloads.
     if b.free_at > now + 60_000 { b.free_at = now }
-    b.free_at = std.num.max(b.free_at, now) + n * 1000 / (b.settings.limit_kb * 1024)
+    b.free_at = std.num.max(b.free_at, now) + n * 1000 / (limit_kb * 1024)
     b.free_at - now
+}
+
+/// The speed limit for torrents, or for everything else. Each gets half while both are running.
+pub fn Board.limit_part(b: Board, torrents: bool) -> u64 {
+    let all = b.settings.limit_kb
+    let other = false
+    for j in b.jobs { if j.state == .Active && !j.unpack_only && j.torrent != torrents { other = true } }
+    if all > 1 && other { all / 2 } else { all }
 }
 
 pub fn Board.find(b: Board, id: u64) -> Option<u64> {
@@ -107,13 +140,15 @@ pub fn Board.add_as(mut b: Board, url: str, folder: str, headers: [str], media: 
 
 /// Counts the time that running downloads take.
 pub fn Board.spend(mut b: Board, ms: u64) {
-    for i in 0..b.jobs.len() { if b.jobs[i].state == .Active && !b.jobs[i].unpack_only { b.jobs[i].spent_ms = b.jobs[i].spent_ms + ms } }
+    for i in 0..b.jobs.len() { if b.jobs[i].state == .Active && !b.jobs[i].unpack_only && b.jobs[i].stage != CHOOSE { b.jobs[i].spent_ms = b.jobs[i].spent_ms + ms } }
 }
 
 /// Claims the oldest waiting download.
 pub fn Board.claim(mut b: Board) -> Option<Job> {
     if b.quit || b.running.len() >= b.settings.at_once { return .None }
     for i in 0..b.jobs.len() {
+        // The torrent helper has its own line.
+        if b.jobs[i].torrent && !b.jobs[i].unpack_only { continue }
         // A resumed job waits until its old worker has let go of the file.
         if b.jobs[i].state == .Queued && !b.running.contains(b.jobs[i].id) {
             b.jobs[i].state = .Active
