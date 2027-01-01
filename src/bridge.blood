@@ -175,6 +175,7 @@ pub fn serve_browser(exe: str) -> u8 needs { WinHttp, Native, std.sys.Stdio, std
     if sealed.is_empty() { reply(false, "could not store the download"); return 1 }
     std.sys.Fs.write_atomic(file, std.bytes.of_str(sealed)) catch { _ => { reply(false, "could not store the download"); return 1 } }
     if !window_open() {
+        std.sys.Fs.write_atomic(quiet_file(), std.bytes.of_str("${now_s()}")) ?? ()
         // Explorer starts the window outside the browser's process group, so it outlives the browser.
         let cmd = std.sys.command("explorer.exe")
         std.sys.arg(mut cmd, exe.replace("/", "\\"))
@@ -182,6 +183,17 @@ pub fn serve_browser(exe: str) -> u8 needs { WinHttp, Native, std.sys.Stdio, std
     }
     reply(true, "")
     0
+}
+
+fn quiet_file() -> str needs { std.sys.Env } { std.path.join(app_dir(), "quiet.start") }
+
+/// Whether the browser started this program a moment ago. Then only the small window should show.
+/// Explorer passes no arguments on, so this is a file. It stays, because two downloads at once
+/// may start two copies.
+pub fn started_quietly() -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let at: Option<u64> = try std.num.parse_u64((std.sys.Fs.read_text(quiet_file()) ?? "").trim())
+    let .Some(time) = at else { return false }
+    now_s() >= time && now_s() < time + 8
 }
 
 pub fn lock_file() -> str needs { std.sys.Env } { std.path.join(app_dir(), "window.lock") }
@@ -205,8 +217,8 @@ pub fn take_inbox(board: std.sync.Mutex<Board>) -> u64 needs { Native, std.sys.F
         std.sys.Fs.remove(path) catch { _ => continue }
         if Incoming.parse(unseal(text)) is .Some(m) {
             board.with { mut b =>
-                let id = b.add(m.url, b.settings.folder.clone(), m.headers, m.media, m.name)
-                if b.find(id) is .Some(i) { b.jobs[i].quality = m.quality.clone() }
+                let id = b.add_as(m.url, b.settings.folder.clone(), m.headers, m.media, m.name, m.quality)
+                b.asked.push(id)
             }
             added += 1
         }

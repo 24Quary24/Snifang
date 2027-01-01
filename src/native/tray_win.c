@@ -97,6 +97,21 @@ int snifang_raise(const wchar_t *title) {
     return 0;
 }
 
+/* Puts this program's window with that title above all others, but leaves the keyboard where it is.
+   Windows does not let a program in the background take the front in the usual way.
+   Returns 0 while the window is not visible yet. */
+int snifang_float(const wchar_t *title) {
+    const UINT only_order = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+    for (HWND w = NULL; (w = FindWindowExW(NULL, w, NULL, title)) != NULL;) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(w, &pid);
+        if (pid != GetCurrentProcessId() || !IsWindowVisible(w)) continue;
+        if (IsIconic(w)) ShowWindow(w, SW_SHOWNOACTIVATE);
+        return SetWindowPos(w, HWND_TOPMOST, 0, 0, 0, 0, only_order) && SetWindowPos(w, HWND_NOTOPMOST, 0, 0, 0, 0, only_order);
+    }
+    return 0;
+}
+
 /* Starts the program with Windows, hidden in the tray, or stops doing so. Only for the current user. */
 int snifang_autostart(const wchar_t *exe, int on) {
     const wchar_t *key = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";

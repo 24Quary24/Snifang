@@ -396,6 +396,10 @@ def main():
             wait_for((folder / "browser.bin").exists, "download")
             assert digest(folder / "browser.bin") == good
             assert all(a == ["TestBrowser"] for a in AGENTS["/browser.bin"]), AGENTS["/browser.bin"][0]
+            job = wait_for(lambda: (j := saved_list(env).get("browser.bin")) and j["ended"] and j, "details in the list")
+            assert job["url"] == base + "/browser.bin" and job["path"].endswith("/browser.bin"), job
+            for when in (job["started"], job["ended"]):
+                assert abs(time.mktime(time.strptime(when, "%Y-%m-%d %H:%M")) - time.time()) < 130, job
             assert subprocess.run([exe], env=env, timeout=10).returncode == 0, "second copy did not exit"
 
     def hello():
@@ -409,7 +413,7 @@ def main():
 
     def running(program):
         """Process ids of a program, by its full path."""
-        query = f"Get-CimInstance Win32_Process -Filter \"Name='{program.name}'\" | ? ExecutablePath -eq '{program}' | % ProcessId"
+        query = f"Get-CimInstance Win32_Process -Filter \"Name='{program.name}'\" | ? {{ $_.ExecutablePath -eq '{program}' -and $_.CommandLine -notlike '*--watch*' }} | % ProcessId"
         return [int(x) for x in subprocess.run(["powershell", "-NoProfile", "-Command", query], capture_output=True, text=True, timeout=30).stdout.split()]
 
     def updated(kind):
@@ -508,6 +512,152 @@ def main():
             with contextlib.suppress(OSError):
                 winreg.DeleteValue(run_key, "Snifang test")
 
+    def saved_list(env):
+        """The saved downloads by name. The file is replaced while the app runs, so reading may take a few tries."""
+        for _ in range(30):
+            with contextlib.suppress(OSError, ValueError):
+                return {j["name"]: j for j in json.loads((pathlib.Path(env["LOCALAPPDATA"]) / "Snifang" / "downloads.json").read_text("utf-8"))}
+            time.sleep(0.1)
+        return {}
+
+    def windows_of(pid):
+        """Titles, handles and visibility of a program's windows, front to back."""
+        user, found = ctypes.windll.user32, []
+
+        @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+        def each(w, _):
+            owner, title = ctypes.c_ulong(), ctypes.create_unicode_buffer(200)
+            user.GetWindowThreadProcessId(ctypes.c_void_p(w), ctypes.byref(owner))
+            user.GetWindowTextW(ctypes.c_void_p(w), title, 200)
+            if owner.value == pid and title.value.startswith(("Snifang", "Download ")):
+                found.append((title.value, w, bool(user.IsWindowVisible(ctypes.c_void_p(w)))))
+            return True
+
+        user.EnumWindows(each, None)
+        return found
+
+    def crash(pid):
+        """Makes a program read memory that is not there, as a real bug would."""
+        k = ctypes.windll.kernel32
+        k.OpenProcess.restype = ctypes.c_void_p
+        h = ctypes.c_void_p(k.OpenProcess(0x1F0FFF, False, pid))
+        assert k.CreateRemoteThread(h, None, 0, ctypes.c_void_p(16), None, 0, None), "could not crash it"
+        k.CloseHandle(h)
+
+    def crashed():
+        place = root / "place crash"
+        place.mkdir()
+        program = place / "snifang-crash.exe"
+        shutil.copy2(exe, program)
+        try:
+            with app("crash", program=program, connections=4, after="Nothing") as (send, folder, env):
+                first = send.window.pid
+                assert send("/slow-crash.bin")["ok"]
+                wait_for(lambda: saved_list(env).get("slow-crash.bin", {}).get("part") and SENT.get("/slow-crash.bin", 0) > 8 << 20, "some progress")
+                crash(first)
+                # Blood reports a bad memory access with its own code.
+                assert send.window.wait(15) in (101, 0xC0000005), hex(send.window.returncode)
+                again = wait_for(lambda: running(program), "start after the crash")
+                assert again != [first] and len(again) == 1, again
+                wait_for((folder / "slow-crash.bin").exists, "end of the download")
+                assert digest(folder / "slow-crash.bin") == good
+                assert wait_for(lambda: saved_list(env)["slow-crash.bin"]["ended"] and saved_list(env)["slow-crash.bin"]["spent_ms"], "time taken") < 60_000
+                assert SENT["/slow-crash.bin"] < len(DATA) * 1.5, f"{SENT['/slow-crash.bin']} bytes sent for {len(DATA)}"
+                assert " code " in (pathlib.Path(env["LOCALAPPDATA"]) / "Snifang" / "crashes.txt").read_text()
+                # Ended by Task Manager, it stays closed.
+                subprocess.run(["taskkill", "/F", "/PID", str(again[0])], capture_output=True)
+                time.sleep(2)
+                assert running(program) == [], "came back after Task Manager ended it"
+        finally:
+            for pid in running(program):
+                subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)
+
+    def reopen(env, *args):
+        return subprocess.Popen([exe, *args], env=env, startupinfo=HIDDEN)
+
+    def resumed_days_later(path, media):
+        """Paused or cut off, closed, and opened again: nothing may depend on the program still running."""
+        name = path.strip("/")
+        with app("later-" + name, connections=3) as (send, folder, env):
+            assert send(path, media=media)["ok"]
+            wait_for(lambda: SENT.get(path, 0) > 10 << 20, "some progress", 40)
+        before = SENT[path]
+        time.sleep(3)
+        window = reopen(env)
+        try:
+            f = wait_for(lambda: [x for x in folder.glob("*.*") if x.is_file() and x.suffix == pathlib.Path(name).suffix], "the rest", 60)[0]
+            assert digest(f) == good
+            assert SENT[path] - before < len(DATA) * 0.8, f"started over: {before} then {SENT[path] - before}"
+        finally:
+            window.kill()
+            window.wait()
+
+    def quiet_start():
+        # A stand-in for Explorer, which would start the program with the real user's settings.
+        place = root / "place quiet"
+        place.mkdir()
+        for name in ("snifang-quiet.exe", "explorer.exe"):
+            shutil.copy2(exe, place / name)
+        env = {**os.environ, "LOCALAPPDATA": str(place), "USERPROFILE": str(place), "SNIFANG_TEST": "1", "PATH": f"{place};{os.environ['PATH']}"}
+        raw = json.dumps({"url": base + "/quiet.bin", "headers": [], "media": False, "name": ""}).encode()
+        p = subprocess.run([str(place / "snifang-quiet.exe"), "host.json", "snifang@snifang.app"], input=struct.pack("<I", len(raw)) + raw, capture_output=True, env=env, timeout=30)
+        assert json.loads(p.stdout[4:])["ok"]
+        assert abs(int((place / "Snifang" / "quiet.start").read_text()) - time.time()) < 20
+        home = root / "quiet"
+        (home / "Snifang").mkdir(parents=True)
+        (home / "Snifang" / "settings.json").write_text('{"welcomed":true}')
+        (home / "Snifang" / "quiet.start").write_text(str(int(time.time())))
+        env = {**os.environ, "LOCALAPPDATA": str(home), "USERPROFILE": str(home), "SNIFANG_TEST": "1"}
+        # Without HIDDEN: the program itself must keep the window away.
+        window = subprocess.Popen([exe], env=env)
+        try:
+            wait_for(lambda: windows_of(window.pid), "window")
+            for _ in range(15):
+                assert not any(seen for _, _, seen in windows_of(window.pid)), windows_of(window.pid)
+                time.sleep(0.1)
+        finally:
+            window.kill()
+            window.wait()
+
+    def card_on_top():
+        user = ctypes.windll.user32
+        with app("front", welcomed=True) as (send, _, _env):
+            pid = send.window.pid
+            card = lambda n: next((w for t, w, _ in windows_of(pid) if t.startswith(f"Download {n}:")), None)
+            for n, quality in ((1, "2160"), (2, "720")):
+                # The same video twice, in two qualities, while the first is unfinished.
+                raw = json.dumps({"url": base + "/slow-front.mp4", "headers": [], "media": True, "name": "", "quality": quality}).encode()
+                p = subprocess.run([exe, "host.json", "snifang@snifang.app"], input=struct.pack("<I", len(raw)) + raw, capture_output=True, env=_env, timeout=30)
+                assert json.loads(p.stdout[4:])["ok"]
+                w = ctypes.c_void_p(wait_for(lambda: card(n), f"small window {n}"))
+                main = ctypes.c_void_p(next(w for t, w, _ in windows_of(pid) if t == "Snifang"))
+                # Shown off the screen and behind the main window, as if another program were in front.
+                user.SetWindowPos(w, main, -6000, 0, 0, 0, 0x1 | 0x10 | 0x40)
+                wait_for(lambda: [t.split(":")[0] for t, _, _ in windows_of(pid)][0] == f"Download {n}", f"small window {n} in front", 5)
+
+    def at_the_end():
+        with app("end", welcomed=True, after="ShutDown") as (send, folder, env):
+            here = pathlib.Path(env["LOCALAPPDATA"]) / "Snifang"
+            wait_for(lambda: '"after":"Nothing"' in (here / "settings.json").read_text().replace(" ", ""), "forgetting the old choice")
+            assert send("/end1.bin")["ok"]
+            wait_for((folder / "end1.bin").exists, "download")
+            time.sleep(4)
+            assert not (here / "ended.txt").exists(), "an old choice still counted"
+        # After a crash the choice still holds, and only once.
+        s = json.loads((here / "settings.json").read_text())
+        (here / "settings.json").write_text(json.dumps({**s, "after": "Sleep"}))
+        window = reopen(env, "--again", "1")
+        try:
+            time.sleep(3)
+            assert not (here / "ended.txt").exists(), "went to sleep without having downloaded anything"
+            assert send("/end2.bin")["ok"]
+            wait_for((here / "ended.txt").exists, "the end")
+            assert (folder / "end2.bin").exists() and (here / "ended.txt").read_text() == "When done: sleep"
+            assert json.loads((here / "settings.json").read_text())["after"] == "Nothing"
+        finally:
+            window.kill()
+            window.wait()
+
     def secrets_on_disk():
         with app("sealed", limit_kb=2000) as (send, folder, env):
             assert send("/sealed.bin", headers=["Cookie: s=topsecret"]) == {"ok": True, "accent": "#7c3aed"}
@@ -550,6 +700,12 @@ def main():
         "updates itself and starts again": lambda: updated("good"),
         "damaged update is refused": lambda: updated("damaged"),
         "closes to the tray, starts with Windows": in_tray,
+        "starts again after a crash and goes on": crashed,
+        "file goes on after closing the app": lambda: resumed_days_later("/slow-later.bin", False),
+        "video goes on after closing the app": lambda: resumed_days_later("/slow-later.mp4", True),
+        "the browser starts it without the main window": quiet_start,
+        "small window for every quality, in front": card_on_top,
+        "sleeps or shuts down once, after the last download": at_the_end,
         "installs and updates yt-dlp": own_ytdlp,
         "refused video is asked for again": refused_video,
         "speed test measures right": lambda: speed("/gauge"),
@@ -577,7 +733,7 @@ def main():
         "file changed before resume": changed,
     }
     bad = 0
-    with concurrent.futures.ThreadPoolExecutor(6) as pool:
+    with concurrent.futures.ThreadPoolExecutor(9) as pool:
         jobs = {name: pool.submit(fn) for name, fn in tests.items()}
         for name, job in jobs.items():
             try:

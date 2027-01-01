@@ -13,6 +13,10 @@ pub enum Quality { Best, P1080, P720, Audio }
 @derive(std.Json, Copy, Eq, Show)
 pub enum Closing { Ask, Tray, Quit }
 
+/// What happens to the computer once everything is downloaded. Counts once.
+@derive(std.Json, Copy, Eq, Show)
+pub enum After { Nothing, Sleep, ShutDown }
+
 @derive(std.Json, Eq, Show)
 pub struct Login { pub site: str, pub user: str, pub pass: str }
 
@@ -47,6 +51,8 @@ pub struct Settings {
     pub closing: Closing = .Ask
     /// Start with Windows, hidden in the tray.
     pub autostart: bool = false
+    /// Kept here only so a crash does not lose it. A normal start forgets it.
+    pub after: After = .Nothing
     /// The first-run setup was finished.
     pub welcomed: bool = false
 }

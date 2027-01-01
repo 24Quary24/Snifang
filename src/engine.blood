@@ -28,6 +28,13 @@ pub shareable extern service Native {
     fn tray_asked() -> i32 = "snifang_tray_asked"
     fn call_first() -> i32 = "snifang_call_first"
     fn raise(@ptr title: [u16]) -> i32 = "snifang_raise"
+    fn float(@ptr title: [u16]) -> i32 = "snifang_float"
+    fn copy(@ptr text: [u16]) -> i32 = "snifang_copy"
+    fn run_self(@ptr args: [u16]) -> i32 = "snifang_run_self"
+    fn own_id() -> u32 = "snifang_own_id"
+    fn wait_exit(id: u32) -> u32 = "snifang_wait_exit"
+    fn awake(on: i32) -> i32 = "snifang_awake"
+    fn power(how: i32) -> i32 = "snifang_power"
     fn autostart(@ptr exe: [u16], on: i32) -> i32 = "snifang_autostart"
     fn swap(@ptr exe: [u16], @ptr fresh: [u16], @ptr old: [u16]) -> i32 = "snifang_swap"
     fn front() -> i32 = "snifang_front"
@@ -47,6 +54,8 @@ pub struct Live {
     /// Connections still working. The last one never gives up its place.
     pub active: u64 = 1
     pub last_save_ms: u64 = 0
+    /// A connection is busy saving the progress.
+    pub saving: bool = false
     pub error: Option<NetError> = .None
 }
 
@@ -191,6 +200,13 @@ fn rest(board: std.sync.Mutex<Board>, id: u64, ms: u64) needs { std.tasks.Tasks 
     }
 }
 
+/// Notes what has arrived. The data goes to the disk first, so after a power cut the note never
+/// promises more than is there. A missed save only costs some repeated downloading.
+fn save_progress(fd: std.os.Fd, state_path: str, s: Saved) needs { std.sys.Fs } {
+    std.sys.Fs.sync(fd, .Stable) catch { _ => return }
+    std.sys.Fs.write_atomic(state_path, std.bytes.of_str(std.json.encode(s))) ?? ()
+}
+
 /// Downloads from chunk `i` onward over one connection, moving `i` along until it meets a part
 /// that another connection has.
 fn run_from(session: u64, board: std.sync.Mutex<Board>, req: Request, live: std.sync.Mutex<Live>, fd: std.os.Fd, state_path: str, clock: std.time.Timer, me: u64, mut i: u64, opened: Option<Reply>)
@@ -215,19 +231,22 @@ fn run_from(session: u64, board: std.sync.Mutex<Board>, req: Request, live: std.
                 if got == 0 { fail .Short }
                 write_all(fd, at, buf[0..got])?
                 at += got
-                let shown: Option<Vec<u64>> = live.with { mut l =>
+                let due: Option<Saved> = live.with { mut l =>
                     l.saved.done[i] = l.saved.done[i] + got
                     let now = clock.elapsed_ms()
-                    if now >= l.last_save_ms + SAVE_EVERY_MS {
+                    if !l.saving && now >= l.last_save_ms + SAVE_EVERY_MS {
                         l.last_save_ms = now
-                        let text = std.json.encode(l.saved)
-                        // A missed save only costs some repeated downloading after a crash.
-                        std.sys.Fs.write_atomic(state_path, std.bytes.of_str(text)) ?? ()
-                        Option.Some(l.saved.cells())
+                        l.saving = true
+                        Option.Some(l.saved.clone())
                     } else { Option.None }
                 }
+                if due is .Some(s) {
+                    save_progress(fd, state_path, s)
+                    live.with { mut l => l.saving = false }
+                    let cells = s.cells()
+                    board.with { mut b => b.show_parts(req.id, cells.clone()) }
+                }
                 report(board, req.id, me, got)?
-                if shown is .Some(c) { board.with { mut b => b.show_parts(req.id, c.clone()) } }
             }
             if at >= limit { return }
             if !live.with({ mut l => l.go_on(i + 1, me) }) { return }
@@ -391,11 +410,10 @@ pub fn download(session: u64, board: std.sync.Mutex<Board>, req: Request) -> str
         connection(session, board, req, live, fd, state_path, clock, n + 1, opened)
     })
     let end = std.sync.Mutex.into_inner(move live)
+    save_progress(fd, state_path, end.saved)
     std.sys.Fs.close_quiet(move fd)
     if move end.error is .Some(e) {
-        if e is .Changed { remove_quiet(part); remove_quiet(state_path) } else {
-            std.sys.Fs.write_atomic(state_path, std.bytes.of_str(std.json.encode(end.saved))) ?? ()
-        }
+        if e is .Changed { remove_quiet(part); remove_quiet(state_path) }
         fail move e
     }
     for i in 0..count { if end.saved.done[i] != chunk_len(size, end.saved.chunk, i) { fail .Short } }

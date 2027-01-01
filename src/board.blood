@@ -27,6 +27,11 @@ pub struct Job {
     pub stage: str = ""
     /// Chosen for this download alone; "" follows the settings.
     pub quality: str = ""
+    /// When it first started and when it was done, as text. Older lists do not have them.
+    pub started: str = ""
+    pub ended: str = ""
+    /// How long it has been downloading, without the time it was paused.
+    pub spent_ms: u64 = 0
 }
 
 /// What one connection of a running download is doing.
@@ -55,6 +60,8 @@ pub struct Board {
     pub free_at: u64 = 0
     pub links: Vec<Link> = []
     pub parts: Vec<Parts> = []
+    /// Downloads the browser just asked for, so their windows come to the front.
+    pub asked: Vec<u64> = []
 }
 
 pub const MOST_AT_ONCE: u64 = 10
@@ -73,10 +80,14 @@ pub fn Board.find(b: Board, id: u64) -> Option<u64> {
     .None
 }
 
-/// Adds a download, or returns the unfinished one that already has this URL and folder.
 pub fn Board.add(mut b: Board, url: str, folder: str, headers: [str], media: bool, name: str) -> u64 {
+    b.add_as(url, folder, headers, media, name, "")
+}
+
+/// Adds a download, or returns the unfinished one that already has this URL, folder and quality.
+pub fn Board.add_as(mut b: Board, url: str, folder: str, headers: [str], media: bool, name: str, quality: str) -> u64 {
     for i in 0..b.jobs.len() {
-        if b.jobs[i].url == url && b.jobs[i].folder == folder && b.jobs[i].state != .Done {
+        if b.jobs[i].url == url && b.jobs[i].folder == folder && b.jobs[i].quality == quality && b.jobs[i].state != .Done {
             b.jobs[i].headers = headers.to_vec()
             if b.jobs[i].state != .Active { b.jobs[i].state = .Queued }
             b.dirty = true
@@ -88,10 +99,15 @@ pub fn Board.add(mut b: Board, url: str, folder: str, headers: [str], media: boo
     let shown = if name.is_empty() { url_name(url) } else { name.clone() }
     b.jobs.push(Job {
         id, media, url: url.clone(), folder: folder.clone(), headers: headers.to_vec(), name: shown
-        path: "", part: "", unpack_only: false, stage: "", quality: "", state: .Queued, received: 0, total: 0, error: ""
+        path: "", part: "", unpack_only: false, stage: "", quality: quality.clone(), state: .Queued, received: 0, total: 0, error: ""
     })
     b.dirty = true
     id
+}
+
+/// Counts the time that running downloads take.
+pub fn Board.spend(mut b: Board, ms: u64) {
+    for i in 0..b.jobs.len() { if b.jobs[i].state == .Active && !b.jobs[i].unpack_only { b.jobs[i].spent_ms = b.jobs[i].spent_ms + ms } }
 }
 
 /// Claims the oldest waiting download.

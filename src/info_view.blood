@@ -1,0 +1,47 @@
+/// Where a download comes from, where it went and how long it took.
+namespace dm
+
+/// The whole link with a button to copy it. Very long ones scroll.
+fn link_box(j: Job, copied: bool, mut v: ui.View<Msg>) {
+    let back = v.style(ui.Style { bg: rgb(0x111113), radius: ROUND, border_w: 1.0, border: rgb(0x2b2b31), pad: ui.Insets.xy(10.0, 4.0) })
+    let small = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: rgb(0xc4c4cc) })
+    v.row("link", ui.Box { h: .Fixed(44.0), gap: 8.0, align: .Center }) { mut v =>
+        v.col("box", ui.Box { w: .Fill, h: .Fill, justify: .Center, style: back }) { mut v =>
+            v.scroll("all", ui.Box { h: .Fill }) { mut v => v.text("url", j.url, small) }
+        }
+        press(mut v, "copy", if copied { "Copied" } else { "Copy" }, .Plain, .CopyLink(j.id))
+    }
+}
+
+pub fn spent_text(j: Job) -> str {
+    if j.started.is_empty() { "Not recorded" } else if j.spent_ms < 1000 { "Under a second" } else { time_text(j.spent_ms / 1000) }
+}
+
+pub fn average_text(j: Job) -> str {
+    if j.spent_ms < 1000 || j.received == 0 { "–" } else { "${size_text(j.received * 1000 / j.spent_ms)}/s" }
+}
+
+fn or_none(text: str) -> str { if text.is_empty() { "–" } else { text.clone() } }
+
+fn facts_list(j: Job, mut v: ui.View<Msg>) {
+    let muted = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: rgb(0xa1a1aa) })
+    let plain = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
+    let size = if j.total > 0 { size_text(j.total) } else if j.received > 0 { size_text(j.received) } else { "–" }
+    let quality = if j.quality.is_empty() { "From the settings" } else if j.quality == "audio" { "Audio only" } else { "${j.quality}p" }
+    let list: Vec<(str, str)> = [
+        ("Saved to", if j.path.is_empty() { j.folder.replace("/", "\\") } else { j.path.replace("/", "\\") })
+        ("Started", or_none(j.started))
+        ("Finished", or_none(j.ended))
+        ("Time taken", spent_text(j))
+        ("Average speed", average_text(j))
+        ("Size", if j.media { "$size  ·  Quality: $quality" } else { size })
+    ]
+    v.col("facts2", ui.Box { gap: 5.0 }) { mut v =>
+        for (name, value) in list {
+            v.row(name, ui.Box { gap: 8.0 }) { mut v =>
+                v.row("name", ui.Box { w: .Fixed(104.0) }) { mut v => v.text("t", name, muted) }
+                v.col("value", ui.Box { w: .Fill }) { mut v => v.text("t", value, plain) }
+            }
+        }
+    }
+}

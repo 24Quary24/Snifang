@@ -1,0 +1,78 @@
+/// The workers that carry out downloads.
+namespace dm
+
+/// Downloads one job, then unpacks it when asked to.
+fn run_job(board: std.sync.Mutex<Board>, job: Job, s: Settings, tar: str, tools: str) -> Result<str, str>
+    needs { WinHttp, Native, std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
+    let path = job.path.clone()
+    if !job.unpack_only {
+        std.sys.Fs.make_dir_all(job.folder) catch { _ => return .Err("could not create the folder ${job.folder}") }
+        let result: Result<str, str> = if job.media { run_media_patiently(board, job, s, tools) } else {
+            let session = open_session(s) catch { e => return .Err(e.text()) }
+            defer { let _ = WinHttp.close(session) }
+            let req = Request {
+                url: job.url.clone(), folder: job.folder.clone(), headers: s.headers_for(job.url, job.headers)
+                connections: s.connections, retries: s.retries, sort: s.sort, id: job.id
+            }
+            let r = try download(session, board, req)
+            match r { .Ok(p) => .Ok(p.clone()), .Err(e) => .Err(e.text()) }
+        }
+        match result { .Ok(p) => path = p, .Err(why) => return .Err(why) }
+        if !s.unpack || !can_unpack(path) { return .Ok(path) }
+    }
+    board.with { mut b => if b.find(job.id) is .Some(i) { b.jobs[i].stage = "Unpacking"; b.jobs[i].part = "" } }
+    match unpack(board, job.id, path, tar) {
+        .Ok(folder) => {
+            if s.drop_archive { std.sys.Fs.remove(path) ?? () }
+            .Ok(folder)
+        }
+        // The download itself is fine, so the job must not start over.
+        .Err(why) => {
+            board.with { mut b => if b.find(job.id) is .Some(i) { b.jobs[i].path = path.clone(); b.jobs[i].unpack_only = true; b.jobs[i].stage = "" } }
+            .Err(why)
+        }
+    }
+}
+
+/// The date and time here, such as "2027-01-31 18:05".
+fn clock_text() -> str needs { std.sys.Clock } {
+    let t = std.time.local(std.time.Timestamp { ns: std.time.wall_ns() }) catch { _ => return "" }
+    "${t.date.year}-${two(t.date.month.to_u64())}-${two(t.date.day.to_u64())} ${two(t.time.hour.to_u64())}:${two(t.time.minute.to_u64())}"
+}
+
+fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// Runs queued downloads until the app closes.
+fn work(board: std.sync.Mutex<Board>, tar: str, tools: str) needs { WinHttp, Native, std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
+    while !board.with({ b => b.quit }) {
+        let next = board.with { mut b => b.claim() }
+        let .Some(job) = next else {
+            std.tasks.sleep(std.time.millis(200)) ?? ()
+            continue
+        }
+        let s = board.with { b => b.settings.clone() }
+        if !job.unpack_only { let at = clock_text(); board.with { mut b => if b.find(job.id) is .Some(i) { if b.jobs[i].started.is_empty() { b.jobs[i].started = at.clone() } } } }
+        match run_job(board, job, s, tar, tools) {
+            .Ok(path) => {
+                let at = if job.unpack_only { job.ended.clone() } else { clock_text() }
+                board.with { mut b => if b.find(job.id) is .Some(i) { b.jobs[i].ended = at.clone() }; b.finished(job.id, path) }
+            }
+            .Err(why) => board.with { mut b => b.failed(job.id, why) }
+        }
+        board.with { mut b => b.let_go(job.id) }
+    }
+}
+
+/// Removes what deleted jobs left behind, once their workers are done.
+fn empty_trash(board: std.sync.Mutex<Board>) needs { std.sys.Fs } {
+    let ready: Vec<str> = board.with { mut b =>
+        let now: Vec<str> = []
+        let later: Vec<Trash> = []
+        for t in b.trash {
+            if b.running.contains(t.id) { later.push(Trash { id: t.id, path: t.path.clone() }) } else { now.push(t.path.clone()) }
+        }
+        b.trash = move later
+        now
+    }
+    for p in ready { std.sys.Fs.remove_tree(p) ?? () }
+}

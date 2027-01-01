@@ -1,0 +1,73 @@
+namespace dm
+
+test "the end comes only after work, and a new download stops it" {
+    let e = Ending {}
+    assert !e.step(.Sleep, false, 2) && e.left == 0
+    assert !e.step(.Sleep, true, 2)
+    assert !e.step(.Sleep, false, 2) && e.left == 2
+    assert !e.step(.Sleep, true, 2) && e.left == 0
+    assert !e.step(.Sleep, false, 2)
+    assert !e.step(.Sleep, false, 2)
+    assert e.step(.Sleep, false, 2)
+    assert !e.step(.Sleep, false, 2) && e.left == 0
+}
+
+test "cancelling the end forgets the work before it" {
+    let e = Ending { worked: true, left: 5 }
+    assert !e.step(.Nothing, false, 2) && !e.worked
+    assert !e.step(.ShutDown, false, 2) && e.left == 0
+}
+
+test "only real crashes count as crashes" {
+    for code in [0u64, 1, 2, 0x40010004, 0xC000013A, 0xCFFFFFFF] { assert !is_crash(code) }
+    for code in [3u64, 101, 0xC0000005, 0xC0000409] { assert is_crash(code) }
+}
+
+test "another quality of the same video is its own download" {
+    let b = Board {}
+    let first = b.add_as("http://a/v", "C:/d", [], true, "", "2160")
+    assert b.add_as("http://a/v", "C:/d", [], true, "", "720") != first
+    assert b.add_as("http://a/v", "C:/d", [], true, "", "2160") == first
+}
+
+fn shown_as(id: u64, state: JobState) -> Shown {
+    let b = Board {}
+    let _ = b.add("http://a/$id", "C:/d", [], false, "")
+    let job = b.jobs[0].clone()
+    job.id = id
+    job.state = state
+    Shown { job: move job, speed: 0, history: [] }
+}
+
+test "old results make room for the window of a new download" {
+    let s = Screen {}
+    let rows: Vec<Shown> = []
+    for i in 1..11u64 { rows.push(shown_as(i, .Done)); s.cards.push(Card { id: i, details: false }) }
+    s.rows = move rows
+    s.show_card(11)
+    assert s.cards.len() == 10 && s.cards[0].id == 2 && s.cards[9].id == 11
+}
+
+test "a download asked for shows at once, even while it waits" {
+    let s = Screen {}
+    s.update_cards([shown_as(1, .Done)], [])
+    assert s.cards.is_empty()
+    s.rows = [shown_as(1, .Done)]
+    s.update_cards([shown_as(1, .Done), shown_as(2, .Queued)], [2])
+    assert s.cards.len() == 1 && s.cards[0].id == 2 && s.front.contains(2)
+}
+
+test "time and average speed leave pauses out" {
+    let b = Board {}
+    let _ = b.add("http://a/1", "C:/d", [], false, "")
+    b.spend(5000)
+    assert b.jobs[0].spent_ms == 0 && spent_text(b.jobs[0]) == "Not recorded"
+    let _ = b.claim()
+    b.spend(1500)
+    b.spend(500)
+    b.pause(1)
+    b.spend(9000)
+    b.jobs[0].started = "2027-01-01 05:00"
+    b.jobs[0].received = 4096
+    assert spent_text(b.jobs[0]) == "2 s" && average_text(b.jobs[0]) == "2.0 KB/s"
+}

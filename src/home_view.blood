@@ -137,6 +137,7 @@ fn sidebar(s: Screen, mut v: ui.View<Msg>) {
             }
         }
         update_card(s, mut v)
+        nav(mut v, s.accent, "after", after_text(s.after), "power", 0, s.after != .Nothing, .SetAfter(s.after.next()))
         nav(mut v, s.accent, "speed", "Speed test", "bolt", 0, s.speed_page, .SpeedPage)
         browser_row(s.browser, "Add to your browser", mut v)
         nav(mut v, s.accent, "settings", "Settings", "gearshape", 0, false, .Settings)
@@ -196,6 +197,7 @@ fn job_row(r: Shown, accent: u32, mut v: ui.View<Msg>) {
                     press_icon(mut v, "show", "Show in folder", "folder", .Bare, .Show(j.id))
                 }
             }
+            press_icon(mut v, "info", "Details", "info.circle", .Bare, .Info(j.id))
             press_icon(mut v, "remove", "Remove from the list", "trash", .Bare, .Remove(j.id))
         }
     } }

@@ -18,7 +18,7 @@
 
 ### Downloading
 - **Up to 32 connections per file.** Each part is written straight to its final place, so there is no slow joining step at the end.
-- **Keeps going.** It survives dropped connections, busy servers and crashes, and resumes where it stopped. If the file changed on the server, it starts again instead of mixing two versions.
+- **Keeps going.** Pause a download and go on with it days later. It survives dropped connections, busy servers, crashes and power cuts, and resumes where it stopped. If the app itself crashes, it starts again in the tray. If the file changed on the server, it starts again instead of mixing two versions.
 - **Stays out of the way.** Downloading, video joining and unpacking all run at low priority.
 
 ### Videos and hidden media
@@ -33,7 +33,8 @@
 - **Connects by itself.** The app shows a green **Browser connected** when the extension is there.
 
 ### The app
-- **A small window for each download** with progress, speed and time left. **Details** shows every connection and which parts of the file have arrived.
+- **A small window for each download** with progress, speed and time left. It has the full link with a **Copy** button. **Details** shows where the file is saved, when it started, how long it took, every connection and which parts have arrived. The ⓘ button in the list opens the same. It comes to the front without taking the keyboard, and the main window stays out of the way.
+- **Sleep or shut down when done.** Press **When done** in the small window or the sidebar. You get a minute to cancel, and a new download stops the countdown.
 - **Lives in the tray.** When you close the window, Snifang asks whether to keep running next to the clock. It can also start with Windows, so no download is missed.
 - **Speed test.** Measures your connection with 8 connections at once, the way downloads use it, and says how long a 10 GB file would take.
 - **Updates itself.** It looks for a new version every hour and installs it with one click. The file's checksum is verified first.

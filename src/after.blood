@@ -1,0 +1,82 @@
+/// What happens when everything is downloaded, and starting again after a crash.
+namespace dm
+
+/// Ticks of 250 ms to change your mind before the computer sleeps or shuts down.
+pub const NOTICE: u64 = 240
+/// Crashes in a row after which the program stays closed.
+const MOST_CRASHES: u64 = 3
+pub const END_TITLE: str = "Snifang: all done"
+
+pub fn After.next(a: After) -> After { match a { .Nothing => .Sleep, .Sleep => .ShutDown, .ShutDown => .Nothing } }
+
+pub fn after_text(a: After) -> str {
+    match a { .Nothing => "When done: nothing", .Sleep => "When done: sleep", .ShutDown => "When done: shut down" }
+}
+
+/// The wait for the end of all downloads.
+@derive(Copy, Eq, Show)
+pub struct Ending {
+    /// Something was downloading since this was chosen.
+    pub worked: bool = false
+    /// Ticks left, or 0 when no end is near.
+    pub left: u64 = 0
+}
+
+/// One tick. True when it is time. A new download stops the countdown.
+pub fn Ending.step(mut e: Ending, after: After, busy: bool, notice: u64) -> bool {
+    if after == .Nothing { e = Ending {}; return false }
+    if busy { e = Ending { worked: true }; return false }
+    if !e.worked { return false }
+    if e.left == 0 { e.left = notice; return false }
+    e.left -= 1
+    if e.left > 0 { return false }
+    e.worked = false
+    true
+}
+
+/// Remembers what to do at the end, beside the settings the user is perhaps editing.
+pub fn choose_after(board: std.sync.Mutex<Board>, a: After) needs { Native, std.sys.Fs, std.sys.Env } {
+    let new = board.with { mut b => b.settings.after = a; b.settings.clone() }
+    let _ = save_settings(new)
+}
+
+pub fn draw_end(s: Screen, mut v: ui.View<Msg>) {
+    let root = v.style(ui.Style { bg: .Some(ui.Theme.dark().bg), pad: ui.Insets.all(20.0) })
+    let title = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD) })
+    let muted = v.style(ui.Style { font: ui.Font.sized(13.5, ui.FACE_REGULAR), color: rgb(0xa1a1aa) })
+    let seconds = (s.ending.left + 3) / 4
+    let off = s.after == .ShutDown
+    v.col("end", ui.Box { h: .Fill, gap: 10.0, style: root }) { mut v =>
+        v.text("title", if off { "Shutting down in $seconds s" } else { "Going to sleep in $seconds s" }, title)
+        v.text("why", if off { "All downloads have ended. Save your work in other programs." } else { "All downloads have ended." }, muted)
+        v.space()
+        v.row("act", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            press(mut v, "now", if off { "Shut down now" } else { "Sleep now" }, .Bare, .EndNow)
+            v.space()
+            press(mut v, "stop", "Cancel", .Main(s.accent), .SetAfter(.Nothing))
+        }
+    }
+}
+
+/// Whether a program ended with this code because something in it broke. Quitting gives 0, and
+/// Task Manager gives 1.
+pub fn is_crash(code: u64) -> bool {
+    // 101 is a failed check in Blood, 3 is abort() in C. Windows ends a program that hangs, or
+    // whose console closes, with the two exceptions.
+    code == 101 || code == 3 || (code >= 0xC0000000 && code != 0xC000013A && code != 0xCFFFFFFF)
+}
+
+/// Waits beside the real program and starts it again, in the tray, if it crashes.
+pub fn watch_over(id: u64, before: u64) -> u8 needs { Native, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let clock = std.time.Timer.start()
+    let code = Native.wait_exit(id.to_u32()).to_u64()
+    if !is_crash(code) { return 0 }
+    let crashes = if clock.elapsed_ms() > 600_000 { 1 } else { before + 1 }
+    let file = std.path.join(app_dir(), "crashes.txt")
+    let old = std.sys.Fs.read_text(file) ?? ""
+    if old.len() > 20_000 { old = "" }
+    std.sys.Fs.write_atomic(file, std.bytes.of_str("${old}${now_s()} version $VERSION code $code\n")) ?? ()
+    if crashes > MOST_CRASHES { return 0 }
+    let _ = Native.run_self(std.sys.utf8_to_utf16_nul("--again $crashes"))
+    0
+}

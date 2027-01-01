@@ -46,7 +46,13 @@ pub fn main() -> u8 {
             defer { let _ = WinHttp.close(session) }
             return print_speed(session, std.sys.Env.var("SNIFANG_TEST") ?? "")
         }
-        let in_tray = args.len() == 1 && args[0] == "--tray"
+        if args.len() == 3 && args[0] == "--watch" {
+            return watch_over(std.num.parse_u64(args[1]) ?? 0, std.num.parse_u64(args[2]) ?? 0)
+        }
+        // How many times in a row it has crashed, when it starts again after that.
+        let again: u64 = if args.len() == 2 && args[0] == "--again" { std.num.parse_u64(args[1]) ?? 0 } else { 0 }
+        let quiet = args.len() == 0 && started_quietly()
+        let in_tray = quiet || again > 0 || (args.len() == 1 && args[0] == "--tray")
         if args.len() > 0 && !in_tray {
             std.sys.Stdio.eprintln("usage: snifang [--tray | speed | get URL FOLDER [\"Header: value\" ...]]")
             return 2
@@ -58,7 +64,7 @@ pub fn main() -> u8 {
             if !in_tray { let _ = Native.call_first() }
             return 0
         }
-        let updated = run_window(exe, in_tray)
+        let updated = run_window(exe, in_tray, again)
         std.sys.Fs.Lock.release(move held)
         // A new version comes back the way this one was: as a window, or in the tray.
         if updated is .Some(hide) { let _ = Native.open_file(std.sys.utf8_to_utf16_nul(exe.replace("/", "\\")), std.sys.utf8_to_utf16_nul(if hide { "--tray" } else { "" })) }

@@ -39,14 +39,19 @@ pub enum Msg {
     InstallUpdate
     DropLogin(u64)
     Filter(Filter)
+    SetAfter(After)
+    EndNow
+    DonePopup
+    Info(u64)
+    CopyLink(u64)
 }
 
 @derive(Copy, Eq)
 pub enum Filter { All, Active, Done, Failed }
 
-/// The main window, or the small one of a download.
+/// The main window, the small one of a download, or the countdown at the end.
 @derive(Copy, Eq)
-pub enum Win { Main, Card(u64) }
+pub enum Win { Main, Card(u64), End }
 
 @derive(Copy, Eq)
 pub struct Card { pub id: u64, pub details: bool }
@@ -88,70 +93,14 @@ pub struct Screen {
     pub done: bool = true
     /// Small windows whose size must change.
     pub resize: Vec<u64> = []
-}
-
-/// Downloads one job, then unpacks it when asked to.
-fn run_job(board: std.sync.Mutex<Board>, job: Job, s: Settings, tar: str, tools: str) -> Result<str, str>
-    needs { WinHttp, Native, std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
-    let path = job.path.clone()
-    if !job.unpack_only {
-        std.sys.Fs.make_dir_all(job.folder) catch { _ => return .Err("could not create the folder ${job.folder}") }
-        let result: Result<str, str> = if job.media { run_media_patiently(board, job, s, tools) } else {
-            let session = open_session(s) catch { e => return .Err(e.text()) }
-            defer { let _ = WinHttp.close(session) }
-            let req = Request {
-                url: job.url.clone(), folder: job.folder.clone(), headers: s.headers_for(job.url, job.headers)
-                connections: s.connections, retries: s.retries, sort: s.sort, id: job.id
-            }
-            let r = try download(session, board, req)
-            match r { .Ok(p) => .Ok(p.clone()), .Err(e) => .Err(e.text()) }
-        }
-        match result { .Ok(p) => path = p, .Err(why) => return .Err(why) }
-        if !s.unpack || !can_unpack(path) { return .Ok(path) }
-    }
-    board.with { mut b => if b.find(job.id) is .Some(i) { b.jobs[i].stage = "Unpacking"; b.jobs[i].part = "" } }
-    match unpack(board, job.id, path, tar) {
-        .Ok(folder) => {
-            if s.drop_archive { std.sys.Fs.remove(path) ?? () }
-            .Ok(folder)
-        }
-        // The download itself is fine, so the job must not start over.
-        .Err(why) => {
-            board.with { mut b => if b.find(job.id) is .Some(i) { b.jobs[i].path = path.clone(); b.jobs[i].unpack_only = true; b.jobs[i].stage = "" } }
-            .Err(why)
-        }
-    }
-}
-
-/// Runs queued downloads until the app closes.
-fn work(board: std.sync.Mutex<Board>, tar: str, tools: str) needs { WinHttp, Native, std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
-    while !board.with({ b => b.quit }) {
-        let next = board.with { mut b => b.claim() }
-        let .Some(job) = next else {
-            std.tasks.sleep(std.time.millis(200)) ?? ()
-            continue
-        }
-        let s = board.with { b => b.settings.clone() }
-        match run_job(board, job, s, tar, tools) {
-            .Ok(path) => board.with { mut b => b.finished(job.id, path) }
-            .Err(why) => board.with { mut b => b.failed(job.id, why) }
-        }
-        board.with { mut b => b.let_go(job.id) }
-    }
-}
-
-/// Removes what deleted jobs left behind, once their workers are done.
-fn empty_trash(board: std.sync.Mutex<Board>) needs { std.sys.Fs } {
-    let ready: Vec<str> = board.with { mut b =>
-        let now: Vec<str> = []
-        let later: Vec<Trash> = []
-        for t in b.trash {
-            if b.running.contains(t.id) { later.push(Trash { id: t.id, path: t.path.clone() }) } else { now.push(t.path.clone()) }
-        }
-        b.trash = move later
-        now
-    }
-    for p in ready { std.sys.Fs.remove_tree(p) ?? () }
+    /// Small windows that should come above the other programs.
+    pub front: Vec<u64> = []
+    pub after: After = .Nothing
+    pub ending: Ending = Ending {}
+    pub end_front: bool = false
+    pub awake: bool = false
+    /// The download whose link was copied last, for the button to say so.
+    pub copied: u64 = 0
 }
 
 fn save_if_changed(board: std.sync.Mutex<Board>, file: str) needs { Native, std.sys.Fs } {
@@ -185,7 +134,7 @@ fn load_board(file: str) -> Board needs { Native, std.sys.Fs, std.sys.Env } {
 
 /// Copies the shared list for drawing, and works out speeds from the last copy.
 fn refresh(mut s: Screen, board: std.sync.Mutex<Board>, elapsed_ms: u64) {
-    let (jobs, links, parts) = board.with { b => (b.jobs.clone(), b.links.clone(), b.parts.clone()) }
+    let (jobs, links, parts, asked) = board.with { mut b => b.spend(elapsed_ms); let a = b.asked.clone(); b.asked = []; (b.jobs.clone(), b.links.clone(), b.parts.clone(), a) }
     for i in 0..links.len() {
         for old in s.links {
             if old.job == links[i].job && old.no == links[i].no && links[i].got >= old.got {
@@ -210,7 +159,7 @@ fn refresh(mut s: Screen, board: std.sync.Mutex<Board>, elapsed_ms: u64) {
         }
         rows.push(Shown { job: j.clone(), speed, history: move history })
     }
-    s.update_cards(rows)
+    s.update_cards(rows, asked)
     s.rows = move rows
 }
 
@@ -221,7 +170,9 @@ fn Screen.use_settings(mut s: Screen, now: Settings) {
 }
 
 /// Saves settings and sets up starting with Windows to match.
-fn keep_settings(board: std.sync.Mutex<Board>, new: Settings, exe: str) -> bool needs { Native, std.sys.Fs, std.sys.Env } {
+fn keep_settings(board: std.sync.Mutex<Board>, wanted: Settings, exe: str) -> bool needs { Native, std.sys.Fs, std.sys.Env } {
+    let new = wanted.clone()
+    new.after = board.with { b => b.settings.after }
     if !save_settings(new) { return false }
     let before = board.with { mut b => let was = b.settings.autostart; b.settings = new.clone(); was }
     if before == new.autostart { return true }
@@ -229,8 +180,8 @@ fn keep_settings(board: std.sync.Mutex<Board>, new: Settings, exe: str) -> bool 
 }
 
 /// Runs until the app quits. Returns something when a new version is in place and should be
-/// started, and whether it should start in the tray.
-pub fn run_window(exe: str, in_tray: bool) -> Option<bool>
+/// started, and whether it should start in the tray. `again` counts the crashes before this start.
+pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
     needs { WinHttp, Native, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.tasks.Tasks, ui.WindowHost, ui.desktop.Host } {
     let file = std.path.join(app_dir(), "downloads.json")
     let board = std.sync.Mutex.new(load_board(file))
@@ -252,7 +203,10 @@ pub fn run_window(exe: str, in_tray: bool) -> Option<bool>
         let tray = Native.tray_start() == 1
         defer Native.tray_stop()
         if !hidden { let _ = connect_browsers(exe) }
+        let _ = Native.run_self(std.sys.utf8_to_utf16_nul("--watch ${Native.own_id()} $again"))
+        if again == 0 && board.with({ b => b.settings.after }) != .Nothing { choose_after(board, .Nothing) }
         let start = board.with { b => b.settings.clone() }
+        s.after = start.after
         s.use_settings(start)
         if !start.welcomed { s.welcome = 1; s.form = Form.of(start) }
         s.in_tray = in_tray && tray && start.welcomed
@@ -275,6 +229,10 @@ pub fn run_window(exe: str, in_tray: bool) -> Option<bool>
                         }
                     }
                 }
+                if s.ending.left > 0 {
+                    sh.window_with(.End, END_TITLE, ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: 420.0, h: 190.0 }, visible: !hidden, toolbar: .Unified {} } })
+                    sh.on_close(.SetAfter(.Nothing))
+                }
                 sh.every("tick", std.time.millis(250), .Tick)
             },
             { id, s, mut v =>
@@ -288,6 +246,7 @@ pub fn run_window(exe: str, in_tray: bool) -> Option<bool>
                             }
                         }
                         .Card(n) => { title_bar(mut v, s.card_heading(n), s.accent); draw_card(s, n, mut v) }
+                        .End => { title_bar(mut v, END_TITLE, s.accent); draw_end(s, mut v) }
                     }
                 }
             },
@@ -300,6 +259,21 @@ pub fn run_window(exe: str, in_tray: bool) -> Option<bool>
                         ticks += 1
                         refresh(mut s, board, last.elapsed_ms())
                         last = std.time.Timer.start()
+                        let busy = false
+                        for r in s.rows { if r.job.state == .Active || r.job.state == .Queued { busy = true } }
+                        if busy != s.awake { s.awake = busy; let _ = Native.awake(if busy { 1 } else { 0 }) }
+                        let waiting = s.ending.left > 0
+                        let now = s.ending.step(s.after, busy, if hidden { 8 } else { NOTICE })
+                        if s.ending.left > 0 && !waiting { s.end_front = true }
+                        if now {
+                            let what = s.after
+                            s.after = .Nothing
+                            choose_after(board, .Nothing)
+                            board.with { mut b => b.dirty = true }
+                            save_if_changed(board, file)
+                            if hidden { std.sys.Fs.write_atomic(std.path.join(app_dir(), "ended.txt"), std.bytes.of_str(after_text(what))) ?? () }
+                            else if Native.power(if what == .Sleep { 1 } else { 2 }) != 1 { s.note = "Windows did not allow that" }
+                        }
                         save_if_changed(board, file)
                         empty_trash(board)
                         let ready = news.with { n =>
@@ -343,6 +317,22 @@ pub fn run_window(exe: str, in_tray: bool) -> Option<bool>
                     .Unpack(id) => board.with { mut b => b.ask_unpack(id) }
                     .ClearDone => board.with { mut b => b.clear_done() }
                     .Settings => { s.form = Form.of(board.with { b => b.settings.clone() }); s.editing = true }
+                    .SetAfter(a) => { s.after = a; s.ending.left = 0; choose_after(board, a) }
+                    .Info(id) => { s.show_card(id); s.show_info(id); s.bring(id) }
+                    .CopyLink(id) => {
+                        for row in s.rows {
+                            if row.job.id != id { continue }
+                            // Tests must leave the real clipboard alone.
+                            if hidden { std.sys.Fs.write_atomic(std.path.join(app_dir(), "copied.txt"), std.bytes.of_str(row.job.url)) ?? (); s.copied = id }
+                            else if Native.copy(std.sys.utf8_to_utf16_nul(row.job.url)) == 1 { s.copied = id }
+                        }
+                    }
+                    .EndNow => if s.ending.left > 0 { s.ending.left = 1 }
+                    .DonePopup => {
+                        let new = board.with { b => b.settings.clone() }
+                        new.done = !new.done
+                        if keep_settings(board, new, exe) { s.done = new.done; s.form.s.done = new.done }
+                    }
                     .Filter(f) => { s.filter = f; s.speed_page = false }
                     .SpeedPage => s.speed_page = true
                     .SpeedGo => speed.with { mut x => x.go = true }
@@ -395,7 +385,7 @@ pub fn run_window(exe: str, in_tray: bool) -> Option<bool>
                         }
                         s.close_card(id)
                     }
-                    .ShowCard(id) => s.show_card(id)
+                    .ShowCard(id) => { s.show_card(id); s.bring(id) }
                     .CloseCard(id) => s.close_card(id)
                     .Details(id) => {
                         for i in 0..s.cards.len() {
@@ -436,6 +426,8 @@ pub fn run_window(exe: str, in_tray: bool) -> Option<bool>
                 }
             }
             s.resize = move later
+            s.front_cards()
+            if s.end_front { s.end_front = Native.float(std.sys.utf8_to_utf16_nul(END_TITLE)) != 1 }
         }
         was_hidden = s.in_tray
         board.with { mut b => b.quit = true }
