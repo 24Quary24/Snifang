@@ -242,7 +242,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 class Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
-    request_queue_size = 64
+    request_queue_size = 512
     changed = False
 
     def handle_error(self, request, client_address):
@@ -677,6 +677,8 @@ def main():
         """Shows the main window off the screen and gives a way to click in it, in sizes of a 980 wide window."""
         user = ctypes.windll.user32
         w = ctypes.c_void_p(wait_for(lambda: next((w for t, w, _ in windows_of(pid) if t == "Snifang"), None), "main window"))
+        # Never the active window, or windows of other tests would interrupt a press.
+        user.SetWindowLongW(w, -20, user.GetWindowLongW(w, -20) | 0x80 | 0x08000000)
         user.SetWindowPos(w, None, -6000, 0, 0, 0, 0x1 | 0x4 | 0x10 | 0x40)
         time.sleep(1)
         size = (ctypes.c_long * 4)()
@@ -819,7 +821,10 @@ def main():
     tests = {k: v for k, v in tests.items() if all(word in k for word in sys.argv[2:])}
     bad = 0
     with concurrent.futures.ThreadPoolExecutor(9) as pool:
-        jobs = {name: pool.submit(fn) for name, fn in tests.items()}
+        # The one with 192 connections goes last and alone, or it would starve the others of the server.
+        jobs = {name: pool.submit(fn) for name, fn in tests.items() if fn is not many_connections}
+        concurrent.futures.wait(jobs.values())
+        jobs |= {name: pool.submit(fn) for name, fn in tests.items() if fn is many_connections}
         for name, job in jobs.items():
             try:
                 job.result()
