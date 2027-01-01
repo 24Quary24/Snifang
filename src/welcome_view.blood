@@ -51,12 +51,11 @@ pub fn draw_welcome(s: Screen, mut v: ui.View<Msg>) {
             } else if n == 2 {
                 v.col("state", ui.Box { style: card }) { mut v => browser_row(s.browser, "Waiting for the extension…", mut v) }
                 v.col("how", ui.Box { gap: 18.0, style: card }) { mut v =>
-                    line(mut v, "one", "gearshape", a, "1. Allow the extension", "Open about:config and set xpinstall.signatures.required to false.")
+                    line(mut v, "one", "folder", a, "1. Find the file", "The button below shows snifang.xpi, the extension for Firefox browsers.")
                     line(mut v, "two", "square.and.arrow.down", a, "2. Install it", "Open about:addons, click the gear, then Install Add-on From File.")
                     line(mut v, "three", "checkmark.circle", a, "3. Done", "The line above turns green by itself. There is nothing to connect.")
                     v.row("file", ui.Box {}) { mut v => press(mut v, "show", "Show the extension file", .Plain, .ShowAddon) }
                 }
-                v.text("why", "Step 1 allows any unsigned extension, so only add ones you trust. It works in Zen and Firefox Developer Edition, but normal Firefox ignores it.", muted)
             } else {
                 v.col("how", ui.Box { gap: 20.0, style: card }) { mut v =>
                     line(mut v, "files", "arrow.down", a, "Download as usual", "Click any download in your browser and Snifang takes it over.")

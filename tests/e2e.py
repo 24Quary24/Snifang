@@ -240,6 +240,11 @@ def main():
         return p, folder
 
     def digest(f):
+        # A file can be locked for a moment after it appears, while it is marked and scanned.
+        for _ in range(30):
+            with contextlib.suppress(PermissionError):
+                return hashlib.sha256(f.read_bytes()).hexdigest()
+            time.sleep(0.1)
         return hashlib.sha256(f.read_bytes()).hexdigest()
 
     def only(folder):

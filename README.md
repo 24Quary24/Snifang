@@ -52,13 +52,9 @@ You need:
 
 **The extension**
 
-It is not signed by Mozilla yet, and that decides how you can install it.
-
-*Zen, Firefox Developer Edition, Nightly and ESR:*
-1. Open `about:config` and set `xpinstall.signatures.required` to `false`. This lets the browser install *any* unsigned extension, so only add ones you trust.
-2. Open `about:addons`, click the gear, choose **Install Add-on From File** and pick `snifang.xpi`.
-
-*Normal Firefox* accepts only signed extensions. Until Snifang is signed, you can load it for one session: open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on** and pick `snifang.xpi`. It is gone when Firefox closes.
+It is signed by Mozilla, so it installs in Firefox and browsers based on it.
+1. Open `about:addons`, click the gear, choose **Install Add-on From File** and pick `snifang.xpi`.
+2. Confirm. The app shows a green **Browser connected** by itself.
 
 If you move the app later, start it once from its new place.
 
@@ -121,7 +117,7 @@ blood build dm.main -o build/snifang.exe
 python scripts/pack.py
 ```
 
-This puts `snifang.exe`, `snifang.xpi` and `updates.json` in `dist`.
+This puts `snifang.exe`, `snifang.xpi` and `updates.json` in `dist`. An extension you packed yourself is not signed, so normal Firefox only loads it from `about:debugging` until it closes.
 
 **Tests**
 
