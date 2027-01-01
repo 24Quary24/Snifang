@@ -1,0 +1,14 @@
+{
+  "manifest_version": 2,
+  "name": "Snifang",
+  "version": "0.2.0",
+  "description": "Finds media on pages, even when it is disguised, and sends downloads to the Snifang app.",
+  "browser_specific_settings": {
+    "gecko": { "id": "snifang@snifang.app", "strict_min_version": "140.0", "data_collection_permissions": { "required": ["none"] } }
+  },
+  "icons": { "48": "icon48.png", "96": "icon96.png" },
+  "permissions": ["cookies", "downloads", "menus", "nativeMessaging", "storage", "tabs", "webNavigation", "webRequest", "webRequestBlocking", "http://*/*", "https://*/*"],
+  "background": { "scripts": ["background.js"], "type": "module" },
+  "browser_action": { "default_popup": "popup.html", "default_title": "Snifang", "default_icon": { "48": "icon48.png", "96": "icon96.png" } },
+  "options_ui": { "page": "options.html", "open_in_tab": true }
+}

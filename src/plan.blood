@@ -1,0 +1,135 @@
+/// Pure download planning: chunk layout, header parsing and file names. No I/O.
+namespace dm
+
+pub const MIB: u64 = 1_048_576
+
+/// Saved beside a partial file so a later run can continue it.
+@derive(std.Json, Eq, Show)
+pub struct Saved {
+    pub url: str
+    pub validator: str
+    pub total: u64
+    pub chunk: u64
+    pub done: Vec<u64>
+}
+
+/// Chunk size giving about 64 chunks, from 1 to 16 MiB. Workers pull chunks as they finish,
+/// so one slow connection cannot hold up the end of a file.
+pub fn chunk_size(total: u64) -> u64 { std.num.clamp(total / 64, MIB, 16 * MIB) }
+
+pub fn chunk_count(total: u64, chunk: u64) -> u64 {
+    if total == 0 { 0 } else { (total - 1) / chunk + 1 }
+}
+
+/// Bytes in chunk `i`; only the last chunk can be short.
+pub fn chunk_len(total: u64, chunk: u64, i: u64) -> u64 { std.num.min(chunk, total - i * chunk) }
+
+/// Whether saved progress belongs to this exact remote file.
+pub fn can_resume(s: Saved, url: str, validator: str, total: u64) -> bool {
+    if s.url != url || s.total != total || s.validator != validator || validator.is_empty() { return false }
+    if s.chunk == 0 || s.done.len() != chunk_count(total, s.chunk) { return false }
+    for i in 0..s.done.len() {
+        if s.done[i] > chunk_len(total, s.chunk, i) { return false }
+    }
+    true
+}
+
+/// The total in `bytes 0-0/1234`.
+pub fn range_total(header: str) -> Option<u64> {
+    let slash = header.find("/") catch { NotFound { .. } => return .None }
+    let digits = header[slash + 1..header.len()].clone()
+    let n: Option<u64> = try std.num.parse_u64(digits.trim())
+    n
+}
+
+/// A file name that is safe on Windows: no path parts, reserved characters or device names.
+pub fn safe_name(raw: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..raw.len() {
+        let b = raw.byte(i)
+        let bad = b < 32 || b == '"' || b == '*' || b == '/' || b == ':' || b == '<' || b == '>' || b == '?' || b == '\\' || b == '|'
+        out.push_byte(if bad { '_' } else { b })
+    }
+    let name = out.to_str() ?? "download"
+    let end = name.len()
+    while end > 0 && (name.byte(end - 1) == '.' || name.byte(end - 1) == ' ') { end -= 1 }
+    let kept = name[0..end].trim().clone()
+    if kept.is_empty() { return "download" }
+    let dot = kept.find(".") ?? kept.len()
+    let stem = std.text.ascii_lower_str(kept[0..dot].clone())
+    let device = match stem {
+        "con" | "prn" | "aux" | "nul" => true
+        _ => stem.len() == 4 && (stem.starts_with("com") || stem.starts_with("lpt")) && stem.byte(3) >= '1' && stem.byte(3) <= '9'
+    }
+    if device { "_$kept" } else { kept }
+}
+
+fn hex_digit(b: u8) -> Option<u8> {
+    if b >= '0' && b <= '9' { return .Some(b - '0') }
+    if b >= 'a' && b <= 'f' { return .Some(b - 'a' + 10) }
+    if b >= 'A' && b <= 'F' { return .Some(b - 'A' + 10) }
+    .None
+}
+
+pub fn percent_decode(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == '%' && i + 2 < s.len() {
+            if hex_digit(s.byte(i + 1)) is .Some(hi) {
+                if hex_digit(s.byte(i + 2)) is .Some(lo) {
+                    out.push_byte(hi * 16 + lo)
+                    i += 3
+                    continue
+                }
+            }
+        }
+        out.push_byte(s.byte(i))
+        i += 1
+    }
+    out.to_str() ?? s.clone()
+}
+
+/// Splits header parameters at semicolons outside quotes, removing quotes and their escapes.
+fn header_params(header: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let cur = std.bytes.Bytes.new()
+    let quoted = false
+    let i: u64 = 0
+    while i < header.len() {
+        let b = header.byte(i)
+        if quoted && b == '\\' && i + 1 < header.len() && (header.byte(i + 1) == '\\' || header.byte(i + 1) == '"') {
+            cur.push_byte(header.byte(i + 1))
+            i += 2
+            continue
+        }
+        if b == '"' { quoted = !quoted } else if b == ';' && !quoted {
+            out.push(cur.to_str() ?? "")
+            cur.clear()
+        } else { cur.push_byte(b) }
+        i += 1
+    }
+    out.push(cur.to_str() ?? "")
+    out
+}
+
+/// The name offered by `Content-Disposition`, preferring the UTF-8 `filename*` form.
+pub fn disposition_name(header: str) -> Option<str> {
+    let plain: Option<str> = .None
+    for part in header_params(header) {
+        let p = part.trim().clone()
+        let low = std.text.ascii_lower_str(p)
+        if low.starts_with("filename*=utf-8''") { return .Some(percent_decode(p[17..p.len()].clone())) }
+        if low.starts_with("filename=") { plain = .Some(p[9..p.len()].clone()) }
+    }
+    plain
+}
+/// The last path part of a URL, without its query.
+pub fn url_name(url: str) -> str {
+    let q = url.find("?") ?? url.len()
+    let h = url.find("#") ?? url.len()
+    let clean = url[0..std.num.min(q, h)].clone()
+    let parts = clean.split("/")
+    if parts.len() < 4 { return "download" }
+    percent_decode(parts[parts.len() - 1])
+}

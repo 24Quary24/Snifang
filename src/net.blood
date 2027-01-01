@@ -1,0 +1,231 @@
+/// HTTP over Windows' own WinHTTP: TLS 1.2 and 1.3, system proxy and system certificates.
+namespace dm
+
+pub shareable extern service WinHttp {
+    fn open(@ptr agent: [u16], access: u32, proxy: u64, bypass: u64, flags: u32) -> u64 = "WinHttpOpen"
+    fn open_named(@ptr agent: [u16], access: u32, @ptr proxy: [u16], bypass: u64, flags: u32) -> u64 = "WinHttpOpen"
+    fn set_timeouts(handle: u64, resolve: i32, connect: i32, send: i32, receive: i32) -> i32 = "WinHttpSetTimeouts"
+    fn set_u32(handle: u64, option: u32, mut value: u32, len: u32) -> i32 = "WinHttpSetOption"
+    fn connect(session: u64, @ptr host: [u16], port: u16, reserved: u32) -> u64 = "WinHttpConnect"
+    fn open_request(conn: u64, @ptr verb: [u16], @ptr path: [u16], version: u64, referrer: u64, accept: u64, flags: u32) -> u64 = "WinHttpOpenRequest"
+    fn send(req: u64, @ptr headers: [u16], headers_len: u32, body: u64, body_len: u32, total: u32, ctx: u64) -> i32 = "WinHttpSendRequest"
+    fn receive(req: u64, reserved: u64) -> i32 = "WinHttpReceiveResponse"
+    fn query(req: u64, level: u32, name: u64, @ptr mut out: [u16], mut len: u32, index: u64) -> i32 = "WinHttpQueryHeaders"
+    fn read(req: u64, @ptr mut buf: [u8], want: u32, mut got: u32) -> i32 = "WinHttpReadData"
+    fn close(handle: u64) -> i32 = "WinHttpCloseHandle"
+}
+
+const Q_CONTENT_LENGTH: u32 = 5
+const Q_TYPE: u32 = 1
+const Q_LAST_MODIFIED: u32 = 11
+const Q_STATUS: u32 = 19
+const Q_LOCATION: u32 = 33
+const Q_RETRY_AFTER: u32 = 36
+const Q_DISPOSITION: u32 = 47
+const Q_CONTENT_RANGE: u32 = 53
+const Q_ETAG: u32 = 54
+
+pub enum NetError {
+    BadUrl
+    Offline { step: str }
+    Status { code: u32, retry_after: u64 }
+    TooManyRedirects
+    Changed
+    Short
+    Disk { step: str }
+    Stopped
+}
+
+pub fn NetError.text(e: NetError) -> str {
+    match e {
+        .BadUrl => "this is not a valid http or https link"
+        .Offline { step } => "connection failed ($step)"
+        .Status { code: 599, .. } => "could not connect through the proxy"
+        .Status { code, .. } => "the server answered with error $code"
+        .TooManyRedirects => "too many redirects"
+        .Changed => "the file changed on the server"
+        .Short => "the server closed the connection early"
+        .Disk { step } => "could not $step on disk"
+        .Stopped => "stopped"
+    }
+}
+
+/// Whether trying again could help.
+pub fn NetError.transient(e: NetError) -> bool {
+    match e {
+        .Offline { .. } | .Short => true
+        .Status { code, .. } => code == 408 || code == 425 || code == 429 || code >= 500
+        .BadUrl | .TooManyRedirects | .Changed | .Disk { .. } | .Stopped => false
+    }
+}
+
+@derive(Eq, Show)
+pub struct Url { pub secure: bool, pub host: str, pub port: u16, pub path: str }
+
+pub fn Url.parse(s: str) -> Url fails { NetError } {
+    for i in 0..s.len() { if s.byte(i) <= 32 || s.byte(i) == 127 { fail .BadUrl } }
+    let low = std.text.ascii_lower_str(s)
+    let secure = low.starts_with("https://")
+    if !secure && !low.starts_with("http://") { fail .BadUrl }
+    let from: u64 = if secure { 8 } else { 7 }
+    let hash = s.find("#") ?? s.len()
+    let rest = s[from..std.num.max(from, hash)].clone()
+    let cut = std.num.min(rest.find("/") ?? rest.len(), rest.find("?") ?? rest.len())
+    let authority = rest[0..cut].clone()
+    if authority.contains("@") { fail .BadUrl }
+    let tail = rest[cut..rest.len()].clone()
+    let path = if tail.starts_with("/") { tail } else { "/$tail" }
+    let host = authority.clone()
+    let port: u16 = if secure { 443 } else { 80 }
+    let colon: Option<u64> = .None
+    for i in 0..authority.len() {
+        if authority.byte(i) == ':' { colon = .Some(i) }
+        if authority.byte(i) == ']' { colon = .None }
+    }
+    if colon is .Some(at) {
+        host = authority[0..at].clone()
+        let n = std.num.parse_u64(authority[at + 1..authority.len()].clone()) catch { _ => fail .BadUrl }
+        if n == 0 || n > 65535 { fail .BadUrl }
+        port = n.to_u16()
+    }
+    if host.is_empty() { fail .BadUrl }
+    Url { secure, host, port, path }
+}
+
+pub fn Url.origin(u: Url) -> str {
+    let scheme = if u.secure { "https" } else { "http" }
+    "$scheme://${u.host}:${u.port}"
+}
+
+/// Resolves a `Location` header against the page it came from.
+pub fn Url.follow(u: Url, location: str) -> str {
+    let low = std.text.ascii_lower_str(location)
+    if low.starts_with("http://") || low.starts_with("https://") { return location.clone() }
+    if location.starts_with("//") { return if u.secure { "https:$location" } else { "http:$location" } }
+    if location.starts_with("/") { return "${u.origin()}$location" }
+    let end: u64 = 0
+    let q = u.path.find("?") ?? u.path.len()
+    for i in 0..q { if u.path.byte(i) == '/' { end = i + 1 } }
+    let folder = u.path[0..end].clone()
+    "${u.origin()}$folder$location"
+}
+
+/// Extra request headers. Secret ones are dropped when a redirect leaves the original site.
+pub fn header_lines(headers: [str], same_site: bool) -> str {
+    let out = ""
+    for h in headers {
+        let low = std.text.ascii_lower_str(h)
+        let secret = low.starts_with("cookie:") || low.starts_with("authorization:")
+        let managed = low.starts_with("range:") || low.starts_with("if-range:") || low.starts_with("host:") || low.starts_with("accept-encoding:")
+        if managed || (secret && !same_site) || h.contains("\r") || h.contains("\n") { continue }
+        out.push(h)
+        out.push("\r\n")
+    }
+    out
+}
+
+/// An open response. Close it with `Reply.close`.
+pub struct Reply {
+    conn: u64
+    req: u64
+    pub status: u32
+    pub length: Option<u64>
+    pub range: Option<str>
+    pub validator: str
+    pub disposition: Option<str>
+    pub kind: str
+    pub url: str
+}
+
+pub fn Reply.close(r: Reply) needs { WinHttp } {
+    let _ = WinHttp.close(r.req)
+    let _ = WinHttp.close(r.conn)
+}
+
+/// Reads at most `most` bytes; 0 means the end. A connection can so stop exactly at the end of its part.
+pub fn Reply.read_up_to(r: Reply, mut buf: Vec<u8>, most: u64) -> u64 needs { WinHttp } fails { NetError } {
+    let got: u32 = 0
+    let want = std.num.min(buf.len(), most).to_u32()
+    if WinHttp.read(r.req, mut buf, want, mut got) == 0 { fail .Offline { step: "reading" } }
+    got.to_u64()
+}
+
+/// Whether one connection failing this way can be left to the others.
+pub fn NetError.can_drop(e: NetError) -> bool {
+    match e { .Status { .. } | .Offline { .. } | .Short => true, _ => false }
+}
+
+fn wide(s: str) -> Vec<u16> { std.sys.utf8_to_utf16_nul(s) }
+
+fn header(req: u64, what: u32) -> Option<str> needs { WinHttp } {
+    let buf: Vec<u16> = Vec.filled(4096, 0)
+    let len: u32 = 8192
+    if WinHttp.query(req, what, 0, mut buf, mut len, 0) == 0 { return .None }
+    let s: Option<str> = try std.sys.utf16_slice_to_utf8(buf[0..len.to_u64() / 2])
+    s
+}
+
+fn header_u64(req: u64, what: u32) -> Option<u64> needs { WinHttp } {
+    let text = header(req, what) ?? return .None
+    let n: Option<u64> = try std.num.parse_u64(text.trim())
+    n
+}
+
+fn send_one(session: u64, url: str, lines: str) -> Reply needs { WinHttp } fails { NetError } {
+    let u = Url.parse(url)?
+    let conn = WinHttp.connect(session, wide(u.host), u.port, 0)
+    if conn == 0 { fail .Offline { step: "connecting" } }
+    let req = WinHttp.open_request(conn, wide("GET"), wide(u.path), 0, 0, 0, if u.secure { 0x0080_0040 } else { 0x40 })
+    if req == 0 { let _ = WinHttp.close(conn); fail .Offline { step: "connecting" } }
+    let keep = false
+    defer { if !keep { let _ = WinHttp.close(req); let _ = WinHttp.close(conn) } }
+    // Redirects are followed by `get`, and WinHTTP's own cookie jar stays off.
+    let never: u32 = 0
+    if WinHttp.set_u32(req, 88, mut never, 4) == 0 { fail .Offline { step: "connecting" } }
+    let no_cookies: u32 = 1
+    if WinHttp.set_u32(req, 63, mut no_cookies, 4) == 0 { fail .Offline { step: "connecting" } }
+    if WinHttp.send(req, wide(lines), 0xFFFF_FFFF, 0, 0, 0, 0) == 0 { fail .Offline { step: "sending to ${u.host}" } }
+    if WinHttp.receive(req, 0) == 0 { fail .Offline { step: "waiting for ${u.host}" } }
+    let status = (header_u64(req, Q_STATUS) ?? 0).to_u32()
+    let etag = header(req, Q_ETAG) ?? ""
+    // `If-Range` needs a strong validator.
+    let validator = if etag.is_empty() || etag.starts_with("W/") { header(req, Q_LAST_MODIFIED) ?? "" } else { etag }
+    keep = true
+    Reply {
+        conn, req, status, validator
+        length: header_u64(req, Q_CONTENT_LENGTH)
+        range: header(req, Q_CONTENT_RANGE)
+        disposition: header(req, Q_DISPOSITION)
+        kind: std.text.ascii_lower_str(header(req, Q_TYPE) ?? "")
+        url: url.clone()
+    }
+}
+
+/// GETs `url`, following redirects. `range` is a `Range` value such as `bytes=0-99`.
+pub fn get(session: u64, url: str, headers: [str], range: str, if_range: str) -> Reply needs { WinHttp } fails { NetError } {
+    let home = Url.parse(url)?.origin()
+    let at = url.clone()
+    let same_site = true
+    for _hop in 0..10 {
+        let here = Url.parse(at)?
+        same_site = same_site && here.origin() == home
+        let lines = header_lines(headers, same_site)
+        if !range.is_empty() { lines.push("Range: $range\r\n") }
+        if !if_range.is_empty() { lines.push("If-Range: $if_range\r\n") }
+        lines.push("Accept-Encoding: identity\r\n")
+        let r = send_one(session, at, lines)?
+        let redirect = r.status == 301 || r.status == 302 || r.status == 303 || r.status == 307 || r.status == 308
+        if !redirect {
+            if r.status == 200 || r.status == 206 { return r }
+            let code = r.status
+            let retry_after = header_u64(r.req, Q_RETRY_AFTER) ?? 0
+            r.close()
+            fail .Status { code, retry_after }
+        }
+        let next = header(r.req, Q_LOCATION) ?? ""
+        r.close()
+        if next.is_empty() { fail .BadUrl }
+        at = here.follow(next)
+    }
+    fail .TooManyRedirects
+}

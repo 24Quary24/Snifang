@@ -1,0 +1,69 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { DEFAULT_ENDINGS, classify, decide, isDownload, itemKey, listed, shouldPeek, sizeOf, sniff } from "../extension/classify.js";
+
+const bytes = (...parts) => Uint8Array.from(parts.flatMap((p) => typeof p === "string" ? [...p].map((c) => c.charCodeAt(0)) : p));
+const ts = () => { const b = new Uint8Array(600); b[0] = b[188] = b[376] = b[564] = 0x47; return [...b]; };
+const PNG = [0x89, ..."PNG\r\n\x1a\n"].map((c) => typeof c === "string" ? c.charCodeAt(0) : c);
+const type = (t, more = {}) => ({ "content-type": t, ...more });
+
+test("playlists are found whatever they are called", () => {
+  const body = bytes("\xef\xbb\xbf\n#EXTM3U\n#EXT-X-VERSION:3");
+  for (const [url, t] of [["https://a.test/x.txt", "text/plain"], ["https://a.test/x.png", "image/png"], ["https://a.test/x", "application/json"]]) {
+    assert.equal(decide(classify(url, type(t)), sniff(body), 90), "stream");
+  }
+  assert.equal(sniff(bytes('<?xml version="1.0"?>\n<!-- x -->\n<MPD xmlns="a">')), "stream");
+  assert.equal(sniff(bytes("<?xml version='1.0'?><svg>")), null);
+});
+
+test("stream pieces are not offered, even behind a picture header", () => {
+  assert.equal(sniff(bytes(ts())), "piece");
+  assert.equal(sniff(bytes(PNG, new Array(60).fill(1), ts())), "piece");
+  assert.equal(sniff(bytes([0, 0, 0, 24], "styp")), "piece");
+  assert.equal(decide("video", "piece", 5e6), null);
+});
+
+test("media is recognised by contents", () => {
+  assert.equal(sniff(bytes([0, 0, 0, 24], "ftypisom")), "video");
+  assert.equal(sniff(bytes([0, 0, 0, 24], "ftypM4A ")), "audio");
+  assert.equal(sniff(bytes([0x1a, 0x45, 0xdf, 0xa3])), "video");
+  assert.equal(sniff(bytes("ID3\x04")), "audio");
+  assert.equal(decide(null, "video", 9e6), "video");
+});
+
+test("real pictures and small sounds are ignored", () => {
+  assert.equal(sniff(bytes(PNG, new Array(900).fill(7))), "other");
+  assert.equal(sniff(bytes([0, 0, 0, 24], "ftypavif")), "other");
+  assert.equal(decide("audio", "audio", 900), null);
+  assert.equal(decide(null, null, 9e6), null);
+});
+
+test("only useful responses are read", () => {
+  assert.ok(shouldPeek("xmlhttprequest", type("text/plain"), ""));
+  assert.ok(shouldPeek("image", type("image/png"), ""));
+  assert.ok(shouldPeek("media", type("video/mp4"), "bytes=0-"));
+  assert.ok(!shouldPeek("media", type("video/mp4"), "bytes=500-"));
+  assert.ok(!shouldPeek("script", type("text/javascript"), ""));
+  assert.ok(!shouldPeek("xmlhttprequest", type("text/html"), ""));
+});
+
+test("browser downloads are recognised", () => {
+  const is = (url, h) => isDownload(url, h, DEFAULT_ENDINGS);
+  assert.ok(is("https://a.test/get?id=1", type("application/octet-stream")));
+  assert.ok(is("https://a.test/x", type("text/plain", { "content-disposition": "attachment; filename=notes.txt" })));
+  assert.ok(is("https://a.test/x", type("video/mp4", { "content-disposition": "inline; filename*=UTF-8''a%20b.mkv" })));
+  assert.ok(is("https://a.test/a.part1.rar", type("text/plain")));
+  assert.ok(!is("https://a.test/a.zip", type("text/html")), "a landing page named like a file");
+  assert.ok(!is("https://a.test/a.pdf", type("application/pdf")));
+  assert.ok(!is("https://a.test/", type("text/html; charset=utf-8")));
+  assert.ok(!is("https://a.test/", {}));
+});
+
+test("endings, sizes and duplicates", () => {
+  for (const e of ["zip", "R00", "r15", "7z"]) assert.ok(listed(e, DEFAULT_ENDINGS), e);
+  for (const e of ["", "r0", "html", "r001", "php"]) assert.equal(listed(e, DEFAULT_ENDINGS), e === "r0", e);
+  assert.equal(sizeOf({ "content-range": "bytes 0-99/12345", "content-length": "100" }), 12345);
+  assert.equal(sizeOf({ "content-length": "100", "content-encoding": "gzip" }), 0);
+  assert.equal(itemKey("https://a.test/v?id=1&range=0-9"), itemKey("https://a.test/v?id=1&range=10-19"));
+  assert.notEqual(itemKey("https://a.test/v?id=1"), itemKey("https://a.test/v?id=2"));
+});

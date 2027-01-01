@@ -1,0 +1,156 @@
+/// What the user can change, and how secrets are kept.
+namespace dm
+
+const SEAL: str = "sealed:"
+
+@derive(std.Json, Copy, Eq, Show)
+pub enum ProxyMode { System, Direct, Http, Socks }
+
+@derive(std.Json, Copy, Eq, Show)
+pub enum Quality { Best, P1080, P720, Audio }
+
+@derive(std.Json, Eq, Show)
+pub struct Login { pub site: str, pub user: str, pub pass: str }
+
+@derive(std.Json, Eq, Show)
+pub struct Settings {
+    pub folder: str = ""
+    pub sort: bool = false
+    pub connections: u64 = 16
+    pub at_once: u64 = 3
+    /// Kilobytes per second for all downloads together; 0 means no limit.
+    pub limit_kb: u64 = 0
+    pub retries: u64 = 6
+    pub quality: Quality = .Best
+    pub unpack: bool = false
+    pub drop_archive: bool = false
+    pub proxy: ProxyMode = .System
+    pub proxy_host: str = ""
+    pub proxy_port: u64 = 0
+    pub proxy_user: str = ""
+    pub proxy_pass: str = ""
+    pub logins: Vec<Login> = []
+}
+
+pub fn Settings.parse(text: str) -> Settings {
+    let s = std.json.decode<Settings>(text) ?? Settings {}
+    s.connections = std.num.clamp(s.connections, 1, 32)
+    s.at_once = std.num.clamp(s.at_once, 1, MOST_AT_ONCE)
+    s.retries = std.num.clamp(s.retries, 1, 50)
+    s
+}
+
+/// Encrypts text so only this Windows user can read it. Returns "" if Windows refuses.
+pub fn seal(text: str) -> str needs { Native } {
+    if text.is_empty() { return "" }
+    let out: Vec<u8> = Vec.filled(text.len() + 1024, 0)
+    let cap = out.len().to_u32()
+    let n = Native.seal(std.bytes.of_str(text), text.len().to_u32(), mut out, cap, 0).to_u64()
+    if n == 0 { return "" }
+    let hex = std.bytes.Bytes.new()
+    hex.push_str(SEAL)
+    for i in 0..n {
+        hex.push_byte(std.enc.hex_digit_lower((out[i] >> 4).to_u64()))
+        hex.push_byte(std.enc.hex_digit_lower((out[i] & 15).to_u64()))
+    }
+    hex.to_str() ?? ""
+}
+
+/// Undoes `seal`. Text that was never sealed comes back unchanged.
+pub fn unseal(text: str) -> str needs { Native } {
+    if !text.starts_with(SEAL) { return text.clone() }
+    let raw = std.enc.hex_decode_vec(text[SEAL.len()..text.len()].clone()) catch { _ => return "" }
+    let out: Vec<u8> = Vec.filled(raw.len() + 16, 0)
+    let cap = out.len().to_u32()
+    let n = Native.seal(raw, raw.len().to_u32(), mut out, cap, 1).to_u64()
+    let s: Option<str> = try std.text.from_utf8(out[0..n].to_vec())
+    s ?? ""
+}
+
+fn settings_file() -> str needs { std.sys.Env } { std.path.join(app_dir(), "settings.json") }
+
+pub fn load_settings() -> Settings needs { Native, std.sys.Fs, std.sys.Env } {
+    let s = Settings.parse(std.sys.Fs.read_text(settings_file()) ?? "{}")
+    s.proxy_pass = unseal(s.proxy_pass)
+    for i in 0..s.logins.len() { s.logins[i].pass = unseal(s.logins[i].pass) }
+    if s.folder.is_empty() { s.folder = download_dir() }
+    s
+}
+
+pub fn save_settings(s: Settings) -> bool needs { Native, std.sys.Fs, std.sys.Env } {
+    let kept = s.clone()
+    kept.proxy_pass = seal(s.proxy_pass)
+    for i in 0..kept.logins.len() { kept.logins[i].pass = seal(s.logins[i].pass) }
+    std.sys.Fs.write_atomic(settings_file(), std.bytes.of_str(std.json.encode(kept))) catch { _ => return false }
+    true
+}
+
+/// The saved login for an address: the site itself or any part of it.
+pub fn Settings.login_for(s: Settings, url: str) -> Option<Login> {
+    let u: Option<Url> = try Url.parse(url)
+    let .Some(at) = u else { return .None }
+    let host = std.text.ascii_lower_str(at.host)
+    for l in s.logins { if host == l.site || host.ends_with(".${l.site}") { return .Some(l.clone()) } }
+    .None
+}
+
+/// The browser's headers, plus the saved login when the browser sent none.
+pub fn Settings.headers_for(s: Settings, url: str, headers: [str]) -> Vec<str> {
+    let out = headers.to_vec()
+    for h in headers { if std.text.ascii_lower_str(h).starts_with("authorization:") { return out } }
+    if s.login_for(url) is .Some(l) {
+        let pair = "${l.user}:${l.pass}"
+        let code: Vec<u8> = Vec.filled(std.enc.base64_encoded_len(pair.len(), .Standard), 0)
+        let _ = std.enc.base64_encode_into(std.bytes.of_str(pair), .Standard, mut code)
+        let text: Option<str> = try std.text.from_utf8(code)
+        out.push("Authorization: Basic ${text ?? ""}")
+    }
+    out
+}
+
+/// Opens the network the way the user chose. A broken proxy is an error, never a direct connection.
+pub fn open_session(s: Settings) -> u64 needs { WinHttp, Native } fails { NetError } {
+    let agent = std.sys.utf8_to_utf16_nul(AGENT)
+    let h: u64 = match s.proxy {
+        .System => WinHttp.open(agent, 4, 0, 0, 0)
+        .Direct => WinHttp.open(agent, 1, 0, 0, 0)
+        .Http | .Socks => {
+            let mode: i32 = if s.proxy == .Http { 1 } else { 2 }
+            let port = Native.relay(mode, c_text(s.proxy_host), s.proxy_port.to_u32(), c_text(s.proxy_user), c_text(s.proxy_pass))
+            if port == 0 { fail .Offline { step: "the proxy settings are not valid" } }
+            WinHttp.open_named(agent, 3, std.sys.utf8_to_utf16_nul("127.0.0.1:$port"), 0, 0)
+        }
+    }
+    if h == 0 { fail .Offline { step: "starting" } }
+    let _ = WinHttp.set_timeouts(h, 15_000, 15_000, 30_000, 30_000)
+    h
+}
+
+fn c_text(s: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..s.len() { out.push(s.byte(i)) }
+    out.push(0)
+    out
+}
+
+const KINDS: [(str, str); 6] = [
+    ("Videos", " mp4 mkv webm avi mov flv m4v wmv 3gp mpg mpeg ogv asf rmvb ts "),
+    ("Music", " mp3 m4a aac ogg oga opus flac wav wma mka aif aiff "),
+    ("Archives", " zip rar 7z tar gz bz2 xz zst tgz tbz2 txz iso img cab lzh arj "),
+    ("Programs", " exe msi msix apk appx jar deb rpm dmg pkg msu "),
+    ("Documents", " pdf epub doc docx xls xlsx ppt pptx txt odt rtf csv "),
+    ("Pictures", " jpg jpeg png gif webp tif tiff bmp svg psd "),
+]
+
+/// The ending of a file name in lower case, without its dot.
+pub fn ending(name: str) -> str {
+    let dot = name.len()
+    for i in 1..name.len() { if name.byte(i) == '.' { dot = i + 1 } }
+    std.text.ascii_lower_str(name[dot..name.len()].clone())
+}
+
+pub fn kind_folder(name: str) -> str {
+    let e = ending(name)
+    for k in KINDS { if !e.is_empty() && k.1.contains(" $e ") { return k.0.clone() } }
+    "Other"
+}

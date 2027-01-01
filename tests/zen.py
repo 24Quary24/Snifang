@@ -1,0 +1,291 @@
+"""Runs the extension in a real, hidden Zen with a throwaway profile, against a local site.
+
+Usage: python -I tests/zen.py build/snifang.exe [dist/snifang.xpi]
+Needs ffmpeg and yt-dlp. Adds the app's own browser entry to the registry for the test if it is missing.
+"""
+import hashlib
+import http.server
+import json
+import os
+import pathlib
+import random
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import winreg
+
+# Test windows must not pop up on the desktop of whoever runs this.
+HIDDEN = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=subprocess.SW_HIDE)
+KEY = r"Software\Mozilla\NativeMessagingHosts\app.snifang.bridge"
+ID = "snifang@snifang.app"
+REPORT = random.Random(3).randbytes(3_000_000)
+HITS = []
+FILES = {}
+PAGE = b"""<!doctype html><title>Night Drive</title><body>
+<a id=file href=/get/report.zip>file</a> <a id=named download=notes.txt href=/get/notes.txt>named</a>
+<a id=once href=/once/ticket.zip>once</a> <a id=human href=/wall/locked.zip>wall</a>
+<img src=/logo.png><img src=/cover.png><video id=v muted src=/clip.dat></video>
+<script>document.cookie = "pass=ok; path=/";
+fetch("/data/list.txt").then(r => r.text()); fetch("/api/track?id=7"); fetch("/style.json");
+fetch("/hls/seg0.png");</script>"""
+
+
+class Site(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *a):
+        pass
+
+    def reply(self, code, kind, body, **extra):
+        self.send_response(code)
+        for k, v in {"Content-Type": kind, "Content-Length": str(len(body)), **extra}.items():
+            self.send_header(k.replace("_", "-"), v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        agent = "Snifang" if self.headers.get("Accept-Encoding") == "identity" else "browser"
+        HITS.append((path, agent, self.headers.get("Cookie"), self.headers.get("Referer")))
+        if path == "/":
+            return self.reply(200, "text/html", PAGE)
+        if path.startswith("/get/"):
+            if "pass=ok" not in (self.headers.get("Cookie") or "") or not self.headers.get("Referer"):
+                return self.reply(403, "text/plain", b"no")
+            return self.reply(200, "application/octet-stream", REPORT, Content_Disposition="attachment")
+        if path.startswith("/once/"):
+            if sum(h[0] == path for h in HITS) > 1:
+                return self.reply(403, "text/plain", b"used")
+            return self.reply(200, "application/zip", REPORT)
+        if path.startswith("/wall/"):
+            if "Mozilla" in self.headers.get("User-Agent", "") and agent == "browser":
+                return self.reply(200, "application/zip", REPORT)
+            return self.reply(200, "text/html", b"<h1>Are you human?</h1>")
+        if path in FILES:
+            return self.reply(200, *FILES[path])
+        self.reply(404, "text/plain", b"")
+
+
+class Zen:
+    """Just enough of Firefox's remote control protocol."""
+
+    def __init__(self, port):
+        for _ in range(200):
+            try:
+                self.s = socket.create_connection(("127.0.0.1", port))
+                break
+            except OSError:
+                time.sleep(0.1)
+        self.f = self.s.makefile("rb")
+        self.n = 0
+        self.read()
+
+    def read(self):
+        size = b""
+        while (c := self.f.read(1)) != b":":
+            assert c, "Zen closed the connection"
+            size += c
+        return json.loads(self.f.read(int(size)))
+
+    def do(self, name, **args):
+        self.n += 1
+        raw = json.dumps([0, self.n, name, args]).encode()
+        self.s.sendall(str(len(raw)).encode() + b":" + raw)
+        _, _, error, result = self.read()
+        assert not error, f"{name}: {error and error['message']}"
+        return result
+
+    def js(self, code, *args):
+        return self.do("WebDriver:ExecuteScript", script=code, args=list(args), sandbox="default")["value"]
+
+    def chrome(self, code):
+        self.do("Marionette:SetContext", value="chrome")
+        try:
+            return self.do("WebDriver:ExecuteScript", script=code, args=[])["value"]
+        finally:
+            self.do("Marionette:SetContext", value="content")
+
+
+def make_media(folder):
+    run = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=25:d=6", "-f", "lavfi", "-i", "sine=d=6"]
+    subprocess.run([*run, "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-movflags", "faststart", "clip.mp4"], cwd=folder, check=True)
+    subprocess.run([*run[:3], "-i", "clip.mp4", "-c", "copy", "-f", "hls", "-hls_time", "2", "-hls_segment_filename", "seg%d.ts", "list.m3u8"], cwd=folder, check=True)
+    subprocess.run([*run[:3], "-f", "lavfi", "-i", "sine=d=12", "-b:a", "128k", "track.mp3"], cwd=folder, check=True)
+    subprocess.run([*run[:3], "-f", "lavfi", "-i", "color=red:s=8x8:d=1", "-frames:v", "1", "logo.png"], cwd=folder, check=True)
+    logo = (folder / "logo.png").read_bytes()
+    text = (folder / "list.m3u8").read_text()
+    FILES["/data/list.txt"] = ("text/plain", re.sub(r"seg(\d+)\.ts", r"/hls/seg\1.png", text).encode())
+    FILES["/cover.png"] = ("image/png", re.sub(r"seg(\d+)\.ts", r"/hls2/seg\1.jpg", text).encode())
+    for f in folder.glob("seg*.ts"):
+        FILES[f"/hls/{f.stem}.png"] = ("image/png", f.read_bytes())
+        # The nastier trick: a real picture glued in front of the video.
+        FILES[f"/hls2/{f.stem}.jpg"] = ("image/jpeg", logo + f.read_bytes())
+    FILES["/clip.dat"] = ("application/octet-stream", (folder / "clip.mp4").read_bytes())
+    FILES["/api/track"] = ("application/octet-stream", (folder / "track.mp3").read_bytes())
+    FILES["/logo.png"] = ("image/png", logo)
+    FILES["/style.json"] = ("application/json", b"{}")
+
+
+def wait_for(check, what, seconds=25):
+    end = time.time() + seconds
+    while time.time() < end:
+        if got := check():
+            return got
+        time.sleep(0.15)
+    raise AssertionError(f"timed out: {what}; site saw {[h[:2] for h in HITS[-5:]]}")
+
+
+def main():
+    exe = pathlib.Path(sys.argv[1]).resolve()
+    # The packed extension is installed for good, the folder only until Zen closes.
+    addon = pathlib.Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else pathlib.Path(__file__).resolve().parent.parent / "extension"
+    zen_exe = r"C:\Program Files\Zen Browser\zen.exe"
+    root = pathlib.Path(tempfile.mkdtemp(prefix="snif-zen-"))
+    home, profile, media, saved = (root / n for n in ("home", "profile", "media", "browser"))
+    for d in (home / "Snifang", profile, media, saved):
+        d.mkdir(parents=True)
+    make_media(media)
+    site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    site.daemon_threads = True
+    site.handle_error = lambda *a: None
+    threading.Thread(target=site.serve_forever, daemon=True).start()
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    prefs = {
+        "marionette.port": port, "xpinstall.signatures.required": False, "browser.download.folderList": 2, "browser.download.dir": str(saved),
+        "browser.download.useDownloadDir": True, "browser.shell.checkDefaultBrowser": False, "media.autoplay.default": 0,
+        "zen.welcome-screen.seen": True, "app.update.enabled": False, "datareporting.policy.dataSubmissionEnabled": False,
+        "toolkit.telemetry.enabled": False, "browser.safebrowsing.downloads.enabled": False, "extensions.update.enabled": False,
+    }
+    (profile / "user.js").write_text("".join(f"user_pref({json.dumps(k)}, {json.dumps(v)});\n" for k, v in prefs.items()))
+    host = home / "host.json"
+    host.write_text(json.dumps({"name": "app.snifang.bridge", "description": "Snifang", "path": str(exe), "type": "stdio", "allowed_extensions": [ID]}))
+    try:
+        before = winreg.QueryValue(winreg.HKEY_CURRENT_USER, KEY)
+    except OSError:
+        before = None
+    env = {**os.environ, "LOCALAPPDATA": str(home), "MOZ_REMOTE_ALLOW_SYSTEM_ACCESS": "1"}
+    (home / "Snifang" / "settings.json").write_text(json.dumps({"folder": str(home / "got").replace("\\", "/")}))
+    got = home / "got"
+    window = zen = None
+    bad = 0
+    try:
+        winreg.SetValue(winreg.HKEY_CURRENT_USER, KEY, winreg.REG_SZ, str(host))
+        window = subprocess.Popen([exe], env=env, startupinfo=HIDDEN)
+        zen = subprocess.Popen([zen_exe, "--headless", "--no-remote", "--marionette", "--profile", str(profile)],
+                               env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        z = Zen(port)
+        z.do("WebDriver:NewSession", capabilities={"alwaysMatch": {"pageLoadStrategy": "normal"}})
+        z.do("Addon:Install", path=str(addon), temporary=addon.is_dir())
+        uuid = z.chrome(f"return WebExtensionPolicy.getByID('{ID}').mozExtensionHostname")
+        time.sleep(1)
+        # Zen starts on an empty tab that it hides from extensions, so use a normal one.
+        page = z.do("WebDriver:NewWindow", type="tab")["handle"]
+        z.do("WebDriver:SwitchToWindow", handle=page)
+        z.do("WebDriver:Navigate", url=f"http://127.0.0.1:{site.server_port}/")
+        popup = z.do("WebDriver:NewWindow", type="tab")["handle"]
+        tab = 0
+
+        def found():
+            z.do("WebDriver:SwitchToWindow", handle=popup)
+            z.do("WebDriver:Navigate", url=f"moz-extension://{uuid}/popup.html?tab={tab}")
+            time.sleep(0.3)
+            return z.js("return [...document.querySelectorAll('li')].map(l => [l.querySelector('.name').title, l.querySelector('.detail').textContent])")
+
+        def check(name, test):
+            nonlocal bad
+            try:
+                test()
+                print("PASS", name, flush=True)
+            except Exception as e:
+                bad += 1
+                print(f"FAIL {name}: {type(e).__name__}: {e}", flush=True)
+
+        def look():
+            # Tabs are numbered from 1; the page is whichever one has finds.
+            nonlocal tab
+            tab = tab % 5 + 1
+            if len(found()) < 4:
+                return False
+            return True
+
+        def sniffing():
+            wait_for(look, "four finds", 15)
+            items = {u.split("/", 3)[3]: d for u, d in found()}
+            want = {"data/list.txt": "Video stream", "cover.png": "Video stream", "clip.dat": "video", "api/track?id=7": "audio"}
+            assert items.keys() == want.keys() and all(items[k].startswith(want[k]) for k in want), items
+
+        def stream(path):
+            found()
+            old = set(got.glob("*.mp4"))
+            z.js("const l = [...document.querySelectorAll('li')].find(l => l.querySelector('.name').title.endsWith(arguments[0])); l.querySelector('button').click()", path)
+            f = wait_for(lambda: set(got.glob("*.mp4")) - old, "video file").pop()
+
+            def plays():
+                # The file shows up before glued-in pictures are taken out of it.
+                out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type", "-of", "csv=p=0", f], capture_output=True, text=True).stdout.split()
+                return sorted(out[:2]) == ["audio", "video"] and 5 < float(out[2]) < 7.5
+
+            wait_for(plays, "video with sound", 10)
+
+        def click(link):
+            z.do("WebDriver:SwitchToWindow", handle=page)
+            z.js("document.getElementById(arguments[0]).click()", link)
+
+        def same(f):
+            return f.exists() and hashlib.sha256(f.read_bytes()).digest() == hashlib.sha256(REPORT).digest()
+
+        def taken(link, name):
+            click(link)
+            wait_for(lambda: same(got / name), f"{name} in the app")
+            time.sleep(0.5)
+            assert not list(saved.iterdir()), f"the browser saved it too: {list(saved.iterdir())}"
+
+        def left(link, name):
+            click(link)
+            wait_for(lambda: same(saved / name), f"{name} in the browser")
+            assert not (got / name).exists()
+            for _ in range(20):
+                try:
+                    (saved / name).unlink()
+                    break
+                except PermissionError:
+                    time.sleep(0.2)
+
+        check("finds disguised streams, video and audio, and nothing else", sniffing)
+        check("downloads a playlist disguised as .txt", lambda: stream("list.txt"))
+        check("downloads a playlist disguised as .png with pictures glued to its pieces", lambda: stream("cover.png"))
+        check("takes over a file that needs cookies and referrer", lambda: taken("file", "report.zip"))
+        check("takes over a link with a download attribute", lambda: taken("named", "notes.txt"))
+        check("leaves a link that works once to the browser", lambda: left("once", "ticket.zip"))
+        check("leaves a file behind a human check to the browser", lambda: left("human", "locked.zip"))
+        print("all passed" if not bad else f"{bad} failed; files in {root}")
+        try:
+            z.do("Marionette:Quit", flags=["eForceQuit"])
+        except (AssertionError, OSError):
+            pass
+    finally:
+        if before is None:
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, KEY)
+        else:
+            winreg.SetValue(winreg.HKEY_CURRENT_USER, KEY, winreg.REG_SZ, before)
+        for p in (zen, window):
+            if p and p.poll() is None:
+                try:
+                    p.wait(5 if p is zen else 0)
+                except subprocess.TimeoutExpired:
+                    subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)
+                    p.wait()
+    if not bad:
+        shutil.rmtree(root, ignore_errors=True)
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,312 @@
+/// The Snifang window.
+namespace dm
+
+pub enum Msg {
+    Tick
+    Link(ui.FieldChange)
+    Add(bool)
+    Pause(u64)
+    Resume(u64)
+    Remove(u64)
+    Show(u64)
+    Connect
+    Unpack(u64)
+    ClearDone
+    Settings
+    Back
+    Save
+    Browse
+    Typed(Box1, ui.FieldChange)
+    Flipped(Flip)
+    Picked(Pick, u64)
+    AddLogin
+    DropLogin(u64)
+}
+
+pub struct Shown { pub job: Job, pub speed: u64 }
+
+pub struct Screen {
+    pub rows: Vec<Shown> = []
+    pub link: ui.TextField = ui.TextField {}
+    pub note: str = ""
+    pub form: Form = Form {}
+    pub editing: bool = false
+}
+
+fn status_line(r: Shown) -> str {
+    let j = r.job
+    let got = size_text(j.received)
+    let of = if j.total > 0 { "$got of ${size_text(j.total)}" } else { got }
+    match j.state {
+        .Queued => "Waiting"
+        .Active => if !j.stage.is_empty() { "${j.stage}…" } else if r.speed > 0 { "$of  ·  ${size_text(r.speed)}/s" } else { of }
+        .Paused => "Paused  ·  $of"
+        .Done => if j.received > 0 { "Finished  ·  $got" } else { "Finished" }
+        .Failed => "Failed: ${j.error}"
+    }
+}
+
+fn clip(s: str, most: u64) -> str {
+    if s.len() <= most { return s.clone() }
+    let cut = s.floor_char_boundary(most)
+    "${s[0..cut].clone()}…"
+}
+
+fn job_row(r: Shown, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let j = r.job
+    let card = v.style(ui.Style { bg: .Some(t.surface), radius: 10.0, border_w: 1.0, border: .Some(t.border), pad: ui.Insets.all(14.0) })
+    let strong = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD) })
+    let muted = v.style(ui.Style { color: .Some(t.muted) })
+    let small = ui.kit.ButtonStyle { size: .Sm }
+    let quiet = ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }
+    v.col("job${j.id}", ui.Box { gap: 8.0, style: card }) { mut v =>
+        v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.text("name", clip(j.name, 64), strong)
+            v.space()
+            match j.state {
+                .Active | .Queued => ui.kit.button(mut v, "pause", "Pause", small, .Dark, .Pause(j.id))
+                .Paused => ui.kit.button(mut v, "resume", "Resume", small, .Dark, .Resume(j.id))
+                .Failed => ui.kit.button(mut v, "retry", "Try again", small, .Dark, .Resume(j.id))
+                .Done => ui.kit.button(mut v, "show", "Show in folder", small, .Dark, .Show(j.id))
+            }
+            if j.state == .Done && can_unpack(j.path) { ui.kit.button(mut v, "unpack", "Unpack", small, .Dark, .Unpack(j.id)) }
+            ui.kit.button(mut v, "remove", "Remove", quiet, .Dark, .Remove(j.id))
+        }
+        if j.state == .Active || j.state == .Paused {
+            let part = if j.total > 0 { (j.received.to_f64() / j.total.to_f64()).to_f32() } else { 0.0 }
+            ui.kit.progress_bar(mut v, "bar", part, 0.0, .Dark)
+        }
+        v.text("status", clip(status_line(r), 110), muted)
+    }
+}
+
+pub fn draw(s: Screen, mut v: ui.View<Msg>) {
+    if s.editing { draw_settings(s.form, mut v); return }
+    let t = ui.Theme.dark()
+    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(24.0) })
+    let title = v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) })
+    let muted = v.style(ui.Style { color: .Some(t.muted) })
+    let speed: u64 = 0
+    for r in s.rows { speed += r.speed }
+    v.col("root", ui.Box { h: .Fill, gap: 16.0, style: root }) { mut v =>
+        v.row("head", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+            v.text("title", "Snifang", title)
+            v.space()
+            if speed > 0 { v.text("speed", "${size_text(speed)}/s", muted) }
+            ui.kit.button(mut v, "clear", "Clear finished", ui.kit.ButtonStyle { kind: .Ghost }, .Dark, .ClearDone)
+            ui.kit.button(mut v, "connect", "Connect Zen", ui.kit.ButtonStyle { kind: .Ghost }, .Dark, .Connect)
+            ui.kit.button(mut v, "settings", "Settings", ui.kit.ButtonStyle { kind: .Ghost }, .Dark, .Settings)
+        }
+        ui.kit.field(mut v, "link", "Link to download", s.link, .Dark, { move c => Msg.Link(move c) })
+        v.row("actions", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            ui.kit.button(mut v, "add", "Download file", ui.kit.ButtonStyle { kind: .Primary }, .Dark, .Add(false))
+            ui.kit.button(mut v, "video", "Download video from page", ui.kit.ButtonStyle {}, .Dark, .Add(true))
+            v.space()
+            if !s.note.is_empty() { v.text("note", clip(s.note, 70), muted) }
+        }
+        if s.rows.is_empty() {
+            ui.kit.empty_state(mut v, "empty", "", "No downloads yet", "Paste a link above, or send one from the browser extension.", "", .Dark, .None)
+        } else {
+            v.scroll("list", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
+                for i in 0..s.rows.len() { job_row(s.rows[s.rows.len() - 1 - i], mut v) }
+            }
+        }
+    }
+}
+
+/// Downloads one job, then unpacks it when asked to.
+fn run_job(board: std.sync.Mutex<Board>, job: Job, s: Settings, tar: str) -> Result<str, str>
+    needs { WinHttp, Native, std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
+    let path = job.path.clone()
+    if !job.unpack_only {
+        std.sys.Fs.make_dir_all(job.folder) catch { _ => return .Err("could not create the folder ${job.folder}") }
+        let result: Result<str, str> = if job.media { run_media(board, job, s) } else {
+            let session = open_session(s) catch { e => return .Err(e.text()) }
+            defer { let _ = WinHttp.close(session) }
+            let req = Request {
+                url: job.url.clone(), folder: job.folder.clone(), headers: s.headers_for(job.url, job.headers)
+                connections: s.connections, retries: s.retries, sort: s.sort, id: job.id
+            }
+            let r = try download(session, board, req)
+            match r { .Ok(p) => .Ok(p.clone()), .Err(e) => .Err(e.text()) }
+        }
+        match result { .Ok(p) => path = p, .Err(why) => return .Err(why) }
+        if !s.unpack || !can_unpack(path) { return .Ok(path) }
+    }
+    board.with { mut b => if b.find(job.id) is .Some(i) { b.jobs[i].stage = "Unpacking"; b.jobs[i].part = "" } }
+    match unpack(board, job.id, path, tar) {
+        .Ok(folder) => {
+            if s.drop_archive { std.sys.Fs.remove(path) ?? () }
+            .Ok(folder)
+        }
+        // The download itself is fine, so the job must not start over.
+        .Err(why) => {
+            board.with { mut b => if b.find(job.id) is .Some(i) { b.jobs[i].path = path.clone(); b.jobs[i].unpack_only = true; b.jobs[i].stage = "" } }
+            .Err(why)
+        }
+    }
+}
+
+/// Runs queued downloads until the app closes.
+fn work(board: std.sync.Mutex<Board>, tar: str) needs { WinHttp, Native, std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
+    while !board.with({ b => b.quit }) {
+        let next = board.with { mut b => b.claim() }
+        let .Some(job) = next else {
+            std.tasks.sleep(std.time.millis(200)) ?? ()
+            continue
+        }
+        let s = board.with { b => b.settings.clone() }
+        match run_job(board, job, s, tar) {
+            .Ok(path) => board.with { mut b => b.finished(job.id, path) }
+            .Err(why) => board.with { mut b => b.failed(job.id, why) }
+        }
+        board.with { mut b => b.let_go(job.id) }
+    }
+}
+
+/// Removes what deleted jobs left behind, once their workers are done.
+fn empty_trash(board: std.sync.Mutex<Board>) needs { std.sys.Fs } {
+    let ready: Vec<str> = board.with { mut b =>
+        let now: Vec<str> = []
+        let later: Vec<Trash> = []
+        for t in b.trash {
+            if b.running.contains(t.id) { later.push(Trash { id: t.id, path: t.path.clone() }) } else { now.push(t.path.clone()) }
+        }
+        b.trash = move later
+        now
+    }
+    for p in ready { std.sys.Fs.remove_tree(p) ?? () }
+}
+
+fn save_if_changed(board: std.sync.Mutex<Board>, file: str) needs { Native, std.sys.Fs } {
+    let changed: Option<Vec<Job>> = board.with { mut b =>
+        if b.dirty { b.dirty = false; .Some(b.jobs.clone()) } else { .None }
+    }
+    let .Some(jobs) = changed else { return }
+    // Cookies are only written to disk encrypted.
+    for i in 0..jobs.len() {
+        if jobs[i].headers.len() > 0 { jobs[i].headers = [seal(lines(jobs[i].headers))] }
+    }
+    std.sys.Fs.write_atomic(file, std.bytes.of_str(std.json.encode(jobs))) catch { _ => board.with { mut b => b.dirty = true } }
+}
+
+fn lines(list: [str]) -> str {
+    let out = ""
+    for l in list { out.push(l); out.push("\n") }
+    out
+}
+
+fn load_board(file: str) -> Board needs { Native, std.sys.Fs, std.sys.Env } {
+    let b = Board.load(std.sys.Fs.read_text(file) ?? "[]")
+    for i in 0..b.jobs.len() {
+        let all: Vec<str> = []
+        for h in b.jobs[i].headers { for l in unseal(h).split("\n") { if !l.is_empty() { all.push(l.clone()) } } }
+        b.jobs[i].headers = move all
+    }
+    b.settings = load_settings()
+    b
+}
+
+/// Copies the shared list for drawing, and works out speeds from the last copy.
+fn refresh(mut s: Screen, board: std.sync.Mutex<Board>, elapsed_ms: u64) {
+    let jobs = board.with { b => b.jobs.clone() }
+    let rows: Vec<Shown> = []
+    for j in jobs {
+        let speed: u64 = 0
+        for old in s.rows {
+            if old.job.id == j.id && j.state == .Active && j.received >= old.job.received {
+                let now = (j.received - old.job.received) * 1000 / std.num.max(elapsed_ms, 1)
+                speed = (old.speed * 3 + now) / 4
+            }
+        }
+        rows.push(Shown { job: j.clone(), speed })
+    }
+    s.rows = move rows
+}
+
+pub fn run_window(exe: str) -> u8
+    needs { WinHttp, Native, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.tasks.Tasks, ui.WindowHost, ui.desktop.Host } {
+    let file = std.path.join(app_dir(), "downloads.json")
+    let board = std.sync.Mutex.new(load_board(file))
+    let tar = std.path.join(std.sys.Env.var("SystemRoot") ?? "C:/Windows", "System32/tar.exe")
+    scope {
+        let crew = fork { std.tasks.for_n_unordered(MOST_AT_ONCE, MOST_AT_ONCE, { _w => work(board, tar) }) }
+        let s = Screen {}
+        let last = std.time.Timer.start()
+        let r = ui.app.Runner.open<ui.app.Main, Msg>()
+        defer r.close()
+        while r.next(mut s,
+            { _s, mut sh =>
+                sh.window(ui.app.MAIN, "Snifang", 820.0, 600.0)
+                sh.every("tick", std.time.millis(250), .Tick)
+            },
+            { _id, s, mut v => draw(s, mut v) },
+            { mut s, move msg, mut _cmds =>
+                match move msg {
+                    .Tick => {
+                        let n = take_inbox(board)
+                        if n > 0 { s.note = "Added from the browser" }
+                        refresh(mut s, board, last.elapsed_ms())
+                        last = std.time.Timer.start()
+                        save_if_changed(board, file)
+                        empty_trash(board)
+                    }
+                    .Link(c) => { let _ = s.link.apply_change(c) }
+                    .Add(media) => {
+                        let url = s.link.value.trim().clone()
+                        let ok: Result<Url, NetError> = try Url.parse(url)
+                        if ok.is_ok() {
+                            board.with { mut b => let _ = b.add(url, b.settings.folder.clone(), [], media, "") }
+                            s.link.set("")
+                            s.note = ""
+                        } else { s.note = "Paste a link that starts with http:// or https://" }
+                    }
+                    .Pause(id) => board.with { mut b => b.pause(id) }
+                    .Resume(id) => board.with { mut b => b.resume(id) }
+                    .Remove(id) => board.with { mut b => b.remove(id) }
+                    .Show(id) => {
+                        for row in s.rows {
+                            if row.job.id == id { ui.desktop.reveal_file(row.job.path.replace("/", "\\")) catch { _ => s.note = "That file is no longer there" } }
+                        }
+                    }
+                    .Unpack(id) => board.with { mut b => b.ask_unpack(id) }
+                    .ClearDone => board.with { mut b => b.clear_done() }
+                    .Settings => { s.form = Form.of(board.with { b => b.settings.clone() }); s.editing = true }
+                    .Back => s.editing = false
+                    .Typed(which, c) => s.form.edit(which, c)
+                    .Flipped(which) => s.form.flip(which)
+                    .Picked(which, i) => s.form.pick(which, i)
+                    .AddLogin => s.form.add_login()
+                    .DropLogin(i) => s.form.drop_login(i)
+                    .Browse => {
+                        let asked = ui.desktop.open_files(ui.desktop.OpenFileOptions { title: .Some("Save downloads to"), can_choose_files: false, can_choose_directories: true }) catch { _ => .None }
+                        if asked is .Some(list) { if list.len() > 0 { s.form.folder.set(list[0]) } }
+                    }
+                    .Save => {
+                        match s.form.finish() {
+                            .Ok(new) => {
+                                if save_settings(new) {
+                                    board.with { mut b => b.settings = new.clone() }
+                                    s.editing = false
+                                    s.note = "Settings saved"
+                                } else { s.form.note = "Could not save the settings" }
+                            }
+                            .Err(why) => s.form.note = why
+                        }
+                    }
+                    .Connect => {
+                        s.note = if connect_browsers(exe) { "Zen connected. Now load the extension." } else { "Could not connect the browser" }
+                    }
+                }
+            },
+        ) {}
+        board.with { mut b => b.quit = true }
+        let _ = std.tasks.Task.join(move crew)
+    }
+    board.with { mut b => b.dirty = true }
+    save_if_changed(board, file)
+    empty_trash(board)
+    let _ = std.sync.Mutex.into_inner(move board)
+    0
+}

@@ -1,0 +1,57 @@
+/// Unpacks archives with the tar that comes with Windows, which also reads zip, 7z and rar.
+namespace dm
+
+pub fn can_unpack(name: str) -> bool {
+    let low = std.text.ascii_lower_str(name)
+    for e in [".zip", ".7z", ".rar", ".tar", ".tgz", ".tbz2", ".txz", ".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst"] {
+        if low.ends_with(e) { return true }
+    }
+    false
+}
+
+/// "photos.tar.gz" becomes "photos".
+pub fn stem_of(name: str) -> str {
+    let low = std.text.ascii_lower_str(name)
+    for i in 1..name.len() { if low[i..low.len()].starts_with(".tar.") { return name[0..i].clone() } }
+    let dot = name.len()
+    for i in 1..name.len() { if name.byte(i) == '.' { dot = i } }
+    name[0..dot].clone()
+}
+
+/// Unpacks into a new folder beside the archive and returns that folder.
+pub fn unpack(board: std.sync.Mutex<Board>, id: u64, archive: str, tar: str) -> Result<str, str>
+    needs { Native, std.sys.Fs, std.sys.Process } {
+    let parent = std.path.parent(archive) ?? "."
+    let stem = stem_of(std.path.file_name(archive) ?? "archive")
+    let folder = std.path.join(parent, stem)
+    let n: u64 = 1
+    while exists(folder) { folder = std.path.join(parent, "$stem ($n)"); n += 1 }
+    std.sys.Fs.make_dir_all(folder) catch { _ => return .Err("could not create the folder") }
+    let cmd = std.sys.command(tar)
+    // Without -P, tar refuses names that would land outside the folder.
+    for a in ["-xf", archive.replace("/", "\\"), "-C", folder.replace("/", "\\")] { std.sys.arg(mut cmd, a) }
+    let started = try std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Capture, own_group: true, reset_sigpipe: false })
+    let child = match move started {
+        .Ok(c) => move c
+        .Err(_) => { std.sys.Fs.remove_tree(folder) ?? (); return .Err("Windows' tar was not found") }
+    }
+    let exit: Option<std.sys.Exit> = .None
+    while exit.is_none() {
+        if board.with({ b => b.stopped(id) }) {
+            std.sys.IoChild.abort(move child)
+            std.sys.Fs.remove_tree(folder) ?? ()
+            return .Err("stopped")
+        }
+        exit = child.wait_within(300_000_000) catch { _ => break }
+    }
+    let _ = try std.sys.IoChild.close_exit(move child)
+    if exit != .Some(std.sys.Exit.Code { code: 0 }) {
+        std.sys.Fs.remove_tree(folder) ?? ()
+        return .Err("could not unpack: the archive is damaged, password protected or not supported")
+    }
+    // Windows should still check programs that came out of a downloaded archive.
+    for e in std.fs_ops.walk_dir(folder) ?? [] {
+        if !e.is_dir { let _ = Native.mark_downloaded(std.sys.utf8_to_utf16_nul("${e.path}:Zone.Identifier")) }
+    }
+    .Ok(folder)
+}

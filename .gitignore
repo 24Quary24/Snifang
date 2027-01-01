@@ -1,0 +1,11 @@
+/.blood/
+/spike/
+/spike-ui/
+/build/
+*.exe
+*.pdb
+
+.claude-flow/
+.swarm/
+dist/
+node_modules/

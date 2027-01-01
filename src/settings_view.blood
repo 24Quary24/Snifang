@@ -1,0 +1,225 @@
+/// The settings screen.
+namespace dm
+
+@derive(Copy, Eq)
+pub enum Box1 { Folder, Limit, Host, Port, User, Pass, Site, SiteUser, SitePass }
+
+@derive(Copy, Eq)
+pub enum Flip { Sort, Unpack, DropArchive }
+
+@derive(Copy, Eq)
+pub enum Pick { Connections, AtOnce, Retries, Quality, Proxy }
+
+const CONNECTIONS: [u64; 5] = [1, 4, 8, 16, 32]
+const AT_ONCE: [u64; 5] = [1, 2, 3, 5, 10]
+const RETRIES: [u64; 4] = [3, 6, 12, 50]
+
+/// The settings being edited. Nothing changes until they are saved.
+pub struct Form {
+    pub s: Settings = Settings {}
+    pub folder: ui.TextField = ui.TextField {}
+    pub limit: ui.TextField = ui.TextField {}
+    pub host: ui.TextField = ui.TextField {}
+    pub port: ui.TextField = ui.TextField {}
+    pub user: ui.TextField = ui.TextField {}
+    pub pass: ui.TextField = ui.TextField {}
+    pub site: ui.TextField = ui.TextField {}
+    pub site_user: ui.TextField = ui.TextField {}
+    pub site_pass: ui.TextField = ui.TextField {}
+    pub note: str = ""
+}
+
+pub fn Form.of(s: Settings) -> Form {
+    let f = Form { s: s.clone() }
+    f.folder.set(s.folder)
+    f.limit.set("${s.limit_kb}")
+    f.host.set(s.proxy_host)
+    f.port.set(if s.proxy_port == 0 { "" } else { "${s.proxy_port}" })
+    f.user.set(s.proxy_user)
+    f
+}
+
+pub fn Form.edit(mut f: Form, which: Box1, c: ui.FieldChange) {
+    match which {
+        .Folder => { let _ = f.folder.apply_change(c) }
+        .Limit => { let _ = f.limit.apply_change(c) }
+        .Host => { let _ = f.host.apply_change(c) }
+        .Port => { let _ = f.port.apply_change(c) }
+        .User => { let _ = f.user.apply_change(c) }
+        .Pass => { let _ = f.pass.apply_change(c) }
+        .Site => { let _ = f.site.apply_change(c) }
+        .SiteUser => { let _ = f.site_user.apply_change(c) }
+        .SitePass => { let _ = f.site_pass.apply_change(c) }
+    }
+}
+
+pub fn Form.flip(mut f: Form, which: Flip) {
+    match which {
+        .Sort => f.s.sort = !f.s.sort
+        .Unpack => f.s.unpack = !f.s.unpack
+        .DropArchive => f.s.drop_archive = !f.s.drop_archive
+    }
+}
+
+pub fn Form.pick(mut f: Form, which: Pick, i: u64) {
+    match which {
+        .Connections => f.s.connections = CONNECTIONS[i]
+        .AtOnce => f.s.at_once = AT_ONCE[i]
+        .Retries => f.s.retries = RETRIES[i]
+        .Quality => f.s.quality = match i { 0 => .Best, 1 => .P1080, 2 => .P720, _ => .Audio }
+        .Proxy => f.s.proxy = match i { 0 => .System, 1 => .Direct, 2 => .Http, _ => .Socks }
+    }
+}
+
+/// A site as people paste it, reduced to its host name.
+pub fn site_of(text: str) -> str {
+    let low = std.text.ascii_lower_str(text.trim())
+    for p in ["https://", "http://", "www."] { if low.starts_with(p) { low = low[p.len()..low.len()].clone() } }
+    let end = std.num.min(low.find("/") ?? low.len(), low.find(":") ?? low.len())
+    low[0..end].clone()
+}
+
+pub fn Form.add_login(mut f: Form) {
+    let site = site_of(f.site.value)
+    if !site.contains(".") || site.contains(" ") || f.site_user.value.is_empty() { f.note = "A login needs a site, such as example.com, and a user name"; return }
+    let keep: Vec<Login> = []
+    for l in f.s.logins { if l.site != site { keep.push(l.clone()) } }
+    keep.push(Login { site, user: f.site_user.value.clone(), pass: f.site_pass.value.clone() })
+    f.s.logins = move keep
+    f.site.set("")
+    f.site_user.set("")
+    f.site_pass.set("")
+    f.note = ""
+}
+
+pub fn Form.drop_login(mut f: Form, at: u64) {
+    let keep: Vec<Login> = []
+    for i in 0..f.s.logins.len() { if i != at { keep.push(f.s.logins[i].clone()) } }
+    f.s.logins = move keep
+}
+
+/// Checks the text boxes and returns finished settings, or what is wrong.
+pub fn Form.finish(f: Form) -> Result<Settings, str> {
+    let s = f.s.clone()
+    s.folder = f.folder.value.trim().replace("\\", "/")
+    if !std.path.is_abs_in(.Windows, s.folder) { return .Err("The download folder must be a full path, such as D:\\Downloads") }
+    let limit: Option<u64> = try std.num.parse_u64(f.limit.value.trim())
+    let .Some(kb) = limit else { return .Err("The speed limit must be a whole number; 0 means no limit") }
+    if kb > 100_000_000 { return .Err("That speed limit is too large") }
+    s.limit_kb = kb
+    s.proxy_host = f.host.value.trim().clone()
+    s.proxy_user = f.user.value.clone()
+    if !f.pass.value.is_empty() { s.proxy_pass = f.pass.value.clone() }
+    if s.proxy_user.is_empty() { s.proxy_pass = "" }
+    let port: Option<u64> = try std.num.parse_u64(f.port.value.trim())
+    s.proxy_port = port ?? 0
+    if s.proxy == .Http || s.proxy == .Socks {
+        if s.proxy_host.is_empty() || s.proxy_host.contains("/") || s.proxy_host.contains(" ") { return .Err("The proxy needs an address, such as 127.0.0.1") }
+        if s.proxy_port == 0 || s.proxy_port > 65535 { return .Err("The proxy needs a port from 1 to 65535") }
+    }
+    .Ok(s)
+}
+
+fn index_of(list: [u64], n: u64) -> u64 {
+    for i in 0..list.len() { if list[i] == n { return i } }
+    list.len()
+}
+
+fn names(list: [u64]) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in list { out.push("$n") }
+    out
+}
+
+fn choice(mut v: ui.View<Msg>, key: str, label: str, labels: [str], at: u64, which: Pick) {
+    v.row(key, ui.Box { gap: 12.0, align: .Center }) { mut v =>
+        v.text("label", label, v.style(ui.Style {}))
+        v.space()
+        ui.kit.segments(mut v, "pick", labels, at, 380.0, .Dark, { i => Msg.Picked(which, i) })
+    }
+}
+
+fn flip(mut v: ui.View<Msg>, key: str, label: str, on: bool, which: Flip) {
+    v.col(key, ui.Box { w: .Fill }) { mut v => ui.kit.switch(mut v, "switch", label, on, .Flipped(which), .Dark) }
+}
+
+/// A text box with its label above, so the label stays when the box is filled.
+fn box(mut v: ui.View<Msg>, key: str, label: str, f: ui.TextField, which: Box1) {
+    let small = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(ui.Theme.dark().muted) })
+    v.col(key, ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+        v.text("label", label, small)
+        ui.kit.field(mut v, "field", "", f, .Dark, { move c => Msg.Typed(which, move c) })
+    }
+}
+
+pub fn draw_settings(f: Form, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(24.0) })
+    let title = v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) })
+    let part = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD) })
+    let muted = v.style(ui.Style { color: .Some(t.muted) })
+    let card = v.style(ui.Style { bg: .Some(t.surface), radius: 10.0, border_w: 1.0, border: .Some(t.border), pad: ui.Insets.all(16.0) })
+    let s = f.s
+    v.col("settings", ui.Box { h: .Fill, gap: 14.0, style: root }) { mut v =>
+        v.row("head", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+            v.text("title", "Settings", title)
+            v.space()
+            ui.kit.button(mut v, "back", "Cancel", ui.kit.ButtonStyle { kind: .Ghost }, .Dark, .Back)
+            ui.kit.button(mut v, "save", "Save", ui.kit.ButtonStyle { kind: .Primary }, .Dark, .Save)
+        }
+        if !f.note.is_empty() { v.text("note", f.note, muted) }
+        v.scroll("parts", ui.Box { h: .Fill, gap: 14.0 }) { mut v =>
+            v.col("files", ui.Box { gap: 12.0, style: card }) { mut v =>
+                v.text("t", "Saving files", part)
+                v.row("where", ui.Box { gap: 8.0, align: .End }) { mut v =>
+                    box(mut v, "folder", "Save to", f.folder, .Folder)
+                    ui.kit.button(mut v, "browse", "Browse", ui.kit.ButtonStyle {}, .Dark, .Browse)
+                }
+                flip(mut v, "sort", "Sort into Videos, Music, Archives and so on", s.sort, .Sort)
+                flip(mut v, "unpack", "Unpack archives when they finish", s.unpack, .Unpack)
+                flip(mut v, "drop", "Delete the archive after unpacking", s.drop_archive, .DropArchive)
+            }
+            v.col("speed", ui.Box { gap: 12.0, style: card }) { mut v =>
+                v.text("t", "Downloading", part)
+                choice(mut v, "conns", "Connections per file", names(CONNECTIONS), index_of(CONNECTIONS, s.connections), .Connections)
+                choice(mut v, "once", "Downloads at the same time", names(AT_ONCE), index_of(AT_ONCE, s.at_once), .AtOnce)
+                choice(mut v, "tries", "Tries before giving up", names(RETRIES), index_of(RETRIES, s.retries), .Retries)
+                let q: u64 = match s.quality { .Best => 0, .P1080 => 1, .P720 => 2, .Audio => 3 }
+                choice(mut v, "quality", "Video quality", ["Best", "1080p", "720p", "Audio only"], q, .Quality)
+                box(mut v, "limit", "Speed limit in KB per second (0 = none)", f.limit, .Limit)
+            }
+            v.col("proxy", ui.Box { gap: 12.0, style: card }) { mut v =>
+                v.text("t", "Proxy", part)
+                let p: u64 = match s.proxy { .System => 0, .Direct => 1, .Http => 2, .Socks => 3 }
+                choice(mut v, "mode", "Connect through", ["Windows", "None", "HTTP", "SOCKS5"], p, .Proxy)
+                if p >= 2 {
+                    v.row("where", ui.Box { gap: 8.0 }) { mut v =>
+                        box(mut v, "host", "Address", f.host, .Host)
+                        box(mut v, "port", "Port", f.port, .Port)
+                    }
+                    v.row("who", ui.Box { gap: 8.0 }) { mut v =>
+                        box(mut v, "user", "User (optional)", f.user, .User)
+                        box(mut v, "pass", if s.proxy_pass.is_empty() { "Password" } else { "Password (saved; type to change)" }, f.pass, .Pass)
+                    }
+                }
+            }
+            v.col("logins", ui.Box { gap: 12.0, style: card }) { mut v =>
+                v.text("t", "Site logins", part)
+                v.text("why", "For sites that ask for a name and password. Sites you use in Zen already work.", muted)
+                for i in 0..s.logins.len() {
+                    v.row("login$i", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                        v.text("site", clip("${s.logins[i].site}  ·  ${s.logins[i].user}", 70), v.style(ui.Style {}))
+                        v.space()
+                        ui.kit.button(mut v, "drop", "Remove", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, .Dark, .DropLogin(i))
+                    }
+                }
+                v.row("new", ui.Box { gap: 8.0, align: .End }) { mut v =>
+                    box(mut v, "site", "Site", f.site, .Site)
+                    box(mut v, "user", "User", f.site_user, .SiteUser)
+                    box(mut v, "pass", "Password", f.site_pass, .SitePass)
+                    ui.kit.button(mut v, "add", "Add", ui.kit.ButtonStyle {}, .Dark, .AddLogin)
+                }
+            }
+        }
+    }
+}

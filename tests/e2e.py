@@ -1,0 +1,427 @@
+"""End-to-end tests: runs the built program against a deliberately hostile local server.
+
+Usage: python -I tests/e2e.py build/dm.exe
+"""
+import base64
+import concurrent.futures
+import contextlib
+import hashlib
+import http.server
+import json
+import os
+import pathlib
+import random
+import re
+import select
+import shutil
+import socket
+import socketserver
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import zipfile
+import io
+
+# Test windows must not pop up on the desktop of whoever runs this.
+HIDDEN = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=subprocess.SW_HIDE)
+DATA = random.Random(7).randbytes(24 * 1024 * 1024 + 123)
+LOCK = threading.Lock()
+HITS = {}
+SEEN = {}
+AGENTS = {}
+SENT = {}
+BUSY = {}
+
+
+def hit(path):
+    with LOCK:
+        HITS[path] = HITS.get(path, 0) + 1
+        return HITS[path]
+
+
+ZIP = io.BytesIO()
+with zipfile.ZipFile(ZIP, "w") as z:
+    z.writestr("inner/tool.exe", b"MZ hello")
+ZIP = ZIP.getvalue()
+PROXIED = []
+
+
+class Proxy(socketserver.StreamRequestHandler):
+    """Speaks SOCKS5 and HTTP on one port. Both need the login me / p:w'1."""
+
+    def handle(self):
+        first = self.rfile.read(1)
+        if first == b"\x05":
+            assert 2 in self.rfile.read(self.rfile.read(1)[0])
+            self.wfile.write(b"\x05\x02")
+            self.rfile.read(1)
+            user = self.rfile.read(self.rfile.read(1)[0])
+            word = self.rfile.read(self.rfile.read(1)[0])
+            good = (user, word) == (b"me", b"p:w'1")
+            self.wfile.write(b"\x01" + (b"\0" if good else b"\1"))
+            if not good:
+                return
+            kind = self.rfile.read(4)[3]
+            host = socket.inet_ntoa(self.rfile.read(4)) if kind == 1 else self.rfile.read(self.rfile.read(1)[0]).decode()
+            port = int.from_bytes(self.rfile.read(2), "big")
+            assert host == "files.invalid"
+            up = socket.create_connection(("127.0.0.1", port))
+            self.wfile.write(b"\x05\0\0\x01" + bytes(6))
+            PROXIED.append("socks")
+        else:
+            head = first
+            while not head.endswith(b"\r\n\r\n"):
+                head += self.rfile.readline()
+            want = b"Proxy-Authorization: Basic " + base64.b64encode(b"me:p:w'1")
+            if want not in head:
+                self.wfile.write(b"HTTP/1.1 407 No\r\nContent-Length: 0\r\n\r\n")
+                return
+            host, port = re.match(rb"GET http://([^:/]+):(\d+)/", head).groups()
+            assert host == b"files.invalid"
+            up = socket.create_connection(("127.0.0.1", int(port)))
+            up.sendall(re.sub(rb"^GET http://[^/]+", b"GET ", head))
+            PROXIED.append("http")
+        with up, contextlib.suppress(OSError):
+            while True:
+                for s in select.select([self.connection, up], [], [])[0]:
+                    data = s.recv(65536)
+                    if not data:
+                        return
+                    (up if s is self.connection else self.connection).sendall(data)
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args):
+        pass
+
+    def reply(self, code, headers, body=b""):
+        self.send_response(code)
+        for k, v in headers.items():
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        path = self.path
+        n = hit(path)
+        with LOCK:
+            SEEN.setdefault(path, []).append(dict(self.headers))
+            AGENTS.setdefault(path, []).append(self.headers.get_all("User-Agent"))
+        if path.startswith("/redirect"):
+            # A different host name, so this counts as leaving the site.
+            return self.reply(302, {"Location": f"http://localhost:{self.server.server_port}/landed.bin"})
+        if path.startswith("/loop"):
+            return self.reply(302, {"Location": path})
+        if path.startswith("/page"):
+            return self.reply(200, {"Content-Type": "text/html; charset=utf-8"}, b"<h1>Are you human?</h1>")
+        if path.startswith("/login"):
+            if self.headers.get("Authorization") != "Basic " + base64.b64encode(b"jo:pw").decode():
+                return self.reply(401, {}, b"no")
+        if path.startswith("/tools.zip"):
+            return self.reply(200, {"Content-Type": "application/zip"}, ZIP)
+        if path.startswith("/missing"):
+            return self.reply(404, {}, b"no")
+        if path.startswith("/empty"):
+            return self.reply(200, {"ETag": '"e"'})
+        # A link that works once, and a host that allows one connection at a time.
+        if path.startswith("/once") and n > 1:
+            return self.reply(403, {}, b"used")
+        if path.startswith("/strict"):
+            with LOCK:
+                BUSY[path] = BUSY.get(path, 0) + 1
+                crowded = BUSY[path] > 1
+            try:
+                return self.reply(429, {}, b"one at a time") if crowded else self.file(path, n)
+            finally:
+                with LOCK:
+                    BUSY[path] -= 1
+        if path.startswith("/busy") and n % 3 == 2:
+            return self.reply(503, {"Retry-After": "1"}, b"busy")
+
+        self.file(path, n)
+
+    def file(self, path, n):
+        etag = '"v1"'
+        if path.startswith("/changes") and self.server.changed:
+            etag = '"v2"'
+        body = DATA if etag == '"v1"' else DATA[::-1]
+        headers = {"ETag": etag}
+        if path.startswith("/named"):
+            headers["Content-Disposition"] = 'attachment; filename="..\\\\..\\\\evil name.bin"'
+        rng = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
+        if_range = self.headers.get("If-Range")
+        if path.startswith("/norange") or not rng or (if_range and if_range != etag):
+            part, code = body, 200
+        else:
+            lo, hi = int(rng[1]), min(int(rng[2] or len(body)), len(body) - 1)
+            part, code = body[lo:hi + 1], 206
+            size = "*" if path.startswith("/nosize") else len(body)
+            headers["Content-Range"] = f"bytes {lo}-{hi}/{size}"
+        self.send_response(code)
+        for k, v in headers.items():
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(part)))
+        self.end_headers()
+        # Half the chunk requests die in the middle.
+        if path.startswith("/drops") and len(part) > 1 and n % 2 == 0:
+            self.wfile.write(part[: len(part) // 2])
+            self.wfile.flush()
+            self.close_connection = True
+            return
+        slow = path.startswith(("/slow", "/changes", "/strict"))
+        for i in range(0, len(part), 65536):
+            self.wfile.write(part[i:i + 65536])
+            with LOCK:
+                SENT[path] = SENT.get(path, 0) + 65536
+            if slow:
+                time.sleep(0.004 if path.startswith("/strict") else 0.03)
+
+
+class Server(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 64
+    changed = False
+
+    def handle_error(self, request, client_address):
+        pass
+
+
+def main():
+    exe = str(pathlib.Path(sys.argv[1]).resolve())
+    server = Server(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    proxy = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Proxy)
+    proxy.daemon_threads = True
+    proxy.handle_error = lambda *a: None
+    threading.Thread(target=proxy.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    good = hashlib.sha256(DATA).hexdigest()
+    root = pathlib.Path(tempfile.mkdtemp(prefix="dm-e2e-"))
+
+    def command(path, folder, *extra):
+        return [exe, "get", base + path, str(folder), *extra]
+
+    def run(path, *extra, folder=None):
+        folder = folder or root / re.sub(r"\W", "_", path)
+        folder.mkdir(exist_ok=True)
+        p = subprocess.run(command(path, folder, *extra), capture_output=True, text=True, encoding="utf-8", timeout=60)
+        return p, folder
+
+    def digest(f):
+        return hashlib.sha256(f.read_bytes()).hexdigest()
+
+    def only(folder):
+        files = sorted(x.name for x in folder.iterdir())
+        assert len(files) == 1, f"expected one finished file, found {files}"
+        return folder / files[0]
+
+    def downloads(path):
+        p, folder = run(path)
+        assert p.returncode == 0, p.stdout + p.stderr
+        assert digest(only(folder)) == good, "checksum differs"
+        return folder
+
+    def normal():
+        assert only(downloads("/normal.bin")).name == "normal.bin"
+        assert 4 <= HITS["/normal.bin"] < 40, f"{HITS['/normal.bin']} requests"
+
+    def named():
+        assert only(downloads("/named.bin")).name == ".._.._evil name.bin"
+
+    def secrets():
+        p, folder = run("/redirect.bin", "Cookie: id=secret", "Authorization: Bearer secret", "X-Keep: yes")
+        assert p.returncode == 0, p.stdout + p.stderr
+        assert digest(only(folder)) == good
+        assert SEEN["/redirect.bin"][0].get("Cookie") == "id=secret", "cookie missing on original site"
+        for h in SEEN["/landed.bin"]:
+            assert "Cookie" not in h and "Authorization" not in h, "secret leaked across sites"
+            assert h.get("X-Keep") == "yes"
+
+    def fails(path):
+        p, folder = run(path)
+        assert p.returncode != 0, "should have failed"
+        assert list(folder.iterdir()) == [], "left files behind"
+
+    def empty():
+        p, folder = run("/empty.bin")
+        assert p.returncode == 0, p.stdout + p.stderr
+        assert only(folder).stat().st_size == 0
+
+    def no_overwrite():
+        folder = root / "keep"
+        folder.mkdir()
+        (folder / "keep.bin").write_bytes(b"mine")
+        p, _ = run("/keep.bin", folder=folder)
+        assert p.returncode == 0, p.stdout + p.stderr
+        assert (folder / "keep.bin").read_bytes() == b"mine", "overwrote an existing file"
+        assert digest(folder / "keep (1).bin") == good
+
+    def kill_midway(path, folder):
+        folder.mkdir()
+        p = subprocess.Popen(command(path, folder), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            deadline = time.time() + 20
+            while time.time() < deadline:
+                for f in folder.glob("*.json"):
+                    try:
+                        if sum(json.loads(f.read_text("utf-8"))["done"]) > 4 * 1024 * 1024:
+                            return
+                    except (OSError, ValueError):
+                        pass
+                time.sleep(0.05)
+            raise AssertionError("no saved progress appeared")
+        finally:
+            p.kill()
+            p.wait()
+
+    def resume():
+        folder = root / "resume"
+        kill_midway("/slow.bin", folder)
+        saved = sum(json.loads(next(folder.glob("*.json")).read_text("utf-8"))["done"])
+        time.sleep(0.3)
+        before = SENT["/slow.bin"]
+        p, _ = run("/slow.bin", folder=folder)
+        assert p.returncode == 0, p.stdout + p.stderr
+        assert digest(only(folder)) == good, "resumed file differs"
+        # Connections closed early leave a little unread data on the wire.
+        extra = SENT["/slow.bin"] - before - (len(DATA) - saved)
+        assert extra < 6 * 1024 * 1024 and extra < saved, f"downloaded {extra} bytes again, saved {saved}"
+
+    def marked():
+        f = only(downloads("/marked.exe"))
+        with open(str(f) + ":Zone.Identifier") as z:
+            assert "ZoneId=3" in z.read()
+
+    def changed():
+        folder = root / "changed"
+        kill_midway("/changes.bin", folder)
+        server.changed = True
+        p, _ = run("/changes.bin", folder=folder)
+        assert p.returncode == 0, p.stdout + p.stderr
+        assert digest(only(folder)) == hashlib.sha256(DATA[::-1]).hexdigest(), "mixed two versions"
+
+    @contextlib.contextmanager
+    def app(name, **settings):
+        """Runs the window with its own settings. Gives a way to send it links, and its download folder."""
+        home = root / name
+        (home / "Snifang").mkdir(parents=True)
+        (home / "Snifang" / "settings.json").write_text(json.dumps(settings))
+        env = {**os.environ, "LOCALAPPDATA": str(home), "USERPROFILE": str(home)}
+
+        def send(path, caller="snifang@snifang.app", url=None, headers=()):
+            raw = json.dumps({"url": url or base + path, "headers": list(headers), "media": False, "name": ""}).encode()
+            p = subprocess.run([exe, "host.json", caller], input=struct.pack("<I", len(raw)) + raw, capture_output=True, env=env, timeout=30)
+            return json.loads(p.stdout[4:]) if p.stdout else None
+
+        window = subprocess.Popen([exe], env=env, startupinfo=HIDDEN)
+        try:
+            wait_for(lambda: (home / "Snifang" / ".window.lock.lock").exists(), "window start")
+            time.sleep(0.5)
+            assert window.poll() is None, f"window exited with {window.returncode}"
+            yield send, home / "Downloads" / "Snifang", env
+        finally:
+            window.kill()
+            window.wait()
+
+    def wait_for(check, what, seconds=25):
+        deadline = time.time() + seconds
+        while not check():
+            assert time.time() < deadline, f"timed out: {what}"
+            time.sleep(0.1)
+
+    def browser():
+        with app("browser") as (send, folder, env):
+            assert send("/browser.bin", caller="other@example.com") is None, "accepted another extension"
+            assert send("", url="file:///c:/x")["ok"] is False
+            assert send("/missing.bin")["ok"] is False, "took a link it cannot download"
+            assert send("/page.zip")["ok"] is False, "took a web page for a file"
+            assert send("/browser.bin", headers=["User-Agent: TestBrowser", "Cookie: s=1"]) == {"ok": True}
+            wait_for((folder / "browser.bin").exists, "download")
+            assert digest(folder / "browser.bin") == good
+            assert all(a == ["TestBrowser"] for a in AGENTS["/browser.bin"]), AGENTS["/browser.bin"][0]
+            assert subprocess.run([exe], env=env, timeout=10).returncode == 0, "second copy did not exit"
+
+    def secrets_on_disk():
+        with app("sealed", limit_kb=2000) as (send, folder, env):
+            assert send("/sealed.bin", headers=["Cookie: s=topsecret"]) == {"ok": True}
+            saved = pathlib.Path(env["LOCALAPPDATA"]) / "Snifang" / "downloads.json"
+            wait_for(lambda: saved.exists() and "sealed:" in saved.read_text("utf-8"), "saved list")
+            assert "topsecret" not in saved.read_text("utf-8")
+            start, t = SENT.get("/sealed.bin", 0), time.time()
+            time.sleep(4)
+            speed = (SENT["/sealed.bin"] - start) / (time.time() - t) / 1024
+            # Data already on its way fills buffers, so this is looser than the limit itself.
+            assert speed < 4500, f"limit 2000 KB/s, got {speed:.0f}"
+
+    def proxied(mode, kind):
+        with app("proxy" + kind, proxy=mode, proxy_host="127.0.0.1", proxy_port=proxy.server_address[1], proxy_user="me", proxy_pass="p:w'1") as (send, folder, _):
+            # Only the proxy knows this name, so going around it cannot work.
+            assert send("", url=f"http://files.invalid:{server.server_port}/via{kind}.bin") == {"ok": True}
+            wait_for((folder / f"via{kind}.bin").exists, "download")
+            assert digest(folder / f"via{kind}.bin") == good
+            assert PROXIED.count(kind) >= HITS[f"/via{kind}.bin"], "some requests went around the proxy"
+
+    def dead_proxy():
+        with app("deadproxy", proxy="Socks", proxy_host="127.0.0.1", proxy_port=1) as (send, _, _env):
+            answer = send("", url="http://example.com/")
+            assert answer == {"ok": False, "error": "could not connect through the proxy"}, answer
+
+    def unpacks():
+        with app("unpack", sort=True, unpack=True, drop_archive=True, logins=[{"site": "127.0.0.1", "user": "jo", "pass": "pw"}]) as (send, folder, _):
+            assert send("/tools.zip") == {"ok": True}
+            tool = folder / "Archives" / "tools" / "inner" / "tool.exe"
+            wait_for(tool.exists, "unpacked file")
+            wait_for(lambda: not (folder / "Archives" / "tools.zip").exists(), "archive removal")
+            with open(str(tool) + ":Zone.Identifier") as z:
+                assert "ZoneId=3" in z.read()
+            assert send("/login.mp4") == {"ok": True}
+            wait_for((folder / "Videos" / "login.mp4").exists, "download with a login")
+
+    tests = {
+        "browser to window to file": browser,
+        "cookies encrypted, speed limited": secrets_on_disk,
+        "SOCKS5 proxy with password": lambda: proxied("Socks", "socks"),
+        "HTTP proxy with password": lambda: proxied("Http", "http"),
+        "broken proxy is never bypassed": dead_proxy,
+        "login, sorting and unpacking": unpacks,
+        "parallel download": normal,
+        "server without ranges": lambda: downloads("/norange.bin"),
+        "link that works once": lambda: downloads("/once.bin"),
+        "host allowing one connection": lambda: downloads("/strict.bin"),
+        "marked as from the internet": marked,
+        "part of unknown size": lambda: downloads("/nosize.bin"),
+        "connections dropped midway": lambda: downloads("/drops.bin"),
+        "503 with Retry-After": lambda: downloads("/busy.bin"),
+        "hostile file name": named,
+        "secrets not sent to other sites": secrets,
+        "404 fails cleanly": lambda: fails("/missing.bin"),
+        "redirect loop fails cleanly": lambda: fails("/loop.bin"),
+        "empty file": empty,
+        "existing file kept": no_overwrite,
+        "resume after a crash": resume,
+        "file changed before resume": changed,
+    }
+    bad = 0
+    with concurrent.futures.ThreadPoolExecutor(6) as pool:
+        jobs = {name: pool.submit(fn) for name, fn in tests.items()}
+        for name, job in jobs.items():
+            try:
+                job.result()
+                print(f"PASS {name}")
+            except Exception as e:  # report every failing test, not just the first
+                bad += 1
+                print(f"FAIL {name}: {type(e).__name__}: {e}")
+    print(f"{len(tests) - bad}/{len(tests)} passed" + (f"; files in {root}" if bad else ""))
+    if not bad:
+        shutil.rmtree(root, ignore_errors=True)
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

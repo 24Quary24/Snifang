@@ -1,0 +1,91 @@
+namespace dm
+
+fn sample_settings() -> Settings {
+    Settings { logins: [Login { site: "host.test", user: "jo", pass: "it's" }], proxy: .Socks, proxy_host: "10.0.0.1", proxy_port: 1080, proxy_user: "a@b", proxy_pass: "p:w" }
+}
+
+test "settings survive missing and broken files" {
+    assert Settings.parse("{}") == Settings {}
+    assert Settings.parse("not json") == Settings {}
+    assert Settings.parse("{\"at_once\":900}").at_once == MOST_AT_ONCE
+    assert Settings.parse(std.json.encode(sample_settings())) == sample_settings()
+}
+
+test "logins only go to their own site" {
+    let s = sample_settings()
+    assert s.headers_for("https://dl.host.test/f.zip", []) == ["Authorization: Basic am86aXQncw=="]
+    assert s.headers_for("https://nothost.test/f.zip", []).is_empty()
+    assert s.headers_for("https://host.test.evil.com/", []).is_empty()
+    assert s.headers_for("https://host.test/", ["authorization: Bearer x"]).len() == 1
+}
+
+test "yt-dlp secrets are quoted" {
+    let j = media_job("x")
+    j.url = "https://host.test/v"
+    j.headers = []
+    assert media_secrets(j, sample_settings()) == "--username 'jo'\n--password 'it'\"'\"'s'\n--proxy 'socks5h://a%40b:p%3Aw@10.0.0.1:1080'\n"
+}
+
+test "the speed limit spaces out reads" {
+    let b = Board { settings: Settings { limit_kb: 100 } }
+    assert b.pace(102_400, 1000) == 1000
+    assert b.pace(102_400, 1000) == 2000
+    assert b.pace(102_400, 9000) == 1000
+    b.settings.limit_kb = 0
+    assert b.pace(102_400, 9000) == 0
+}
+
+test "files go to the folder for their kind" {
+    assert kind_folder("a.b.MKV") == "Videos"
+    assert kind_folder("x.tar.gz") == "Archives"
+    assert kind_folder("setup.exe") == "Programs"
+    assert kind_folder("noending") == "Other"
+}
+
+test "archives are recognised" {
+    assert can_unpack("A.ZIP") && can_unpack("a.tar.zst") && !can_unpack("a.mp4") && !can_unpack("a.gz")
+    assert stem_of("photos.tar.gz") == "photos"
+    assert stem_of("v1.2.zip") == "v1.2"
+}
+
+test "only so many downloads run, and removed ones leave nothing" {
+    let b = sample()
+    b.settings.at_once = 1
+    assert claimed(mut b) == 1
+    assert claimed(mut b) == 0
+    b.jobs[0].part = "C:/d/x.dmpart"
+    b.remove(1)
+    assert b.trash.len() == 2
+    assert claimed(mut b) == 0
+    b.let_go(1)
+    assert claimed(mut b) == 2
+}
+
+test "the settings form checks its input" {
+    let f = Form.of(Settings { folder: "C:/d" })
+    assert f.finish().is_ok()
+    f.pick(.Proxy, 3)
+    assert f.finish().is_err()
+    f.host.set("127.0.0.1")
+    f.port.set("70000")
+    assert f.finish().is_err()
+    f.port.set("1080")
+    assert f.finish().is_ok()
+    f.site.set("https://www.Host.test/login")
+    f.site_user.set("jo")
+    f.add_login()
+    assert f.s.logins[0].site == "host.test"
+    f.folder.set("relative")
+    assert f.finish().is_err()
+}
+
+test "videos with the same title get their own names" {
+    let b = sample()
+    assert free_stem(b, 1, [], "Night") == "Night"
+    assert free_stem(b, 1, ["night.MP4", "Night (1).mkv"], "Night") == "Night (2)"
+    b.jobs[0].media = true
+    b.jobs[0].name = "Night"
+    b.running.push(1)
+    assert free_stem(b, 2, [], "Night") == "Night (1)"
+    assert free_stem(b, 1, [], "Night") == "Night"
+}

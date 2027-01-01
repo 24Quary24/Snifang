@@ -1,0 +1,34 @@
+namespace dm
+
+test "browser messages are checked" {
+    let good = "{\"url\":\"https://a.test/v.mp4\",\"headers\":[\"Referer: r\"],\"media\":false,\"name\":\"\"}"
+    assert Incoming.parse(good).is_some()
+    assert Incoming.parse("{\"url\":\"file:///C:/x\",\"headers\":[],\"media\":false,\"name\":\"\"}").is_none()
+    assert Incoming.parse("{\"url\":\"--exec=calc\",\"headers\":[],\"media\":true,\"name\":\"\"}").is_none()
+    assert Incoming.parse("[]").is_none()
+    assert Incoming.parse("").is_none()
+}
+
+fn media_job(name: str) -> Job {
+    Job {
+        id: 1, url: "https://a.test/x.m3u8", folder: "C:/d", headers: ["Referer: r", "X: 1\r\nEvil: 2"], media: true
+        name: name.clone(), path: "", state: .Active, received: 0, total: 0, error: "", part: "", unpack_only: false, stage: ""
+    }
+}
+
+test "yt-dlp gets the link last and no injected headers" {
+    let a = media_args(media_job("My 100% ../clip"), Settings {})
+    assert a[a.len() - 2] == "--"
+    assert a[a.len() - 1] == "https://a.test/x.m3u8"
+    assert a.contains("My 100%% .._clip.%(ext)s")
+    for x in a { assert !x.contains("Referer") }
+    assert media_secrets(media_job("x"), Settings {}) == "--add-headers 'Referer: r'\n"
+}
+
+test "a removed job stops its worker" {
+    let b = sample()
+    let _ = b.claim()
+    b.remove(1)
+    assert b.stopped(1)
+    assert b.jobs.len() == 1
+}

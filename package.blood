@@ -1,0 +1,16 @@
+Package {
+    name: "dm"
+    version: "0.1.0"
+    src: "src"
+    entry: "dm.main"
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true },
+        Dep { name: "ui.desktop", source: .Blood, allow_ffi: true },
+    ]
+    ffi: Ffi {
+        symbols: ["WinHttp*", "snifang_*"]
+        windows: Link { c_sources: ["src/native/files_win.c", "src/native/relay_win.c"], c_flags: ["-std=c17", "-DUNICODE", "-D_CRT_SECURE_NO_WARNINGS", "-DWIN32_LEAN_AND_MEAN"], libs: ["winhttp", "crypt32", "ws2_32", "iphlpapi"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+    }
+    windows: Windows { icon: "assets/snifang.ico", product: "Snifang", description: "Snifang download manager" }
+}

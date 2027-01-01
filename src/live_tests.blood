@@ -1,0 +1,52 @@
+namespace dm
+
+fn crew(n: u64, active: u64) -> Live {
+    let s = Saved { url: "u", validator: "v", total: n * MIB, chunk: MIB, done: Vec.filled(n, 0) }
+    Live { saved: move s, holder: Vec.filled(n, 0), sure: Vec.filled(n, false), active }
+}
+
+fn take(mut l: Live) -> u64 { l.claim(1) ?? 999 }
+
+test "connections spread out" {
+    let l = crew(16, 4)
+    assert take(mut l) == 0
+    assert take(mut l) == 8
+    let third = take(mut l)
+    let fourth = take(mut l)
+    assert third != fourth && third < 16 && fourth < 16
+}
+
+test "every chunk is handed out once, then connections leave" (seed: u64, mut random: std.Tape) {
+    let n = random.pick(60) + 1
+    let l = crew(n, 3)
+    let seen: Vec<bool> = Vec.filled(n, false)
+    for _i in 0..n {
+        let c = take(mut l)
+        assert c < n && !seen[c]
+        seen[c] = true
+        if random.pick(2) == 1 { l.saved.done[c] = MIB }
+    }
+    assert take(mut l) == 999
+    assert l.active == 2
+}
+
+test "the last connection keeps its place" {
+    let l = crew(4, 2)
+    let a = take(mut l)
+    let b = take(mut l)
+    assert l.give_up(b, 1)
+    assert !l.give_up(a, 1)
+    assert l.holder[b] == 0 && l.holder[a] == 1
+}
+
+test "a running connection passes ones still waiting, but not accepted ones" {
+    let l = crew(3, 3)
+    assert l.claim(1) == .Some(0)
+    l.holder[1] = 2
+    l.holder[2] = 3
+    assert l.confirm(0, 1) && l.confirm(2, 3)
+    assert l.go_on(1, 1)
+    assert !l.confirm(1, 2)
+    assert !l.go_on(2, 1)
+    assert l.give_up(1, 2) && l.holder[1] == 1
+}

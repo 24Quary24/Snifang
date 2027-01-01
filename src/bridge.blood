@@ -1,0 +1,145 @@
+/// The link to the browser extension, over native messaging.
+///
+/// The browser starts this program and writes one JSON message to it. The message becomes a file
+/// in the inbox folder, which the window picks up. No network port is opened.
+namespace dm
+
+pub const HOST_NAME: str = "app.snifang.bridge"
+pub const EXTENSION: str = "snifang@snifang.app"
+const MAX_MESSAGE: u64 = 1_048_576
+
+@derive(std.Json, Eq, Show)
+pub struct Incoming {
+    pub url: str
+    pub headers: Vec<str>
+    pub media: bool
+    pub name: str
+}
+
+/// Reads and checks a message from the browser.
+pub fn Incoming.parse(text: str) -> Option<Incoming> {
+    let m = std.json.decode<Incoming>(text) ?? return .None
+    let url: Result<Url, NetError> = try Url.parse(m.url)
+    if url.is_err() || m.headers.len() > 32 || m.name.len() > 2000 { return .None }
+    .Some(m)
+}
+
+pub fn app_dir() -> str needs { std.sys.Env } {
+    std.path.join(std.sys.Env.var("LOCALAPPDATA") ?? ".", "Snifang")
+}
+
+pub fn inbox_dir() -> str needs { std.sys.Env } { std.path.join(app_dir(), "inbox") }
+
+pub fn download_dir() -> str needs { std.sys.Env } {
+    std.path.join(std.sys.Env.var("USERPROFILE") ?? ".", "Downloads/Snifang")
+}
+
+fn reply(ok: bool, error: str) needs { std.sys.Stdio } {
+    let text = if ok { "{\"ok\":true}" } else { "{\"ok\":false,\"error\":${std.json.encode(error.clone())}}" }
+    let out = std.bytes.Bytes.new()
+    out.push_u32_le(text.len().to_u32())
+    out.push_str(text)
+    std.sys.Stdio.write_out(out.view_of()) ?? ()
+}
+
+fn read_message() -> Option<str> needs { std.sys.Stdio } {
+    let buf = std.bytes.Bytes.new()
+    let want: u64 = 4
+    while buf.len() < want {
+        let n = std.sys.Stdio.read_in(mut buf) ?? 0
+        if n == 0 { return .None }
+        if buf.len() >= 4 {
+            let b = buf.view_of()
+            let size = b[0].to_u64() + b[1].to_u64() * 256 + b[2].to_u64() * 65536 + b[3].to_u64() * 16777216
+            if size > MAX_MESSAGE { return .None }
+            want = 4 + size
+        }
+    }
+    let body = buf.view_of()[4..want].to_vec()
+    let s: Option<str> = try std.text.from_utf8(body)
+    s
+}
+
+/// Asks for the first byte with the browser's own headers. If the app cannot have the file, the
+/// browser still holds its own copy of the request and carries on, so no download gets lost.
+fn refusal(m: Incoming, s: Settings) -> Option<str> needs { WinHttp, Native } {
+    if m.media { return .None }
+    let session = open_session(s) catch { e => return .Some(e.text()) }
+    defer { let _ = WinHttp.close(session) }
+    let r = try get(session, m.url, s.headers_for(m.url, m.headers), "bytes=0-0", "")
+    match move r {
+        .Ok(reply) => {
+            reply.close()
+            if reply.kind.starts_with("text/html") && reply.disposition.is_none() { .Some("this link opens a page, not a file") } else { .None }
+        }
+        // Busy servers and empty files are fine. The download itself deals with those.
+        .Err(.Status { code, .. }) if code == 416 || code == 429 || code == 503 => .None
+        .Err(e) => .Some(e.text())
+    }
+}
+
+/// Answers the browser: stores one download in the inbox and makes sure the window is open.
+pub fn serve_browser(exe: str) -> u8 needs { WinHttp, Native, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let text = read_message() ?? { reply(false, "no message"); return 1 }
+    let m = Incoming.parse(text) ?? { reply(false, "this link cannot be downloaded"); return 1 }
+    if refusal(m, load_settings()) is .Some(why) { reply(false, why); return 1 }
+    let dir = inbox_dir()
+    std.sys.Fs.make_dir_all(dir) catch { _ => { reply(false, "could not store the download"); return 1 } }
+    let file = std.path.join(dir, "${std.time.wall_ns()}.json")
+    let sealed = seal(text)
+    if sealed.is_empty() { reply(false, "could not store the download"); return 1 }
+    std.sys.Fs.write_atomic(file, std.bytes.of_str(sealed)) catch { _ => { reply(false, "could not store the download"); return 1 } }
+    if !window_open() {
+        // Explorer starts the window outside the browser's process group, so it outlives the browser.
+        let cmd = std.sys.command("explorer.exe")
+        std.sys.arg(mut cmd, exe.replace("/", "\\"))
+        let _ = try std.sys.Process.run_status(cmd)
+    }
+    reply(true, "")
+    0
+}
+
+pub fn lock_file() -> str needs { std.sys.Env } { std.path.join(app_dir(), "window.lock") }
+
+fn window_open() -> bool needs { std.sys.Fs, std.sys.Env } {
+    let got = std.sys.Fs.try_lock_path(lock_file()) catch { _ => return false }
+    match move got {
+        .Some(l) => { std.sys.Fs.Lock.release(move l); false }
+        .None => true
+    }
+}
+
+/// Takes every waiting download out of the inbox.
+pub fn take_inbox(board: std.sync.Mutex<Board>) -> u64 needs { Native, std.sys.Fs, std.sys.Env } {
+    let dir = inbox_dir()
+    let added: u64 = 0
+    for f in std.sys.Fs.list(dir) ?? [] {
+        if !f.name.ends_with(".json") { continue }
+        let path = std.path.join(dir, f.name)
+        let text = std.sys.Fs.read_text(path) ?? continue
+        std.sys.Fs.remove(path) catch { _ => continue }
+        if Incoming.parse(unseal(text)) is .Some(m) {
+            board.with { mut b => let _ = b.add(m.url, b.settings.folder.clone(), m.headers, m.media, m.name) }
+            added += 1
+        }
+    }
+    added
+}
+
+/// Tells Zen, and other Firefox browsers, where this program is. Only touches the current user.
+pub fn connect_browsers(exe: str) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let file = std.path.join(app_dir(), "$HOST_NAME.json")
+    let program = std.json.encode(exe.replace("/", "\\"))
+    let text = "{\"name\":\"$HOST_NAME\",\"description\":\"Snifang\",\"path\":$program,\"type\":\"stdio\",\"allowed_extensions\":[\"$EXTENSION\"]}"
+    std.sys.Fs.write_atomic(file, std.bytes.of_str(text)) catch { _ => return false }
+    let ok = true
+    for browser in ["Mozilla"] {
+        let cmd = std.sys.command("reg.exe")
+        for a in ["add", "HKCU\\Software\\$browser\\NativeMessagingHosts\\$HOST_NAME", "/ve", "/t", "REG_SZ", "/d", file.replace("/", "\\"), "/f"] {
+            std.sys.arg(mut cmd, a)
+        }
+        let r = try std.sys.Process.run_status(cmd)
+        match r { .Ok(o) => if o.status != (std.sys.Exit.Code { code: 0 }) { ok = false }, .Err(_) => ok = false }
+    }
+    ok
+}

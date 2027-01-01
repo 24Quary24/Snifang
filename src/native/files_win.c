@@ -1,0 +1,85 @@
+#include <windows.h>
+#include <winioctl.h>
+#include <wincrypt.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* Lets parts be written anywhere in a file without Windows filling the gaps with zeros first. */
+int snifang_mark_sparse(const wchar_t *path) {
+    HANDLE h = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    DWORD got = 0;
+    BOOL ok = DeviceIoControl(h, FSCTL_SET_SPARSE, NULL, 0, NULL, 0, &got, NULL);
+    CloseHandle(h);
+    return ok ? 1 : 0;
+}
+
+/* Marks a file as coming from the internet, as browsers do, so Windows still checks programs. */
+int snifang_mark_downloaded(const wchar_t *stream) {
+    static const char text[] = "[ZoneTransfer]\r\nZoneId=3\r\n";
+    HANDLE h = CreateFileW(stream, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    DWORD got = 0;
+    BOOL ok = WriteFile(h, text, sizeof text - 1, &got, NULL);
+    CloseHandle(h);
+    return ok ? 1 : 0;
+}
+
+/* Runs before anything else. Connections mostly wait, so they need more threads than there are
+   processors. Below-normal priority is passed on to yt-dlp, ffmpeg and tar, which keeps the
+   computer responsive while they work. */
+int snifang_prepare(void) {
+    _putenv_s("BLOOD_THREADS", "200");
+    SetEnvironmentVariableW(L"BLOOD_THREADS", L"200");
+    return SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS) ? 1 : 0;
+}
+
+/* Encrypts (open = 0) or decrypts (open = 1) for the current Windows user. Returns the length, or 0. */
+unsigned snifang_seal(const unsigned char *in, unsigned len, unsigned char *out, unsigned cap, int open) {
+    DATA_BLOB a = { len, (BYTE *)in }, b = { 0, NULL };
+    BOOL ok = open ? CryptUnprotectData(&a, NULL, NULL, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &b)
+                   : CryptProtectData(&a, L"Snifang", NULL, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &b);
+    if (!ok) return 0;
+    unsigned n = b.cbData <= cap ? b.cbData : 0;
+    if (n) memcpy(out, b.pbData, n);
+    SecureZeroMemory(b.pbData, b.cbData);
+    LocalFree(b.pbData);
+    return n;
+}
+
+/* Some sites hide video by gluing a picture in front of each MPEG-TS piece. Copies only the video
+   packets. Returns 1 when it cleaned the file, 0 when the file was not disguised, -1 on failure. */
+int snifang_unmask(const wchar_t *from, const wchar_t *to) {
+    enum { PACKET = 188, SIZE = 4 << 20 };
+    static const unsigned char png[] = { 0x89, 'P', 'N', 'G' };
+    FILE *in = _wfopen(from, L"rb"), *out = NULL;
+    unsigned char *b = malloc(SIZE);
+    size_t have = in && b ? fread(b, 1, SIZE, in) : 0;
+    int result = !in || !b ? -1 : 0;
+    if (have > 4 && (!memcmp(b, png, 4) || !memcmp(b, "GIF8", 4) || !memcmp(b, "\xff\xd8\xff", 3)) && (out = _wfopen(to, L"wb"))) {
+        size_t at = 0, packets = 0;
+        int synced = 0, end = 0;
+        while (result == 0) {
+            if (have - at < 3 * PACKET && !end) {
+                memmove(b, b + at, have - at);
+                have -= at; at = 0;
+                size_t got = fread(b + have, 1, SIZE - have, in);
+                have += got;
+                end = got == 0;
+                continue;
+            }
+            if (have - at < PACKET) break;
+            if (!synced) synced = have - at > 2 * PACKET && b[at] == 0x47 && b[at + PACKET] == 0x47 && b[at + 2 * PACKET] == 0x47;
+            if (synced && b[at] == 0x47) {
+                if (fwrite(b + at, 1, PACKET, out) != PACKET) result = -1;
+                at += PACKET; packets++;
+            } else { synced = 0; at++; }
+        }
+        if (ferror(in) || fclose(out)) result = -1;
+        if (result == 0) result = packets > 0;
+    }
+    if (in) fclose(in);
+    free(b);
+    return result;
+}

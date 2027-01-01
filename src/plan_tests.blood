@@ -1,0 +1,49 @@
+namespace dm
+
+test "chunks cover the file exactly" (seed: u64, mut random: std.Tape) {
+    let total = random.pick(5_000_000_000) + 1
+    let size = chunk_size(total)
+    let sum: u64 = 0
+    for i in 0..chunk_count(total, size) { sum += chunk_len(total, size, i) }
+    assert sum == total
+}
+
+test "an empty file has no chunks" { assert chunk_count(0, MIB) == 0 }
+
+test "range totals" {
+    assert range_total("bytes 0-0/1234") == .Some(1234)
+    assert range_total("bytes 0-0/*") == .None
+    assert range_total("junk") == .None
+}
+
+test "file names cannot escape the folder" {
+    assert safe_name("../../evil.exe") == ".._.._evil.exe"
+    assert safe_name("a:b?.txt") == "a_b_.txt"
+    assert safe_name("NUL.txt") == "_NUL.txt"
+    assert safe_name("com1") == "_com1"
+    assert safe_name("name. . ") == "name"
+    assert safe_name("") == "download"
+}
+
+test "names from headers and URLs" {
+    assert disposition_name("attachment; filename=\"a b.zip\"") == .Some("a b.zip")
+    assert disposition_name("attachment; filename=x; filename*=UTF-8''%C5%BEluna.txt") == .Some("žluna.txt")
+    assert disposition_name("attachment; filename=\"a;b.zip\"; size=3") == .Some("a;b.zip")
+    assert disposition_name("attachment; filename=\"..\\\\x\"") == .Some("..\\x")
+    assert disposition_name("inline") == .None
+    assert url_name("https://x.test/a/b%20c.zip?k=1/2") == "b c.zip"
+    assert url_name("https://x.test") == "download"
+    assert percent_decode("100%") == "100%"
+    assert percent_decode("%41") == "A"
+}
+
+test "resume only the same file" {
+    let s = Saved { url: "u", validator: "e1", total: 10, chunk: 4, done: [4, 1, 0] }
+    assert can_resume(s, "u", "e1", 10)
+    assert !can_resume(s, "u", "e2", 10)
+    assert !can_resume(s, "u", "e1", 11)
+    let bad = Saved { url: "u", validator: "e1", total: 10, chunk: 4, done: [4, 4, 3] }
+    assert !can_resume(bad, "u", "e1", 10)
+    let blank = Saved { url: "u", validator: "", total: 10, chunk: 4, done: [0, 0, 0] }
+    assert !can_resume(blank, "u", "", 10)
+}

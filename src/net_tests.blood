@@ -1,0 +1,29 @@
+namespace dm
+
+test "URLs parse" {
+    assert Url.parse("https://a.test/x?y=1#z")? == Url { secure: true, host: "a.test", port: 443, path: "/x?y=1" }
+    assert Url.parse("http://a.test:81")? == Url { secure: false, host: "a.test", port: 81, path: "/" }
+    assert Url.parse("http://a.test?q")?.path == "/?q"
+    assert Url.parse("http://[::1]:8080/a")?.port == 8080
+}
+
+test "bad URLs are refused" {
+    for s in ["ftp://a/b", "https://", "http://a b/", "http://a:0/", "http://a:99999/", "http://u@a/", "http://a/\r\nX: y"] {
+        let r = try Url.parse(s)
+        assert r.is_err()
+    }
+}
+
+test "redirect targets resolve" {
+    let u = Url.parse("https://a.test/d/e?f=/g")?
+    assert u.follow("http://b.test/x") == "http://b.test/x"
+    assert u.follow("//b.test/x") == "https://b.test/x"
+    assert u.follow("/x") == "https://a.test:443/x"
+    assert u.follow("x") == "https://a.test:443/d/x"
+}
+
+test "secrets stay on the original site" {
+    let h = ["Cookie: a=1", "authorization: b", "Referer: r", "Range: bytes=0-1", "X: 1\r\nEvil: 2"]
+    assert header_lines(h, true) == "Cookie: a=1\r\nauthorization: b\r\nReferer: r\r\n"
+    assert header_lines(h, false) == "Referer: r\r\n"
+}

@@ -1,0 +1,189 @@
+/// Streams and video pages, downloaded by yt-dlp and joined by ffmpeg.
+namespace dm
+
+const MARK: str = "snifang:"
+
+/// yt-dlp arguments. The URL comes last, after `--`, so it can never act as an option.
+pub fn media_args(job: Job, s: Settings) -> Vec<str> {
+    let out: Vec<str> = [
+        "--ignore-config", "--config-locations", "-", "--no-playlist", "--newline", "--no-colors", "--encoding", "utf-8", "--windows-filenames",
+        "--progress", "--quiet",
+        "--progress-template", "download:snifang:P %(progress.downloaded_bytes)s %(progress.total_bytes,progress.total_bytes_estimate)s",
+        "--print", "after_move:snifang:F %(filepath)s", "--no-simulate", "--paths",
+    ]
+    out.push(job.folder.clone())
+    out.push("--output")
+    if job.name.is_empty() || job.name == url_name(job.url) {
+        out.push("%(title).150B [%(id).40B].%(ext)s")
+    } else {
+        out.push("${safe_name(job.name).replace("%", "%%")}.%(ext)s")
+    }
+    // Unfinished pieces stay together, so removing the job can remove them.
+    out.push("--paths")
+    out.push("temp:${media_part(job)}")
+    out.push("--concurrent-fragments")
+    // yt-dlp applies its limit to each piece separately.
+    out.push(if s.limit_kb > 0 { "1" } else { "${std.num.min(s.connections, 16)}" })
+    if s.limit_kb > 0 { out.push("--limit-rate"); out.push("${s.limit_kb}K") }
+    match s.quality {
+        .Best => ()
+        .P1080 => { out.push("--format-sort"); out.push("res:1080") }
+        .P720 => { out.push("--format-sort"); out.push("res:720") }
+        .Audio => { out.push("--format"); out.push("ba/b"); out.push("--extract-audio") }
+    }
+    out.push("--")
+    out.push(job.url.clone())
+    out
+}
+
+pub fn media_part(job: Job) -> str { std.path.join(job.folder, ".snifang-${job.id}") }
+
+/// Cookies and passwords go in over standard input, because other programs can read a command line.
+pub fn media_secrets(job: Job, s: Settings) -> str {
+    let out = ""
+    for h in job.headers { out.push(config_line("--add-headers", h)) }
+    if s.login_for(job.url) is .Some(l) {
+        out.push(config_line("--username", l.user))
+        out.push(config_line("--password", l.pass))
+    }
+    let scheme = match s.proxy { .System => return out, .Direct => "", .Http => "http", .Socks => "socks5h" }
+    if scheme.is_empty() { out.push("--proxy ''\n"); return out }
+    let who = if s.proxy_user.is_empty() { "" } else { "${percent_encode(s.proxy_user)}:${percent_encode(s.proxy_pass)}@" }
+    out.push(config_line("--proxy", "$scheme://$who${s.proxy_host}:${s.proxy_port}"))
+    out
+}
+
+/// One option with its value quoted the way a shell would.
+fn config_line(option: str, value: str) -> str {
+    if value.contains("\r") || value.contains("\n") { return "" }
+    "$option '${value.replace("'", "'\"'\"'")}'\n"
+}
+
+fn percent_encode(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        if plain { out.push_byte(c); continue }
+        out.push_byte('%')
+        out.push_byte(std.enc.hex_digit_upper((c >> 4).to_u64()))
+        out.push_byte(std.enc.hex_digit_upper((c & 15).to_u64()))
+    }
+    out.to_str() ?? ""
+}
+
+/// A name that no file in the folder and no other download has. yt-dlp skips a video, and still
+/// reports success, when its name is taken.
+pub fn free_stem(b: Board, id: u64, files: [str], wanted: str) -> str {
+    let stem = wanted.clone()
+    let n: u64 = 1
+    while true {
+        let low = std.text.ascii_lower_str(stem)
+        let taken = false
+        for f in files { if std.text.ascii_lower_str(f).starts_with("$low.") { taken = true } }
+        for j in b.jobs { if j.id != id && j.media && b.running.contains(j.id) && std.text.ascii_lower_str(j.name) == low { taken = true } }
+        if !taken { return stem }
+        stem = "$wanted ($n)"
+        n += 1
+    }
+    stem
+}
+
+fn whole_number(s: str) -> u64 {
+    let dot = s.find(".") ?? s.len()
+    std.num.parse_u64(s[0..dot].clone()) ?? 0
+}
+
+/// Applies one line of yt-dlp output. Returns the finished file's path when it names one.
+fn media_line(board: std.sync.Mutex<Board>, id: u64, line: str) -> Option<str> {
+    if !line.starts_with(MARK) { return .None }
+    let rest = line[MARK.len()..line.len()].clone()
+    if rest.starts_with("F ") { return .Some(rest[2..rest.len()].trim().clone()) }
+    let parts = rest.trim().split(" ")
+    if parts.len() == 3 {
+        let got = whole_number(parts[1])
+        let all = whole_number(parts[2])
+        board.with { mut b =>
+            if b.find(id) is .Some(i) { b.jobs[i].received = got; b.jobs[i].total = std.num.max(all, got) }
+        }
+    }
+    .None
+}
+
+fn last_error(text: str) -> str {
+    let out = "yt-dlp could not download this"
+    for line in text.lines() { if line.starts_with("ERROR:") { out = line[6..line.len()].trim().clone() } }
+    out
+}
+
+pub fn run_media(board: std.sync.Mutex<Board>, asked: Job, s: Settings) -> Result<str, str> needs { Native, std.sys.Process, std.sys.Fs } {
+    let job = asked.clone()
+    if !job.name.is_empty() && job.name != url_name(job.url) {
+        let files: Vec<str> = []
+        for f in std.sys.Fs.list(job.folder) ?? [] { files.push(f.name.clone()) }
+        let wanted = safe_name(job.name)
+        job.name = board.with { mut b =>
+            let name = free_stem(b, job.id, files, wanted)
+            if b.find(job.id) is .Some(i) { b.jobs[i].name = name.clone() }
+            name
+        }
+    }
+    let part = media_part(job)
+    board.with { mut b => if b.find(job.id) is .Some(i) { b.jobs[i].part = part.clone() } }
+    let cmd = std.sys.command("yt-dlp")
+    for a in media_args(job, s) { std.sys.arg(mut cmd, a) }
+    let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: false }
+    let started = try std.sys.spawn_io(cmd, options)
+    let child = match move started {
+        .Ok(c) => move c
+        .Err(_) => return .Err("yt-dlp was not found. Install it to download videos and streams.")
+    }
+    child.write_all(std.bytes.of_str(media_secrets(job, s))) ?? ()
+    child.close_stdin()
+    let pending = std.bytes.Bytes.new()
+    let path = ""
+    while true {
+        if board.with({ b => b.stopped(job.id) }) {
+            std.sys.IoChild.abort(move child)
+            return .Err("stopped")
+        }
+        let got = child.read_stdout_within(mut pending, 300_000_000) catch { e => if e.kind is .TimedOut { continue } else { break } }
+        if got == 0 { break }
+        let text = pending.to_str() ?? continue
+        let from: u64 = 0
+        for i in 0..text.len() {
+            if text.byte(i) == '\n' {
+                if media_line(board, job.id, text[from..i].trim().clone()) is .Some(p) { path = p }
+                from = i + 1
+            }
+        }
+        let rest = text[from..text.len()].clone()
+        pending.clear()
+        pending.push_str(rest)
+    }
+    let closed = try std.sys.IoChild.close(move child)
+    match move closed {
+        .Ok(o) => {
+            if o.status != (std.sys.Exit.Code { code: 0 }) || path.is_empty() { return .Err(last_error(o.stderr)) }
+            repair(path, part)
+            std.sys.Fs.remove_tree(part) ?? ()
+            .Ok(path)
+        }
+        .Err(_) => .Err("yt-dlp stopped unexpectedly")
+    }
+}
+
+/// Takes glued-in pictures out of a finished video. Leaves any other file alone.
+fn repair(path: str, part: str) needs { Native, std.sys.Process, std.sys.Fs } {
+    std.sys.Fs.make_dir_all(part) catch { _ => return }
+    let clean = std.path.join(part, "clean.ts")
+    let whole = std.path.join(part, "whole.mp4")
+    if Native.unmask(std.sys.utf8_to_utf16_nul(path), std.sys.utf8_to_utf16_nul(clean)) != 1 { return }
+    let cmd = std.sys.command("ffmpeg")
+    for a in ["-nostdin", "-v", "error", "-y", "-i", clean.clone(), "-c", "copy", "-movflags", "+faststart", whole.clone()] { std.sys.arg(mut cmd, a) }
+    let r = try std.sys.Process.run_status(cmd)
+    match r {
+        .Ok(o) => if o.status == (std.sys.Exit.Code { code: 0 }) { std.sys.Fs.rename(whole, path) ?? () }
+        .Err(_) => ()
+    }
+}

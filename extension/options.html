@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Snifang settings</title>
+<link rel="stylesheet" href="popup.css">
+<body class="page">
+<h1>Snifang browser settings</h1>
+<label><input type="checkbox" id="takeover"> Send browser downloads to Snifang</label>
+<label class="block" for="endings">Always download these file endings (R0* matches R00 to R09)</label>
+<textarea id="endings" rows="7"></textarea>
+<button id="reset">Restore default endings</button>
+<label class="block" for="skip">Never take over downloads from these sites, one per line</label>
+<textarea id="skip" rows="5" placeholder="example.com"></textarea>
+<button id="save" class="wide">Save</button>
+<p id="status" role="status"></p>
+<script type="module" src="options.js"></script>

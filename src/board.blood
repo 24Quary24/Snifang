@@ -1,0 +1,189 @@
+/// The list of downloads, shared by the window, the workers and the browser link.
+namespace dm
+
+@derive(std.Json, Copy, Eq, Show)
+pub enum JobState { Queued, Active, Paused, Done, Failed }
+
+@derive(std.Json, Eq, Show)
+pub struct Job {
+    pub id: u64
+    pub url: str
+    pub folder: str
+    /// Request headers from the browser. May hold cookies, so they go once the job is done.
+    pub headers: Vec<str>
+    /// A page or stream for yt-dlp instead of a plain file.
+    pub media: bool
+    pub name: str
+    pub path: str
+    pub state: JobState
+    pub received: u64
+    pub total: u64
+    pub error: str
+    /// The unfinished file, removed together with the job.
+    pub part: str = ""
+    /// Only unpack `path`; the download itself is done.
+    pub unpack_only: bool = false
+    /// What is happening after the download, such as "Unpacking".
+    pub stage: str = ""
+}
+
+/// Leftovers of a removed job. They can go once its worker has let go of them.
+pub struct Trash { pub id: u64, pub path: str }
+
+pub struct Board {
+    pub jobs: Vec<Job> = []
+    pub next_id: u64 = 1
+    pub quit: bool = false
+    pub dirty: bool = false
+    pub settings: Settings = Settings {}
+    /// Jobs a worker is busy with, including ones already paused or removed.
+    pub running: Vec<u64> = []
+    pub trash: Vec<Trash> = []
+    /// When the speed limit allows the next bytes.
+    pub free_at: u64 = 0
+}
+
+pub const MOST_AT_ONCE: u64 = 10
+
+/// Books `n` bytes against the speed limit and returns how long to wait, in milliseconds.
+pub fn Board.pace(mut b: Board, n: u64, now: u64) -> u64 {
+    if b.settings.limit_kb == 0 { b.free_at = 0; return 0 }
+    // A clock that jumped back must not stall downloads.
+    if b.free_at > now + 60_000 { b.free_at = now }
+    b.free_at = std.num.max(b.free_at, now) + n * 1000 / (b.settings.limit_kb * 1024)
+    b.free_at - now
+}
+
+pub fn Board.find(b: Board, id: u64) -> Option<u64> {
+    for i in 0..b.jobs.len() { if b.jobs[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// Adds a download, or returns the unfinished one that already has this URL and folder.
+pub fn Board.add(mut b: Board, url: str, folder: str, headers: [str], media: bool, name: str) -> u64 {
+    for i in 0..b.jobs.len() {
+        if b.jobs[i].url == url && b.jobs[i].folder == folder && b.jobs[i].state != .Done {
+            b.jobs[i].headers = headers.to_vec()
+            if b.jobs[i].state != .Active { b.jobs[i].state = .Queued }
+            b.dirty = true
+            return b.jobs[i].id
+        }
+    }
+    let id = b.next_id
+    b.next_id += 1
+    let shown = if name.is_empty() { url_name(url) } else { name.clone() }
+    b.jobs.push(Job {
+        id, media, url: url.clone(), folder: folder.clone(), headers: headers.to_vec(), name: shown
+        path: "", part: "", unpack_only: false, stage: "", state: .Queued, received: 0, total: 0, error: ""
+    })
+    b.dirty = true
+    id
+}
+
+/// Claims the oldest waiting download.
+pub fn Board.claim(mut b: Board) -> Option<Job> {
+    if b.quit || b.running.len() >= b.settings.at_once { return .None }
+    for i in 0..b.jobs.len() {
+        // A resumed job waits until its old worker has let go of the file.
+        if b.jobs[i].state == .Queued && !b.running.contains(b.jobs[i].id) {
+            b.jobs[i].state = .Active
+            b.running.push(b.jobs[i].id)
+            b.jobs[i].error = ""
+            b.dirty = true
+            return .Some(b.jobs[i].clone())
+        }
+    }
+    .None
+}
+
+/// Called by a worker when it is done with a job, however that went.
+pub fn Board.let_go(mut b: Board, id: u64) {
+    let keep: Vec<u64> = []
+    for r in b.running { if r != id { keep.push(r) } }
+    b.running = move keep
+}
+
+/// Whether the worker on `id` must stop: paused, removed, or the app is closing.
+pub fn Board.stopped(b: Board, id: u64) -> bool {
+    if b.quit { return true }
+    if b.find(id) is .Some(i) { b.jobs[i].state != .Active } else { true }
+}
+
+pub fn Board.pause(mut b: Board, id: u64) {
+    if b.find(id) is .Some(i) {
+        if b.jobs[i].state == .Active || b.jobs[i].state == .Queued { b.jobs[i].state = .Paused; b.dirty = true }
+    }
+}
+
+pub fn Board.resume(mut b: Board, id: u64) {
+    if b.find(id) is .Some(i) {
+        if b.jobs[i].state == .Paused || b.jobs[i].state == .Failed { b.jobs[i].state = .Queued; b.dirty = true }
+    }
+}
+
+pub fn Board.finished(mut b: Board, id: u64, path: str) {
+    if b.find(id) is .Some(i) {
+        b.jobs[i].state = .Done
+        b.jobs[i].path = path.clone()
+        b.jobs[i].headers = []
+        b.jobs[i].part = ""
+        b.jobs[i].stage = ""
+        b.jobs[i].unpack_only = false
+        b.jobs[i].received = std.num.max(b.jobs[i].received, b.jobs[i].total)
+        b.dirty = true
+    }
+}
+
+pub fn Board.failed(mut b: Board, id: u64, why: str) {
+    if b.find(id) is .Some(i) {
+        if b.jobs[i].state == .Active { b.jobs[i].state = .Failed; b.jobs[i].error = why.clone(); b.dirty = true }
+    }
+}
+
+/// The saved list. Downloads cut off by a closed app wait to start again.
+pub fn Board.load(text: str) -> Board {
+    let jobs: Vec<Job> = std.json.decode<Vec<Job>>(text) ?? []
+    let next: u64 = 1
+    for i in 0..jobs.len() {
+        if jobs[i].state == .Active { jobs[i].state = .Queued }
+        next = std.num.max(next, jobs[i].id + 1)
+    }
+    Board { jobs: move jobs, next_id: next }
+}
+
+pub fn size_text(n: u64) -> str {
+    if n < 1024 { return "$n B" }
+    let units = ["KB", "MB", "GB", "TB"]
+    let unit: u64 = 0
+    let tenths = n * 10 / 1024
+    while tenths >= 10240 && unit < 3 { tenths = tenths / 1024; unit += 1 }
+    "${tenths / 10}.${tenths % 10} ${units[unit]}"
+}
+
+/// Takes a job off the list and stops its worker. Finished files stay where they are.
+pub fn Board.remove(mut b: Board, id: u64) {
+    let keep: Vec<Job> = []
+    for j in b.jobs {
+        if j.id != id { keep.push(j.clone()); continue }
+        if j.state != .Done && !j.part.is_empty() {
+            b.trash.push(Trash { id, path: j.part.clone() })
+            b.trash.push(Trash { id, path: "${j.part}.json" })
+        }
+    }
+    b.jobs = move keep
+    b.dirty = true
+}
+
+pub fn Board.clear_done(mut b: Board) {
+    let keep: Vec<Job> = []
+    for j in b.jobs { if j.state != .Done { keep.push(j.clone()) } }
+    b.jobs = move keep
+    b.dirty = true
+}
+
+/// Queues unpacking of a finished download.
+pub fn Board.ask_unpack(mut b: Board, id: u64) {
+    if b.find(id) is .Some(i) {
+        if b.jobs[i].state == .Done { b.jobs[i].state = .Queued; b.jobs[i].unpack_only = true; b.dirty = true }
+    }
+}

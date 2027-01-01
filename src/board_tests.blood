@@ -1,0 +1,61 @@
+namespace dm
+
+fn sample() -> Board {
+    let b = Board {}
+    let _ = b.add("http://a/1.zip", "C:/d", ["Cookie: x"], false, "")
+    let _ = b.add("http://a/2.zip", "C:/d", [], false, "two")
+    b
+}
+
+fn claimed(mut b: Board) -> u64 { if b.claim() is .Some(j) { j.id } else { 0 } }
+
+test "jobs run in order and only once" {
+    let b = sample()
+    assert claimed(mut b) == 1
+    assert claimed(mut b) == 2
+    assert b.claim().is_none()
+}
+
+test "adding the same unfinished link twice keeps one" {
+    let b = sample()
+    assert b.add("http://a/1.zip", "C:/d", [], false, "") == 1
+    assert b.jobs.len() == 2
+}
+
+test "pause stops the worker and resume queues it" {
+    let b = sample()
+    let _ = b.claim()
+    assert !b.stopped(1)
+    b.pause(1)
+    assert b.stopped(1)
+    b.failed(1, "late error from a paused worker")
+    assert b.jobs[0].state == .Paused
+    b.resume(1)
+    // Its old worker still has the file, so the other job goes first.
+    assert claimed(mut b) == 2
+    b.let_go(1)
+    assert claimed(mut b) == 1
+}
+
+test "cookies are dropped when a job is done" {
+    let b = sample()
+    b.finished(1, "C:/d/1.zip")
+    assert b.jobs[0].headers.is_empty()
+}
+
+test "a saved list survives a restart" {
+    let b = sample()
+    let _ = b.claim()
+    let again = Board.load(std.json.encode(b.jobs))
+    assert again.jobs.len() == 2
+    assert again.jobs[0].state == .Queued
+    assert again.next_id == 3
+    assert Board.load("not json").jobs.is_empty()
+}
+
+test "sizes read well" {
+    assert size_text(12) == "12 B"
+    assert size_text(1536) == "1.5 KB"
+    assert size_text(117224646) == "111.7 MB"
+    assert size_text(5368709120) == "5.0 GB"
+}
