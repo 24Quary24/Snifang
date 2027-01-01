@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Snifang",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Finds media on pages, even when it is disguised, and sends downloads to the Snifang app.",
   "browser_specific_settings": {
     "gecko": { "id": "snifang@snifang.app", "strict_min_version": "140.0", "data_collection_permissions": { "required": ["none"] } }

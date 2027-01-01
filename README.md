@@ -11,7 +11,7 @@
 - **Downloads in parts.** Up to 32 connections per file. Each part is written straight to its final place, so there is no joining step at the end.
 - **Keeps going.** It survives dropped connections, busy servers and crashes, and resumes where it stopped. If the file changed on the server, it starts again instead of mixing two versions.
 - **Finds hidden media.** The extension reads the first bytes of what a page loads, so a playlist named `.txt` or `.png` is still recognised. It can also clean videos that have pictures glued between their pieces.
-- **Downloads videos in the quality you pick.** A button appears on players, including YouTube. Its menu lists the qualities, and it can shrink to a small square.
+- **Downloads videos in the quality you pick.** An icon appears on players, including YouTube. It lists the qualities with codec, bitrate and size. Drag it where you like, and each site remembers its place. It hides in fullscreen.
 - **Shows what is going on.** Each download gets a small window with progress, speed and time left. **Details** shows every connection and which parts of the file have arrived.
 - **Takes over downloads from Zen.** It sends the same cookies and headers Zen uses, so file hosts you are logged in to work. Before taking over, it checks that it can get the file. If it can't, Zen carries on with the download.
 - **Stays out of the way.** It runs at low priority, including video joining and unpacking.
@@ -34,7 +34,7 @@ You need 64-bit Windows 11, [Zen](https://zen-browser.app), and [yt-dlp](https:/
 ## Use
 
 - Click a download in Zen and it appears in Snifang.
-- On a video, use the button on the player. Its arrow picks the quality.
+- On a video, click the icon on the player and pick a quality.
 - For anything else that plays, click the Snifang icon to see what was found.
 - Right-click a link, a player or a page to send it to Snifang.
 - The extension's settings hold the list of file endings and the sites it should leave alone.

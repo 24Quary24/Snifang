@@ -1,20 +1,18 @@
-// Notices players, including ones whose video cannot be caught on the network, and puts a button on them.
+// Puts a download button on every video player of a page, whether it plays yet or not.
 (() => {
-  const SHOWN_MS = 3000;
   const MAIN = "var(--a)";
-  const OVER = "color-mix(in srgb, var(--a) 90%, white)";
+  const OVER = "color-mix(in srgb, var(--a) 85%, white)";
   const DARK = "color-mix(in srgb, var(--a) 78%, black)";
-  const DARK_OVER = "color-mix(in srgb, var(--a) 88%, black)";
+  const DARK_OVER = "color-mix(in srgb, var(--a) 92%, black)";
   const PANEL = "#1b1b1e";
-  const LEVELS = { highres: 4320, hd2880: 2880, hd2160: 2160, hd1440: 1440, hd1080: 1080, hd720: 720, large: 480, medium: 360, small: 240 };
-  const USUAL = [2160, 1440, 1080, 720, 480];
-  let video = null;
-  let choices = false; // whether this video comes in several qualities
-  let hideAt = 0;
-  let following = false;
-  let closed = false;
-  let open = false;
-  let settings = { button: true, small: false, accent: "#7c3aed" };
+  const LINE = "1px solid #333339";
+  const DOWN = "M12 4v11M7 10.5l5 5 5-5M5 20h14";
+  const CROSS = "M7 7l10 10M17 7L7 17";
+  const DRAG_PX = 5;
+  const site = location.hostname;
+  const settings = { button: true, small: true, accent: "#7c3aed", spots: {} };
+  const widgets = new Map(); // video -> widget
+  const asked = new WeakMap(); // video -> the source that was last checked
 
   function make(tag, style, ...children) {
     const e = document.createElement(tag);
@@ -29,13 +27,13 @@
     const p = document.createElementNS(ns, "path");
     for (const [k, v] of Object.entries({ viewBox: "0 0 24 24", width: size, height: size, fill: "none", stroke: "currentColor", "stroke-width": 2.2, "stroke-linecap": "round", "stroke-linejoin": "round" })) svg.setAttribute(k, v);
     p.setAttribute("d", path);
-    svg.style.display = "block";
+    svg.style.cssText = "display:block;flex:none;pointer-events:none";
     svg.append(p);
     return svg;
   }
 
   function button(label, style, back, over, press, ...children) {
-    const b = make("button", { all: "unset", boxSizing: "border-box", cursor: "pointer", display: "flex", alignItems: "center", gap: "10px", color: "var(--ink)", font: "600 15px system-ui, sans-serif", background: back, ...style }, ...children);
+    const b = make("button", { all: "unset", boxSizing: "border-box", cursor: "pointer", display: "flex", alignItems: "center", gap: "10px", color: "var(--ink)", font: "600 15px system-ui, sans-serif", background: back, transition: "background .12s", ...style }, ...children);
     if (label) { b.setAttribute("aria-label", label); b.title = label; }
     b.addEventListener("mouseenter", () => { b.style.background = over; });
     b.addEventListener("mouseleave", () => { b.style.background = back; });
@@ -45,136 +43,270 @@
     return b;
   }
 
-  const DOWN = "M12 4v11M7 10.5l5 5 5-5M5 20h14";
-  /** The app's color, and text that can be read on it. */
-  function dress() {
-    const n = parseInt(settings.accent.slice(1), 16);
-    const light = ((n >> 16) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000 > 150;
-    host.style.setProperty("--a", settings.accent);
-    host.style.setProperty("--ink", light ? "#111113" : "#ffffff");
+  function length(s) {
+    if (!Number.isFinite(s) || s <= 0) return "";
+    const n = Math.round(s);
+    const two = (x) => String(x).padStart(2, "0");
+    return n >= 3600 ? `${Math.floor(n / 3600)}:${two(Math.floor(n / 60) % 60)}:${two(n % 60)}` : `${Math.floor(n / 60)}:${two(n % 60)}`;
   }
 
-  const text = make("span", { whiteSpace: "nowrap" }, "Download video");
-  const box = { display: "flex", borderRadius: "3px", overflow: "hidden", boxShadow: "0 4px 18px rgba(0,0,0,.5)" };
-  const side = { width: "42px", height: "48px", justifyContent: "center" };
-  const more = button("Choose quality", side, MAIN, OVER, () => toggle(), icon("M6 9l6 6 6-6", 18));
-  const large = make("div", box,
-    button("", { height: "48px", padding: "0 10px 0 16px" }, MAIN, OVER, () => grab(""), icon(DOWN, 22), text),
-    more,
-    button("Make this button small", side, DARK, DARK_OVER, () => resize(true), icon("M6 12h12", 18)),
-    button("Hide on this page", side, DARK, DARK_OVER, () => { closed = true; host.remove(); }, icon("M7 7l10 10M17 7L7 17", 18)));
-  const small = make("div", box, button("Download with Snifang", { width: "48px", height: "48px", justifyContent: "center" }, MAIN, OVER, () => toggle(), icon(DOWN, 24)));
-  const menu = make("div", { display: "none", flexDirection: "column", minWidth: "210px", maxHeight: "330px", overflowY: "auto", padding: "6px", borderRadius: "3px", background: PANEL, boxShadow: "0 6px 24px rgba(0,0,0,.6)" });
-  const host = make("div", { all: "initial", position: "fixed", zIndex: "2147483647", display: "none" });
-  const root = host.attachShadow({ mode: "closed" }); // pages cannot reach in and press it
-  root.append(make("div", { display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "8px" }, large, small, menu));
-
-  /** The qualities this video has, if the site tells, or the usual ones. */
-  function heights() {
-    if (!/(^|\.)youtube(-nocookie)?\.com$/.test(location.hostname)) return USUAL;
+  /** What YouTube's own player knows, so its list shows at once. */
+  function ownFormats() {
+    if (!/(^|\.)youtube(-nocookie)?\.com$/.test(site)) return null;
     try {
-      const names = document.getElementById("movie_player").wrappedJSObject.getAvailableQualityLevels();
-      const found = Array.from(names, (n) => LEVELS[String(n)]).filter(Boolean);
-      return found.length ? found : USUAL;
+      const r = JSON.parse(window.wrappedJSObject.JSON.stringify(document.getElementById("movie_player").wrappedJSObject.getPlayerResponse()));
+      if (!location.href.includes(r.videoDetails.videoId)) return null;
+      const list = r.streamingData.adaptiveFormats.map((f) => ({ height: f.height, width: f.width, tbr: f.bitrate / 1000, filesize: Number(f.contentLength) || 0, vcodec: /^video/.test(f.mimeType) ? /codecs="([^"]*)/.exec(f.mimeType)?.[1] : "none" }));
+      return list.length ? list : null;
     } catch {
-      return USUAL;
+      return null;
     }
   }
 
-  function fillMenu() {
-    const entry = (label, press, dim) => button("", { padding: "10px 12px", borderRadius: "2px", font: "500 14px system-ui, sans-serif", color: dim ? "#a0a0a8" : "#fff" }, PANEL, "#333339", press, label);
-    const list = [entry(choices ? "Best quality" : "Download", () => grab(""))];
-    if (choices) {
-      for (const h of heights()) list.push(entry(h + "p" + (h === 2160 ? "  4K" : h === 1080 ? "  Full HD" : ""), () => grab(String(h))));
-      list.push(entry("Audio only", () => grab("audio")));
+  function widget(video, choices) {
+    let open = false;
+    let drag = null;
+    let dragged = false;
+    let busy = false;
+    let request = 0;
+    const text = make("span", { whiteSpace: "nowrap", pointerEvents: "none" }, "Download video");
+    const box = { display: "flex", width: "max-content", borderRadius: "3px", overflow: "hidden", boxShadow: "0 3px 14px rgba(0,0,0,.5)", touchAction: "none" };
+    const side = { width: "38px", height: "40px", justifyContent: "center" };
+    const large = make("div", box,
+      button("", { height: "40px", padding: "0 10px 0 14px", font: "600 14px system-ui, sans-serif" }, MAIN, OVER, () => grab([""]), icon(DOWN, 20), text),
+      button("Choose quality", side, MAIN, OVER, () => toggle(), icon("M6 9l6 6 6-6", 18)),
+      button("Make this button small", side, DARK, DARK_OVER, () => resize(true), icon("M6 12h12", 18)),
+      button("Hide on this page", side, DARK, DARK_OVER, () => hide(), icon(CROSS, 18)));
+    const small = make("div", box, button("Download this video. Drag to move.", { width: "40px", height: "40px", justifyContent: "center" }, MAIN, OVER, () => toggle(), icon(DOWN, 21)));
+    const menu = make("div", { display: "none", flexDirection: "column", boxSizing: "border-box", width: "330px", overflowY: "auto", padding: "6px", borderRadius: "3px", background: PANEL, boxShadow: "0 6px 24px rgba(0,0,0,.6)", color: "#fff", font: "500 13.5px system-ui, sans-serif", scrollbarWidth: "thin", scrollbarColor: "#55555f transparent" });
+    const stack = make("div", { display: "flex", flexDirection: "column", gap: "8px" }, large, small, menu);
+    const host = make("div", { all: "initial", position: "fixed", zIndex: "2147483647", display: "none" });
+    host.attachShadow({ mode: "closed" }).append(stack); // pages cannot reach in and press it
+
+    const row = (label, detail, press) => button("", { height: "36px", flex: "none", padding: "0 10px", borderRadius: "2px", color: "#fff", font: "inherit", justifyContent: "space-between" }, PANEL, "#3a3a43", press, make("span", { whiteSpace: "nowrap" }, label), make("span", { color: "#a0a0a8", fontSize: "12px", whiteSpace: "nowrap" }, detail));
+    const note = (words) => make("div", { height: "36px", flex: "none", display: "flex", alignItems: "center", padding: "0 10px", color: "#a0a0a8" }, words);
+
+    async function fillMenu() {
+      const mine = ++request;
+      const name = make("div", { flex: "1", minWidth: "0", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: "600" }, document.title || site);
+      const tool = (label, path, press) => button(label, { width: "30px", height: "30px", flex: "none", justifyContent: "center", borderRadius: "2px", color: "#c8c8d0" }, PANEL, "#3a3a43", press, icon(path, 16));
+      const time = make("span", { color: "#a0a0a8", fontSize: "12px" }, length(video.duration));
+      const moved = settings.spots[site] ? [tool("Back to the corner", "M9 7H4V2M4 7a9 9 0 1 1-1 6", () => move(null))] : [];
+      const head = make("div", { display: "flex", alignItems: "center", gap: "6px", height: "44px", flex: "none", padding: "0 4px 0 10px", borderBottom: LINE, marginBottom: "6px", boxSizing: "border-box" }, name, time, ...moved,
+        tool(settings.small ? "Make this button large" : "Make this button small", settings.small ? "M14 5h5v5M10 19H5v-5M19 5l-6 6M5 19l6-6" : "M6 12h12", () => resize(!settings.small)), tool("Hide on this page", CROSS, hide));
+      if (!choices) {
+        const kind = (/\.(\w{2,4})$/.exec(new URL(video.currentSrc, location.href).pathname)?.[1] || "video").toUpperCase();
+        menu.replaceChildren(head, row("Download", [kind, video.videoHeight ? video.videoHeight + "p" : ""].filter(Boolean).join(" · "), () => grab([""])));
+        return;
+      }
+      const wait = note("Looking for qualities…");
+      menu.replaceChildren(head, row("Best quality", "video and sound", () => grab([""])), row("Audio only", "", () => grab(["audio"])), wait);
+      const list = await browser.runtime.sendMessage({ cmd: "formats", source: video.currentSrc || "", own: ownFormats(), duration: video.duration || 0 }).catch(() => []);
+      if (mine !== request) return;
+      // New lines only ever come below the ones already there, so nothing moves under the mouse.
+      wait.replaceWith(...list.map((f) => row(f.label, f.detail, () => grab([f.value]))));
+      if (list.length > 1) menu.append(make("div", { borderTop: LINE, margin: "6px 0", flex: "none" }), row("Download all", list.length + " files", () => grab(list.map((f) => f.value))));
+      place();
     }
-    if (settings.small) {
-      list.push(make("div", { height: "1px", background: "#333339", margin: "6px 4px" }));
-      list.push(entry("Make this button large", () => resize(false), true), entry("Hide on this page", () => { closed = true; host.remove(); }, true));
+
+    function toggle(want = !open) {
+      open = want;
+      if (open) fillMenu(); else request++;
+      menu.style.display = open ? "flex" : "none";
+      place();
     }
-    menu.replaceChildren(...list);
+
+    function resize(tiny) {
+      toggle(false);
+      settings.small = tiny;
+      browser.storage.local.set({ small: tiny });
+      place();
+    }
+
+    function hide() {
+      toggle(false);
+      hidden = location.href;
+      placeAll();
+    }
+
+    /** Remembers the place for this site, measured from the player's top right corner. */
+    async function move(spot) {
+      toggle(false);
+      const { spots = {} } = await browser.storage.local.get("spots"); // other tabs may have added sites
+      if (spot) spots[site] = spot; else delete spots[site];
+      settings.spots = spots;
+      browser.storage.local.set({ spots });
+      placeAll();
+    }
+
+    function place() {
+      if (!host.isConnected) document.documentElement.append(host);
+      const r = video.getBoundingClientRect();
+      const full = document.fullscreenElement || (innerHeight >= screen.height && r.height >= innerHeight - 2);
+      const shown = settings.button && !full && hidden !== location.href && onlyOne(video) && fits(r) && r.bottom > 60 && r.top < innerHeight - 40 && r.right > 60 && r.left < innerWidth - 40;
+      host.style.display = shown ? "block" : "none";
+      if (!shown) return;
+      const tiny = settings.small && !busy;
+      large.style.display = tiny ? "none" : "flex";
+      small.style.display = tiny ? "flex" : "none";
+      const bar = tiny ? small : large;
+      const wide = document.documentElement.clientWidth;
+      const spot = drag?.spot || settings.spots[site] || { x: 12, y: 12 };
+      const right = Math.min(Math.max(wide - r.right + spot.x, 4), wide - bar.offsetWidth - 4);
+      const top = Math.min(Math.max(r.top + spot.y, 4), innerHeight - 44);
+      // The menu opens to wherever there is room.
+      const up = top > innerHeight - 300 && top > innerHeight / 2;
+      const toRight = wide - right < 340;
+      stack.style.flexDirection = up ? "column-reverse" : "column";
+      stack.style.alignItems = toRight ? "flex-start" : "flex-end";
+      menu.style.maxHeight = Math.max(110, (up ? top : innerHeight - top - 40) - 16) + "px";
+      host.style.top = up ? "auto" : top + "px";
+      host.style.bottom = up ? innerHeight - top - 40 + "px" : "auto";
+      host.style.right = toRight ? "auto" : right + "px";
+      host.style.left = toRight ? wide - right - bar.offsetWidth + "px" : "auto";
+    }
+
+    function say(words) {
+      text.textContent = words;
+      busy = words !== "Download video";
+      place();
+    }
+
+    async function grab(qualities) {
+      toggle(false);
+      say("Sending…");
+      let error = "";
+      for (const quality of qualities) {
+        const r = await browser.runtime.sendMessage({ cmd: "grab", source: video.currentSrc || "", quality }).catch((x) => ({ ok: false, error: x.message }));
+        if (!r.ok) { error = r.error; break; }
+      }
+      say(error ? "Failed: " + error : "Sent to Snifang");
+      setTimeout(() => say("Download video"), error ? 5000 : 2000);
+    }
+
+    for (const bar of [large, small]) {
+      bar.addEventListener("pointerdown", (e) => {
+        dragged = false;
+        if (e.button !== 0 || !e.isTrusted) return;
+        const r = video.getBoundingClientRect();
+        const b = bar.getBoundingClientRect();
+        drag = { x: e.clientX, y: e.clientY, from: { x: r.right - b.right, y: b.top - r.top }, spot: null };
+      });
+      bar.addEventListener("pointermove", (e) => {
+        if (!drag) return;
+        const dx = e.clientX - drag.x;
+        const dy = e.clientY - drag.y;
+        if (!drag.spot && Math.hypot(dx, dy) < DRAG_PX) return;
+        if (!drag.spot) { bar.setPointerCapture(e.pointerId); if (open) toggle(false); }
+        drag.spot = { x: Math.round(drag.from.x - dx), y: Math.round(drag.from.y + dy) };
+        place();
+      });
+      const drop = () => {
+        const spot = drag?.spot;
+        drag = null;
+        if (spot) { dragged = true; settings.spots[site] = spot; move(spot); }
+      };
+      bar.addEventListener("pointerup", drop);
+      bar.addEventListener("pointercancel", drop);
+      // Letting go after a drag must not count as a click.
+      bar.addEventListener("click", (e) => { if (dragged) { dragged = false; e.stopPropagation(); e.preventDefault(); } }, true);
+    }
+
+    return {
+      host, place,
+      close: () => { if (open) toggle(false); },
+      set choices(v) { choices = v; },
+      dress() {
+        const n = parseInt(settings.accent.slice(1), 16);
+        const light = ((n >> 16) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000 > 150;
+        host.style.setProperty("--a", settings.accent);
+        host.style.setProperty("--ink", light ? "#111113" : "#ffffff");
+      },
+    };
   }
 
-  function toggle(want = !open) {
-    open = want;
-    if (open) fillMenu();
-    menu.style.display = open ? "flex" : "none";
-    show();
+  let hidden = ""; // the address of the page where the user hid the button
+  let known = false; // on video sites the page is one video, so only its biggest player counts
+  const area = (v) => { const r = v.getBoundingClientRect(); return r.width * r.height; };
+  const fits = (r) => r.width >= 200 && r.height >= 110;
+  const onlyOne = (v) => !known || ![...widgets.keys()].some((o) => o !== v && o.isConnected && area(o) > area(v));
+
+  function placeAll() { for (const w of widgets.values()) w.place(); }
+
+  // Sites move and resize players at any time. Follow closely while something happens, loosely otherwise.
+  let busyUntil = 0;
+  let following = false;
+  function follow() {
+    placeAll();
+    following = Date.now() < busyUntil;
+    if (following) requestAnimationFrame(follow);
+  }
+  function stir() {
+    if (!widgets.size) return;
+    busyUntil = Date.now() + 1000;
+    if (!following) { following = true; requestAnimationFrame(follow); }
   }
 
-  function resize(tiny) {
-    settings.small = tiny;
-    browser.storage.local.set({ small: tiny });
-    toggle(false);
-  }
-
-  function place() {
-    const r = video.getBoundingClientRect();
-    if (!video.isConnected || r.width < 200 || r.height < 110 || r.bottom < 60 || r.top > innerHeight - 40) {
-      host.style.display = "none";
+  async function check(m) {
+    const source = m.currentSrc || "";
+    const has = source || m.readyState > 0 || m.querySelector("source[src]");
+    const key = location.href + " " + source;
+    // Very short clips are decoration. A player that has not loaded yet has no length.
+    if (!has || m.duration < 3 || asked.get(m) === key || (m instanceof HTMLVideoElement && !fits(m.getBoundingClientRect()))) return;
+    if (!(m instanceof HTMLVideoElement) && m.paused) return;
+    asked.set(m, key);
+    const answer = await browser.runtime.sendMessage({ cmd: "playing", source }).catch(() => null);
+    if (!(m instanceof HTMLVideoElement)) return;
+    const w = widgets.get(m);
+    if (!answer) {
+      if (w) { w.host.remove(); widgets.delete(m); }
       return;
     }
-    const tiny = settings.small && !text.dataset.busy;
-    large.style.display = tiny ? "none" : "flex";
-    small.style.display = tiny ? "flex" : "none";
-    more.style.display = choices ? "flex" : "none";
-    host.style.display = "block";
-    host.style.top = Math.max(r.top, 0) + 14 + "px";
-    menu.style.maxHeight = Math.max(110, innerHeight - Math.max(r.top, 0) - 90) + "px";
-    host.style.right = Math.max(document.documentElement.clientWidth - r.right, 0) + 14 + "px";
+    known = answer.known;
+    if (w) w.choices = answer.choices;
+    else {
+      const made = widget(m, answer.choices);
+      made.dress();
+      widgets.set(m, made);
+    }
+    stir();
   }
 
-  /** Sites move and resize their player at any time, so stay on it while visible. */
-  function follow() {
-    following = (open || Date.now() < hideAt) && host.isConnected;
-    if (!following) { host.style.display = "none"; return; }
-    place();
-    requestAnimationFrame(follow);
+  /** All players, including ones inside a page's own building blocks. */
+  function players(root, deep) {
+    const found = [...root.querySelectorAll("video, audio")];
+    if (deep) {
+      for (const e of root.querySelectorAll("*")) {
+        const inner = e.localName.includes("-") && e.openOrClosedShadowRoot;
+        if (inner) found.push(...players(inner, true));
+      }
+    }
+    return found;
   }
 
-  function show() {
-    if (closed || !settings.button || !video) return;
-    if (!host.isConnected) document.documentElement.append(host);
-    hideAt = Date.now() + SHOWN_MS;
-    if (!following) follow();
+  let turn = 0;
+  function scan() {
+    if (document.hidden || !settings.button) return;
+    for (const m of players(document, turn++ % 3 === 0)) check(m);
+    for (const [v, w] of widgets) if (!v.isConnected) { w.host.remove(); widgets.delete(v); }
+    if (!following) placeAll();
   }
 
-  function say(words) {
-    text.textContent = words;
-    text.dataset.busy = words === "Download video" ? "" : "1";
-    show();
-  }
-
-  async function grab(quality) {
-    toggle(false);
-    say("Sending…");
-    const r = await browser.runtime.sendMessage({ cmd: "grab", source: video.currentSrc || "", quality }).catch((x) => ({ ok: false, error: x.message }));
-    say(r.ok ? "Sent to Snifang" : "Failed: " + r.error);
-    setTimeout(() => say("Download video"), r.ok ? 2000 : 5000);
-  }
-
-  function playing(e) {
-    const m = e.target;
-    if (!(m instanceof HTMLMediaElement) || m.duration < 3) return;
-    browser.runtime.sendMessage({ cmd: "playing", source: m.currentSrc || "" }).then((known) => {
-      if (!known || !(m instanceof HTMLVideoElement)) return;
-      video = m;
-      choices = known.choices;
-      show();
-    }).catch(() => {});
-  }
-
-  // Media events do not bubble, but they can be seen on the way down.
-  document.addEventListener("playing", playing, true);
-  document.addEventListener("mousemove", (e) => {
-    if (!video || closed) return;
-    const r = video.getBoundingClientRect();
-    if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) show();
-  }, { capture: true, passive: true });
-  document.addEventListener("pointerdown", (e) => { if (open && e.target !== host) toggle(false); }, { capture: true, passive: true });
-  document.addEventListener("keydown", (e) => { if (open && e.key === "Escape") toggle(false); }, true);
-  browser.storage.local.get(settings).then((s) => { settings = s; dress(); });
-  browser.storage.onChanged.addListener((c) => { for (const k in c) if (k in settings) settings[k] = c[k].newValue; dress(); });
-  // Players that were already running when this script arrived.
-  for (const m of document.querySelectorAll("video, audio")) if (!m.paused) playing({ target: m });
+  document.addEventListener("playing", (e) => { if (e.target instanceof HTMLMediaElement) check(e.target); stir(); }, true);
+  document.addEventListener("fullscreenchange", () => { for (const w of widgets.values()) w.close(); placeAll(); stir(); });
+  for (const type of ["mousemove", "wheel"]) document.addEventListener(type, stir, { capture: true, passive: true });
+  addEventListener("scroll", stir, { capture: true, passive: true });
+  addEventListener("resize", stir, { passive: true });
+  document.addEventListener("pointerdown", (e) => { for (const w of widgets.values()) if (e.target !== w.host) w.close(); }, { capture: true, passive: true });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") for (const w of widgets.values()) w.close(); }, true);
+  browser.storage.onChanged.addListener((c) => {
+    for (const k in c) if (k in settings && c[k].newValue !== undefined) settings[k] = c[k].newValue;
+    for (const w of widgets.values()) w.dress();
+    placeAll();
+  });
+  browser.storage.local.get(settings).then((s) => {
+    Object.assign(settings, s);
+    scan();
+    setInterval(scan, 1000);
+  });
 })();

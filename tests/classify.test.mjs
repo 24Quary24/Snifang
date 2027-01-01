@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_ENDINGS, classify, decide, isDownload, itemKey, listed, pageKind, shouldPeek, sizeOf, sniff } from "../extension/classify.js";
+import { choicesOf, DEFAULT_ENDINGS, classify, decide, isDownload, itemKey, listed, pageKind, shouldPeek, sizeOf, sniff } from "../extension/classify.js";
 
 const bytes = (...parts) => Uint8Array.from(parts.flatMap((p) => typeof p === "string" ? [...p].map((c) => c.charCodeAt(0)) : p));
 const ts = () => { const b = new Uint8Array(600); b[0] = b[188] = b[376] = b[564] = 0x47; return [...b]; };
@@ -74,4 +74,17 @@ test("only pages that hold a video are offered", () => {
   assert.equal(pageKind("https://www.youtube.com/"), null);
   assert.equal(pageKind("https://notyoutube.com/watch?v=abc"), "maybe");
   assert.equal(pageKind("about:blank"), null);
+});
+
+test("qualities are listed once each, best first", () => {
+  const list = choicesOf([
+    { height: 90, width: 160, vcodec: "none" }, { vcodec: "none", tbr: 128 }, { height: 48, width: 27, vcodec: "avc1" },
+    { height: 1080, width: 1920, vcodec: "avc1.64", tbr: 4000 }, { height: 1080, width: 1920, vcodec: "av01.0", tbr: 2000, filesize: 50 * 2 ** 20 },
+    { height: 1280, width: 720, vcodec: "vp9", tbr: 800 },
+  ], 100);
+  assert.deepEqual(list, [
+    { value: "1080", label: "1080p Full HD", detail: "AV1 · 2000 kbps · 50 MB" },
+    { value: "720", label: "720p HD", detail: "VP9 · 800 kbps · 10 MB" },
+  ]);
+  for (const nothing of [null, [], [{ vcodec: "avc1" }], "x"]) assert.equal(choicesOf(nothing, 0).length, 5);
 });

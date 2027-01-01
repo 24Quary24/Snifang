@@ -3,7 +3,7 @@ import { DEFAULT_ENDINGS } from "./classify.js";
 
 const $ = (id) => document.getElementById(id);
 const words = (s) => [...new Set(s.split(/[\s,;]+/).filter(Boolean))];
-const s = await browser.storage.local.get({ takeover: true, button: true, small: false, endings: DEFAULT_ENDINGS, skip: [] });
+const s = await browser.storage.local.get({ takeover: true, button: true, small: true, endings: DEFAULT_ENDINGS, skip: [] });
 
 $("takeover").checked = s.takeover;
 $("button").checked = s.button;

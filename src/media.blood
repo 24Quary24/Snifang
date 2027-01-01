@@ -41,6 +41,29 @@ pub fn media_args(job: Job, s: Settings) -> Vec<str> {
     out
 }
 
+/// Asks yt-dlp which versions of a video there are. Gives its JSON list, unchecked beyond its shape.
+pub fn read_formats(url: str, headers: [str], s: Settings) -> Option<str> needs { std.sys.Process, std.sys.Clock } {
+    let list = Board {}
+    let _ = list.add(url, "", headers, true, "")
+    let cmd = std.sys.command("yt-dlp")
+    for a in ["--ignore-config", "--config-locations", "-", "--js-runtimes", "node", "--no-playlist", "--quiet", "--no-warnings", "--encoding", "utf-8", "--skip-download", "--print", "%(formats.:.{height,width,vcodec,tbr,filesize,filesize_approx})j", "--", url.clone()] { std.sys.arg(mut cmd, a) }
+    let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: false }
+    let started = try std.sys.spawn_io(cmd, options)
+    let child = match move started { .Ok(c) => move c, .Err(_) => return .None }
+    child.write_all(std.bytes.of_str(media_secrets(list.jobs[0], s))) ?? ()
+    child.close_stdin()
+    let out = std.bytes.Bytes.new()
+    let clock = std.time.Timer.start()
+    while true {
+        if clock.elapsed_ms() > 30_000 || out.len() > 900_000 { std.sys.IoChild.abort(move child); return .None }
+        let got = child.read_stdout_within(mut out, 300_000_000) catch { e => if e.kind is .TimedOut { continue } else { break } }
+        if got == 0 { break }
+    }
+    let _ = try std.sys.IoChild.close(move child)
+    let text = (out.to_str() ?? "").trim().clone()
+    if text.starts_with("[") && text.ends_with("]") && !text.contains("\n") { .Some(text) } else { .None }
+}
+
 fn quality_of(job: Job, s: Settings) -> str {
     if !job.quality.is_empty() { return job.quality.clone() }
     match s.quality { .Best => "", .P1080 => "1080", .P720 => "720", .Audio => "audio" }

@@ -147,3 +147,28 @@ export function itemKey(url) {
   for (const k of ["range", "bytestart", "byteend", "rn", "rbuf"]) x.searchParams.delete(k);
   return x.href;
 }
+
+const USUAL = [2160, 1440, 1080, 720, 480];
+const CODECS = [[/^av01/, "AV1"], [/^vp0?9/, "VP9"], [/^(hev|hvc)/, "H.265"], [/^(vp0?8)/, "VP8"], [/^avc/, "H.264"]];
+const NAMES = { 4320: "8K", 2160: "4K", 1440: "2K", 1080: "Full HD", 720: "HD" };
+
+/** The qualities to offer: one line per resolution, described by the version yt-dlp would take. */
+export function choicesOf(formats, duration) {
+  const best = new Map();
+  for (const f of Array.isArray(formats) ? formats : []) {
+    if (!f || f.vcodec === "none" || !(f.height > 0)) continue;
+    // Upright videos are named by their width, as sites and yt-dlp do.
+    const res = f.width > 0 ? Math.min(f.width, f.height) : f.height;
+    const codec = CODECS.findIndex(([test]) => test.test(f.vcodec || ""));
+    const rank = [codec < 0 ? CODECS.length : codec, -(f.tbr || 0)];
+    const old = best.get(res);
+    if (!old || rank[0] < old.rank[0] || (rank[0] === old.rank[0] && rank[1] < old.rank[1])) best.set(res, { f, rank, codec });
+  }
+  // Some sites do not tell. yt-dlp then takes the closest one that exists.
+  if (!best.size) return USUAL.map((h) => ({ value: String(h), label: h + "p " + (NAMES[h] || ""), detail: "or the closest" }));
+  return [...best].sort((a, b) => b[0] - a[0]).filter(([res]) => res >= 100).map(([res, { f, codec }]) => {
+    const bytes = f.filesize || f.filesize_approx || (f.tbr && duration ? (f.tbr * 1000 / 8) * duration : 0);
+    const size = bytes >= 1e9 ? (bytes / 2 ** 30).toFixed(1) + " GB" : bytes ? Math.max(1, Math.round(bytes / 2 ** 20)) + " MB" : "";
+    return { value: String(res), label: (res + "p " + (NAMES[res] || "")).trim(), detail: [codec < 0 ? "" : CODECS[codec][1], f.tbr ? Math.round(f.tbr) + " kbps" : "", size].filter(Boolean).join(" · ") };
+  });
+}

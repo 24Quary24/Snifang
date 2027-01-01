@@ -1,5 +1,5 @@
 import { ink } from "./look.js";
-import { DEFAULT_ENDINGS, classify, decide, headerMap, isDownload, isYouTube, itemKey, pageKind, shouldPeek, sizeOf, sniff } from "./classify.js";
+import { choicesOf, DEFAULT_ENDINGS, classify, decide, headerMap, isDownload, isYouTube, itemKey, pageKind, shouldPeek, sizeOf, sniff } from "./classify.js";
 
 const HOST = "app.snifang.bridge";
 const WEB = { urls: ["http://*/*", "https://*/*"] };
@@ -215,7 +215,7 @@ function playerStarted(source, sender) {
     tabs.get(tabId).set("page:" + sender.frameId, { url, kind: "page", size: 0, headers: [] });
     badge(tabId);
   }
-  return { choices };
+  return { choices, known: kind === "known" };
 }
 
 /** The button on a player. Takes the best thing known about that video. */
@@ -231,11 +231,32 @@ async function grab(source, sender, quality) {
   return sendPage(url, sender.tab, quality);
 }
 
+const lists = new Map(); // address -> { time, work }, because asking takes a few seconds
+
+/** The qualities of the video in a player. The app asks yt-dlp when the page does not say. */
+async function formats(m, sender) {
+  if (Array.isArray(m.own)) return choicesOf(m.own, m.duration);
+  const page = pageOf(sender);
+  const stream = pageKind(page) === "known" ? null : [...(tabs.get(sender.tab.id) || new Map()).values()].filter((i) => i.kind === "stream").pop();
+  const url = stream ? stream.url : page;
+  let known = lists.get(url);
+  if (!known || Date.now() - known.time > 600000) {
+    const headers = stream ? stream.headers : await headersFor(page, sender.tab.url, sender.tab.cookieStoreId);
+    known = { time: Date.now(), work: browser.runtime.sendNativeMessage(HOST, { formats: true, url, headers }).then((r) => r.formats, () => null) };
+    lists.set(url, known);
+    if (lists.size > 50) lists.delete(lists.keys().next().value);
+  }
+  const list = await known.work;
+  if (!list) lists.delete(url);
+  return choicesOf(list, m.duration);
+}
+
 const answer = (work) => work.then(() => ({ ok: true }), (e) => ({ ok: false, error: e.message }));
 
 browser.runtime.onMessage.addListener((m, sender) => {
   if (sender.id === browser.runtime.id && sender.tab && /^https?:/i.test(sender.url)) {
     if (m.cmd === "playing") return Promise.resolve(playerStarted(String(m.source), sender));
+    if (m.cmd === "formats") return formats(m, sender);
     if (m.cmd === "grab") return answer(grab(String(m.source), sender, String(m.quality || "")));
     return;
   }

@@ -168,7 +168,7 @@ def main():
         port = s.getsockname()[1]
     prefs = {
         "marionette.port": port, "media.volume_scale": "0.0", "xpinstall.signatures.required": False, "browser.download.folderList": 2, "browser.download.dir": str(saved),
-        "browser.download.useDownloadDir": True, "browser.shell.checkDefaultBrowser": False, "media.autoplay.default": 0,
+        "browser.download.useDownloadDir": True, "browser.shell.checkDefaultBrowser": False, "media.autoplay.default": 0, "full-screen-api.allow-trusted-requests-only": False, "full-screen-api.warning.timeout": 0,
         "zen.welcome-screen.seen": True, "app.update.enabled": False, "datareporting.policy.dataSubmissionEnabled": False,
         "toolkit.telemetry.enabled": False, "browser.safebrowsing.downloads.enabled": False, "extensions.update.enabled": False,
     }
@@ -307,31 +307,42 @@ def main():
             wait_for(there, "the button under the mouse", 12)
             move(x, y, {"type": "pointerDown", "button": 0}, {"type": "pointerUp", "button": 0})
 
-        def box():
-            """Where the button is: left, top, width, height."""
-            move(320, 200)
-            move(330, 210)
-            return z.js("const h = document.documentElement.lastElementChild, b = h.getBoundingClientRect(); return h.style.zIndex === '2147483647' && b.width ? [b.left, b.top, b.width, b.height] : null")
+        def pick(left, top, row, rows):
+            """Clicks a line of the open menu once all its lines are there."""
+            full = 40 + 8 + 12 + 50 + 36 * rows
+            wait_for(lambda: z.js("return document.documentElement.lastElementChild.getBoundingClientRect().height") >= full, "the list of qualities", 20)
+            (pathlib.Path(sys.argv[1]).parent / "menu.png").write_bytes(base64.b64decode(z.do("WebDriver:TakeScreenshot", full=False, hash=False)["value"]))
+            b = z.js("const b = document.documentElement.lastElementChild.getBoundingClientRect(); return [b.left, b.top]")
+            hit(b[0] + 60, b[1] + 40 + 8 + 6 + 50 + 36 * row + 18)
 
-        def minimised():
-            """Minimise it, reload, open the square and pick a quality."""
+        def still():
+            """The icon without any mouse movement."""
+            return z.js("const h = [...document.documentElement.children].findLast(e => e.style.zIndex === '2147483647'), b = h?.getBoundingClientRect(); return b?.width ? [b.left, b.top, b.width, b.height] : null")
+
+        def movable():
+            """The icon shows by itself, hides in fullscreen, and stays where it is dragged."""
             url = f"http://127.0.0.1:{site.server_port}/player"
-            old = set(got.glob("*"))
             z.do("WebDriver:SwitchToWindow", handle=page)
             z.do("WebDriver:Navigate", url=url)
-            b = wait_for(box, "the button")
-            assert b[2] > 250 and b[3] == 48, b
-            hit(b[0] + b[2] - 63, b[1] + 24)
-            wait_for(lambda: (box() or [0] * 4)[2:] == [48, 48], "the small square")
+            b = wait_for(still, "the icon")
+            assert b == [588, 12, 40, 40], b
+            z.js("document.getElementById('v').pause(); document.getElementById('v').requestFullscreen()")
+            wait_for(lambda: z.js("return !!document.fullscreenElement"), "fullscreen")
+            wait_for(lambda: not still(), "the icon to hide in fullscreen", 3)
+            z.js("document.exitFullscreen()")
+            wait_for(lambda: still() == b, "the icon after fullscreen")
+            move(608, 32, {"type": "pointerDown", "button": 0}, *({"type": "pointerMove", "x": 608 - 10 * n, "y": 32 + 4 * n, "duration": 15} for n in range(1, 21)), {"type": "pointerUp", "button": 0})
+            wait_for(lambda: still() == [388, 92, 40, 40], "the icon at its new place", 5)
             z.do("WebDriver:Navigate", url=url)
-            b = wait_for(box, "the square after a reload")
-            assert b[2:] == [48, 48], b
-            hit(b[0] + 24, b[1] + 24)
-            b = z.js("const b = document.documentElement.lastElementChild.getBoundingClientRect(); return [b.left, b.top, b.width, b.height]")
-            (pathlib.Path(sys.argv[1]).parent / "menu.png").write_bytes(base64.b64decode(z.do("WebDriver:TakeScreenshot", full=False, hash=False)["value"]))
-            # Best, 4K, 1440p, 1080p, 720p, 480p, audio, a line, and two more entries.
-            row = (b[3] - 56 - 12 - 13) / 9
-            hit(b[0] + 50, b[1] + 62 + row * 4.5)
+            b = wait_for(still, "the icon after a reload")
+            assert b == [388, 92, 40, 40], b
+
+        def qualities():
+            old = set(got.glob("*"))
+            b = still()
+            hit(b[0] + 20, b[1] + 20)
+            # Best, audio, 4K, 1440p, 1080p, 720p, 480p, all.
+            pick(b[0], b[1], 5, 8)
             f = wait_for(lambda: [f for f in set(got.glob("*")) - old if f.is_file()], "the video", 30)[0]
             assert " 720p." in f.name, f.name
 
@@ -342,7 +353,7 @@ def main():
             z.do("WebDriver:Navigate", url=url)
             z.js(ready)
             find = ("const h = document.documentElement.lastElementChild; const b = h.getBoundingClientRect();"
-                    "return h.style.zIndex === '2147483647' && b.width ? [b.left + 40, b.top + 15] : null")
+                    "return h.style.zIndex === '2147483647' && b.width ? [b.left + 20, b.top + 20] : null")
 
             def spot():
                 move(320, 200)
@@ -357,6 +368,7 @@ def main():
                 shot = z.do("WebDriver:TakeScreenshot", full=False, hash=False)["value"]
                 (pathlib.Path(sys.argv[1]).parent / "button.png").write_bytes(base64.b64decode(shot))
             hit(x, y, spot)
+            pick(0, 0, 0, 2 if "--youtube" not in sys.argv else 4)
             if "--youtube" in sys.argv:
                 time.sleep(1.5)
                 (pathlib.Path(sys.argv[1]).parent / "after.png").write_bytes(base64.b64decode(z.do("WebDriver:TakeScreenshot", full=False, hash=False)["value"]))
@@ -402,7 +414,8 @@ def main():
         check("leaves a link that works once to the browser", lambda: left("once", "ticket.zip"))
         check("leaves a file behind a human check to the browser", lambda: left("human", "locked.zip"))
         check("button on a player that hides its address", button)
-        check("the button minimises, stays small and offers qualities", minimised)
+        check("the icon shows by itself, hides in fullscreen and stays where it is dragged", movable)
+        check("a quality picked from the list", qualities)
         check("button on a real YouTube video", youtube)
         print("all passed" if not bad else f"{bad} failed; files in {root}")
         try:

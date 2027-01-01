@@ -1,6 +1,6 @@
 import { dress } from "./look.js";
 
-const s = await browser.storage.local.get({ button: true, small: false });
+const s = await browser.storage.local.get({ button: true, small: true });
 const size = !s.button ? "off" : s.small ? "small" : "large";
 for (const r of document.querySelectorAll("input[name=size]")) {
   r.checked = r.value === size;

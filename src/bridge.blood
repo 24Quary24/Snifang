@@ -46,6 +46,10 @@ pub fn download_dir() -> str needs { std.sys.Env } {
 @derive(std.Json, Eq, Show)
 pub struct Hello { pub hello: bool }
 
+/// The extension asking which qualities a video has.
+@derive(std.Json, Eq, Show)
+pub struct Ask { pub formats: bool, pub url: str, pub headers: Vec<str> }
+
 @derive(Copy, Eq)
 pub enum Browser { Never, Before, Here }
 
@@ -84,6 +88,10 @@ pub fn parse_color(text: str) -> Option<u64> {
 
 fn reply(ok: bool, error: str) needs { std.sys.Stdio, Native, std.sys.Fs, std.sys.Env } {
     let text = if ok { "{\"ok\":true,\"accent\":\"${color_text(load_settings().accent)}\"}" } else { "{\"ok\":false,\"error\":${std.json.encode(error.clone())}}" }
+    write_reply(text)
+}
+
+fn write_reply(text: str) needs { std.sys.Stdio } {
     let out = std.bytes.Bytes.new()
     out.push_u32_le(text.len().to_u32())
     out.push_str(text)
@@ -133,6 +141,14 @@ pub fn serve_browser(exe: str) -> u8 needs { WinHttp, Native, std.sys.Stdio, std
     std.sys.Fs.write_atomic(seen_file(), std.bytes.of_str("${now_s()}")) ?? ()
     let hello: Option<Hello> = try std.json.decode<Hello>(text)
     if hello is .Some(_) { reply(true, ""); return 0 }
+    let ask: Option<Ask> = try std.json.decode<Ask>(text)
+    if ask is .Some(a) {
+        let url: Result<Url, NetError> = try Url.parse(a.url)
+        if url.is_err() || a.headers.len() > 32 { reply(false, "this link cannot be read"); return 1 }
+        if read_formats(a.url, a.headers, load_settings()) is .Some(list) { write_reply("{\"ok\":true,\"formats\":$list}"); return 0 }
+        reply(false, "the qualities are not known")
+        return 1
+    }
     let m = Incoming.parse(text) ?? { reply(false, "this link cannot be downloaded"); return 1 }
     if refusal(m, load_settings()) is .Some(why) { reply(false, why); return 1 }
     let dir = inbox_dir()
