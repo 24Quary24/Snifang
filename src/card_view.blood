@@ -100,10 +100,10 @@ pub fn draw_card(s: Screen, id: u64, mut v: ui.View<Msg>) {
                 let open: u64 = 0
                 for l in s.links { if l.job == id && l.stage == "Receiving" { open += 1 } }
                 v.row("facts", ui.Box { gap: 10.0 }) { mut v =>
-                    fact(mut v, 156.0, "got", "Downloaded", if j.total > 0 { "${size_text(j.received)} of ${size_text(j.total)}" } else { size_text(j.received) })
-                    fact(mut v, 88.0, "speed", "Speed", if r.speed > 0 { "${size_text(r.speed)}/s" } else { "–" })
-                    fact(mut v, 88.0, "left", "Time left", if r.speed > 0 && j.total > j.received { time_text((j.total - j.received) / r.speed) } else { "–" })
-                    if j.torrent { fact(mut v, 78.0, "open", "People", if j.peers > 0 { "${j.peers}" } else { "–" }) }
+                    fact(mut v, if j.torrent { 140.0 } else { 156.0 }, "got", "Downloaded", if j.total > 0 { "${size_text(j.received)} of ${size_text(j.total)}" } else { size_text(j.received) })
+                    fact(mut v, if j.torrent { 84.0 } else { 88.0 }, "speed", "Speed", if r.speed > 0 { "${size_text(r.speed)}/s" } else { "–" })
+                    fact(mut v, if j.torrent { 74.0 } else { 88.0 }, "left", "Time left", if r.speed > 0 && j.total > j.received { time_text((j.total - j.received) / r.speed) } else { "–" })
+                    if j.torrent { fact(mut v, 116.0, "open", "Seeders / Leechers", if j.peers > 0 { "${j.seeds} / ${leechers(j)}" } else { "–" }) }
                     else { fact(mut v, 78.0, "open", "Connections", if open > 0 { "$open" } else { "–" }) }
                 }
                 graph(mut v, "graph", r.history, HISTORY, 34.0, s.accent)

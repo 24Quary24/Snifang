@@ -37,6 +37,7 @@
 ### Torrents
 - **Magnet links and `.torrent` files**, in the same list as everything else. Paste them, open them, or let Snifang handle them in every browser with one button under **Settings > Torrents**. Nothing else to install.
 - **Pick the files** before it starts, or later with **Files** in the small window.
+- **See who is there.** The list and the small window show how many seeders and leechers you are connected to, and **Details** how many there are altogether.
 - **You decide what you give back.** Torrents upload while they download. By default that stops when the download is finished. Snifang can also go on until you have given back as much as you got, twice that, or for as long as you like.
 - **Goes through your proxy**, and can be tied to one network adapter, such as the one of your VPN. If that is gone, torrents wait instead of using another.
 
@@ -70,6 +71,10 @@ You need:
 Get it from the [latest release](https://github.com/24Quary24/Snifang/releases/latest), either way:
 - **Installer:** run `snifang-setup.exe`. It needs no administrator, adds Snifang to the Start menu and can be uninstalled in Windows' settings.
 - **Portable:** put `snifang.exe` and `snifang.xpi` in a folder where they can stay, and start `snifang.exe`. You can add it to the Start menu in the first setup, or later under **Settings > General**.
+
+> **The app is not signed, so Windows may warn you.** A certificate for signing Windows programs costs money every year, and Snifang is free and makes none. Without one, Windows says "Windows protected your PC" and shows an unknown publisher. To start it anyway, click **More info** and then **Run anyway**. If Smart App Control is on in Windows 11, it may block the app without that choice.
+>
+> You don't have to take my word for it: all the code is here, and you can [build the app yourself](#build). To check that your download is the file from the release, compare the result of `Get-FileHash snifang-setup.exe` in PowerShell with the SHA-256 shown next to it on the release page.
 
 Both keep themselves up to date. A short setup lets you pick a color and a folder.
 
@@ -122,6 +127,7 @@ The extension has its own settings for the sites it leaves alone, the button on 
 
 ## Problems
 
+- **"Windows protected your PC":** the app is [not signed](#install). Click **More info** and then **Run anyway**.
 - **`VCRUNTIME140.dll` is missing:** use the installer, which brings it, or install Microsoft's [Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe).
 - **"Update the extension":** the one in your browser is older than the app. In Firefox, install the `snifang.xpi` that is next to the app. In Chromium browsers, press the reload arrow on Snifang at `chrome://extensions`.
 - **"Browser not connected":** the browser is closed, or the extension is turned off.

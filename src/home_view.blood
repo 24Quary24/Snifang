@@ -31,14 +31,22 @@ fn status_line(r: Shown) -> str {
             "$of  ·  ${size_text(r.speed)}/s$left$people"
         }
         .Paused => "Paused  ·  $of"
-        .Done if j.sharing => "Finished  ·  $got  ·  Sharing with ${people_text(j)}${if j.up > 0 { "  ·  ${size_text(j.up)}/s up" } else { "" }}"
+        .Done if j.sharing => "Finished  ·  $got  ·  Sharing with ${leechers_text(j)}${if j.up > 0 { "  ·  ${size_text(j.up)}/s up" } else { "" }}"
         .Done => if j.received > 0 { "Finished  ·  $got" } else { "Finished" }
         .Failed => "Failed: ${j.error}"
     }
 }
 
 /// Who is connected in a torrent.
-pub fn people_text(j: Job) -> str { if j.peers == 1 { "1 person" } else { "${j.peers} people" } }
+/// Seeders have all of it, leechers are still downloading it.
+pub fn people_text(j: Job) -> str {
+    if j.peers == 0 { return "nobody connected" }
+    "${j.seeds} ${if j.seeds == 1 { "seeder" } else { "seeders" }}  ·  ${leechers_text(j)}"
+}
+
+pub fn leechers(j: Job) -> u64 { if j.peers > j.seeds { j.peers - j.seeds } else { 0 } }
+
+fn leechers_text(j: Job) -> str { let n = leechers(j); if n == 1 { "1 leecher" } else { "$n leechers" } }
 
 /// The picture and its color for a kind of file.
 fn kind_look(j: Job) -> (str, u32) {

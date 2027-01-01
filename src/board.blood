@@ -41,6 +41,9 @@ pub struct Job {
     /// Who is connected, how many of those have everything, and what went to them.
     pub peers: u64 = 0
     pub seeds: u64 = 0
+    /// How many there are altogether, as far as the tracker says.
+    pub all_seeds: u64 = 0
+    pub all_leechers: u64 = 0
     pub sent: u64 = 0
     pub up: u64 = 0
     pub shared_s: u64 = 0

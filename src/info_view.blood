@@ -39,6 +39,10 @@ fn facts_list(j: Job, mut v: ui.View<Msg>) {
         ("Average speed", average_text(j))
         ("Size", if j.media { "$size  ·  Quality: $quality" } else { size })
     ]
+    if j.torrent && (j.state == .Active || j.sharing) {
+        list.push(("Seeders", "${j.seeds} connected  ·  ${j.all_seeds} known"))
+        list.push(("Leechers", "${leechers(j)} connected  ·  ${j.all_leechers} known"))
+    }
     if j.torrent { list.push(("Uploaded", if j.sent > 0 { "${size_text(j.sent)}${if j.total > 0 { "  ·  ${ratio_text(j)}" } else { "" }}" } else { "Nothing" })) }
     v.col("facts2", ui.Box { gap: 5.0 }) { mut v =>
         for (name, value) in list {

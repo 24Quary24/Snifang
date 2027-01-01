@@ -56,6 +56,17 @@ test "torrents wait for their turn and for the first notice" {
     assert b.claim().is_none()
 }
 
+test "seeders and leechers are counted" {
+    let b = with_torrents(1)
+    let j = b.jobs[0].clone()
+    assert people_text(j) == "nobody connected"
+    j.peers = 4
+    j.seeds = 1
+    assert people_text(j) == "1 seeder  ·  3 leechers" && leechers(j) == 3
+    j.seeds = 5
+    assert leechers(j) == 0
+}
+
 test "sharing ends as the settings say" {
     let b = with_torrents(1)
     let j = b.jobs[0].clone()

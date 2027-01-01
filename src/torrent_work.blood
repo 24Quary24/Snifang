@@ -169,6 +169,8 @@ pub fn Board.torrent_tick(mut b: Board, m: Said) {
     let .Some(i) = b.find(m.id) else { return }
     b.jobs[i].peers = m.peers
     b.jobs[i].seeds = m.seeds
+    b.jobs[i].all_seeds = m.all_seeds
+    b.jobs[i].all_leechers = m.all_leechers
     b.jobs[i].sent = m.sent
     b.jobs[i].up = m.up
     b.jobs[i].shared_s = m.shared_s

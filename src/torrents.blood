@@ -33,6 +33,8 @@ pub struct Said {
     pub up: u64 = 0
     pub peers: u64 = 0
     pub seeds: u64 = 0
+    pub all_seeds: u64 = 0
+    pub all_leechers: u64 = 0
     pub shared_s: u64 = 0
     pub cells: Vec<u64> = []
     pub people: Vec<Person> = []

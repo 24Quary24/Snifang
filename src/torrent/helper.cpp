@@ -296,6 +296,7 @@ void tick(int id, Torrent& t) {
     if (s.has_metadata && !t.listed) list_files(id, t, false);
     say(Json("tick").num("id", id).str("stage", stage_of(s, t)).num("got", s.total_wanted_done).num("total", s.total_wanted)
         .num("sent", s.all_time_upload).num("up", s.upload_payload_rate).num("peers", s.num_peers).num("seeds", s.num_seeds)
+        .num("all_seeds", std::max({s.num_complete, s.num_seeds, 0})).num("all_leechers", std::max({s.num_incomplete, s.num_peers - s.num_seeds, 0}))
         .num("shared_s", lt::total_seconds(s.finished_duration)).raw("cells", cells_of(s)).raw("people", people_of(t)));
     // Right after the choice it still wants nothing, which is not the same as being finished.
     bool const something = s.total_wanted > 0 || (s.has_metadata && t.h.torrent_file()->total_size() == 0);
