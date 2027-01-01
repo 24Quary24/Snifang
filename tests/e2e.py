@@ -1,6 +1,6 @@
 """End-to-end tests: runs the built program against a deliberately hostile local server.
 
-Usage: python -I tests/e2e.py build/dm.exe
+Usage: python -I tests/e2e.py build/dm.exe [words in the name of a test]
 """
 import base64
 import concurrent.futures
@@ -658,6 +658,59 @@ def main():
             window.kill()
             window.wait()
 
+    def clicker(pid):
+        """Shows the main window off the screen and gives a way to click in it, in sizes of a 980 wide window."""
+        user = ctypes.windll.user32
+        w = ctypes.c_void_p(wait_for(lambda: next((w for t, w, _ in windows_of(pid) if t == "Snifang"), None), "main window"))
+        user.SetWindowPos(w, None, -6000, 0, 0, 0, 0x1 | 0x4 | 0x10 | 0x40)
+        time.sleep(1)
+        size = (ctypes.c_long * 4)()
+        user.GetClientRect(w, size)
+
+        def click(x, y):
+            at = int(y * size[2] / 980) << 16 | int(x * size[2] / 980)
+            for message, button in ((0x200, 0), (0x201, 1), (0x202, 0)):
+                user.PostMessageW(w, message, button, at)
+                time.sleep(0.08)
+            time.sleep(0.5)
+
+        return click
+
+    def removing():
+        with app("removing", welcomed=True) as (send, folder, env):
+            kept = lambda: json.loads((pathlib.Path(env["LOCALAPPDATA"]) / "Snifang" / "settings.json").read_text())
+            click = clicker(send.window.pid)
+            for name in ("one", "two", "three"):
+                assert send(f"/rm-{name}.zip")["ok"]
+                wait_for(lambda: saved_list(env).get(f"rm-{name}.zip", {}).get("state") == "Done", "download")
+            time.sleep(0.6)
+            bin_button, cancel, go = (925, 224), (315, 442), (620, 442)
+            click(*bin_button)
+            click(*cancel)
+            time.sleep(0.6)
+            assert len(saved_list(env)) == 3, "cancel removed it"
+            click(*bin_button)
+            click(*go)
+            wait_for(lambda: "rm-three.zip" not in saved_list(env), "removal from the list")
+            assert (folder / "rm-three.zip").exists(), "the file was deleted without being asked to"
+            click(*bin_button)
+            click(679, 350)  # also the file
+            click(679, 396)  # remember
+            click(*go)
+            wait_for(lambda: not (folder / "rm-two.zip").exists(), "deletion of the file")
+            assert wait_for(lambda: kept().get("removing"), "settings") == "File", kept()
+            click(*bin_button)  # no question this time
+            wait_for(lambda: not saved_list(env) and not (folder / "rm-one.zip").exists(), "removal without a question")
+
+    def shortcuts():
+        with app("shortcuts") as (send, _folder, env):
+            # The first setup: the shortcut is on unless switched off.
+            click = clicker(send.window.pid)
+            for _ in range(3):
+                click(790, 657)
+            wait_for((pathlib.Path(env["LOCALAPPDATA"]) / "Snifang" / "menu.lnk").exists, "Start menu shortcut", 5)
+            assert not (pathlib.Path(env["LOCALAPPDATA"]) / "Snifang" / "desktop.lnk").exists()
+
     def secrets_on_disk():
         with app("sealed", limit_kb=2000) as (send, folder, env):
             assert send("/sealed.bin", headers=["Cookie: s=topsecret"]) == {"ok": True, "accent": "#7c3aed"}
@@ -706,6 +759,8 @@ def main():
         "the browser starts it without the main window": quiet_start,
         "small window for every quality, in front": card_on_top,
         "sleeps or shuts down once, after the last download": at_the_end,
+        "asks before removing, and deletes the file only if told to": removing,
+        "first setup adds it to the Start menu": shortcuts,
         "installs and updates yt-dlp": own_ytdlp,
         "refused video is asked for again": refused_video,
         "speed test measures right": lambda: speed("/gauge"),
@@ -732,6 +787,7 @@ def main():
         "resume after a crash": resume,
         "file changed before resume": changed,
     }
+    tests = {k: v for k, v in tests.items() if all(word in k for word in sys.argv[2:])}
     bad = 0
     with concurrent.futures.ThreadPoolExecutor(9) as pool:
         jobs = {name: pool.submit(fn) for name, fn in tests.items()}

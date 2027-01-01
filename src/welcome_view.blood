@@ -17,7 +17,7 @@ fn line(mut v: ui.View<Msg>, key: str, icon: str, accent: u32, head: str, body: 
 
 pub fn draw_welcome(s: Screen, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
-    let back = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.xy(40.0, 24.0) })
+    let back = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.xy(40.0, 14.0) })
     let title = v.style(ui.Style { font: ui.Font.sized(26.0, ui.FACE_SEMIBOLD) })
     let muted = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_REGULAR), color: rgb(0xa1a1aa) })
     let strong = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD) })
@@ -25,7 +25,7 @@ pub fn draw_welcome(s: Screen, mut v: ui.View<Msg>) {
     let a = s.accent
     let n = s.welcome
     v.row("outer", ui.Box { h: .Fill, justify: .Center, style: back }) { mut v =>
-        v.col("page", ui.Box { w: .Fixed(660.0), h: .Fill, gap: 18.0 }) { mut v =>
+        v.col("page", ui.Box { w: .Fixed(660.0), h: .Fill, gap: 12.0 }) { mut v =>
             v.text("step", "Step $n of $WELCOME_PAGES", muted)
             v.text("title", if n == 1 { "Welcome to Snifang" } else if n == 2 { "Add it to your browser" } else { "How to use it" }, title)
             if n == 1 {
@@ -44,6 +44,7 @@ pub fn draw_welcome(s: Screen, mut v: ui.View<Msg>) {
                     flip(mut v, a, "sort", "Sort into Videos, Music, Archives and so on", s.form.s.sort, .Sort)
                 }
                 v.col("popups", ui.Box { gap: 4.0, style: card }) { mut v =>
+                    if !s.in_menu { flip(mut v, a, "menu", "Add Snifang to the Start menu, so Windows search finds it", s.form.menu, .Menu) }
                     flip(mut v, a, "autostart", "Start with Windows, so no download is missed", s.form.s.autostart, .Autostart)
                     flip(mut v, a, "progress", "Show a small window for each download", s.form.s.progress, .Progress)
                     flip(mut v, a, "done", "Show a popup when a download finishes", s.form.s.done, .Done)

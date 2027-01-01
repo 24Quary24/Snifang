@@ -36,6 +36,7 @@
 - **A small window for each download** with progress, speed and time left. It has the full link with a **Copy** button. **Details** shows where the file is saved, when it started, how long it took, every connection and which parts have arrived. The ⓘ button in the list opens the same. It comes to the front without taking the keyboard, and the main window stays out of the way.
 - **Sleep or shut down when done.** Press **When done** in the small window or the sidebar. You get a minute to cancel, and a new download stops the countdown.
 - **Lives in the tray.** When you close the window, Snifang asks whether to keep running next to the clock. It can also start with Windows, so no download is missed.
+- **Removing asks first.** Take a download off the list only, or move its file to the Recycle Bin too. Snifang can remember your choice.
 - **Speed test.** Measures your connection with 8 connections at once, the way downloads use it, and says how long a 10 GB file would take.
 - **Updates itself.** It looks for a new version every hour and installs it with one click. The file's checksum is verified first.
 
@@ -49,13 +50,17 @@ You need:
 - for videos, [ffmpeg](https://ffmpeg.org) on your `PATH`, and [Node.js](https://nodejs.org) for YouTube. Snifang installs [yt-dlp](https://github.com/yt-dlp/yt-dlp) by itself
 
 **The app**
-1. Get `snifang.exe` and `snifang.xpi` from the [latest release](https://github.com/24Quary24/Snifang/releases/latest), or [build them](#build).
-2. Put both in a folder where they can stay, and start `snifang.exe`. A short setup lets you pick a color and a folder.
+
+Get it from the [latest release](https://github.com/24Quary24/Snifang/releases/latest), either way:
+- **Installer:** run `snifang-setup.exe`. It needs no administrator, adds Snifang to the Start menu and can be uninstalled in Windows' settings.
+- **Portable:** put `snifang.exe` and `snifang.xpi` in a folder where they can stay, and start `snifang.exe`. You can add it to the Start menu in the first setup, or later under **Settings > Starting and closing**.
+
+Both keep themselves up to date. A short setup lets you pick a color and a folder.
 
 **The extension**
 
 It is signed by Mozilla, so it installs in Firefox and browsers based on it.
-1. Open `about:addons`, click the gear, choose **Install Add-on From File** and pick `snifang.xpi`.
+1. Open `about:addons`, click the gear, choose **Install Add-on From File** and pick `snifang.xpi`. The setup in the app has a button that shows the file.
 2. Confirm. The app shows a green **Browser connected** by itself.
 
 Snifang is also on its way to [Mozilla's add-on catalog](https://addons.mozilla.org/en-US/firefox/addon/snifang/). It is waiting for approval, so that page may not be available yet. Until then, use the file above.
@@ -77,8 +82,8 @@ If you move the app later, start it once from its new place.
 | | |
 |---|---|
 | **Look** | Main color, small download windows, popup when finished |
-| **Starting and closing** | Start with Windows; ask, go to the tray or quit when the window closes |
-| **Saving files** | Folder, sorting by type, unpacking archives |
+| **Starting and closing** | Start with Windows; ask, go to the tray or quit when the window closes; shortcuts in the Start menu and on the desktop |
+| **Saving files** | Folder, sorting by type, unpacking archives, what removing a download does |
 | **Downloading** | Connections, simultaneous downloads, tries, video quality, speed limit |
 | **Videos** | Install or update yt-dlp, automatically or with a button |
 | **Updates** | Hourly check, automatic installation |
@@ -91,7 +96,7 @@ The extension has its own settings for the file endings it takes over, the sites
 
 ## Problems
 
-- **`VCRUNTIME140.dll` is missing:** install Microsoft's [Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe).
+- **`VCRUNTIME140.dll` is missing:** use the installer, which brings it, or install Microsoft's [Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe).
 - **"Update the extension":** the one in your browser is older than the app. Install the `snifang.xpi` that is next to the app.
 - **"Browser not connected":** the browser is closed, or the extension is turned off.
 - **No button on a video:** reload the page. Tabs that were open before the extension was installed don't have it.
@@ -122,7 +127,7 @@ blood build dm.main -o build/snifang.exe
 python scripts/pack.py
 ```
 
-This puts `snifang.exe`, `snifang.xpi` and `updates.json` in `dist`. An extension you packed yourself is not signed, so normal Firefox only loads it from `about:debugging` until it closes.
+This puts `snifang.exe`, `snifang.xpi` and `updates.json` in `dist`. [Inno Setup 6](https://jrsoftware.org/isinfo.php) then makes `dist/snifang-setup.exe` from them; the first lines of `scripts/setup.iss` show the command. An extension you packed yourself is not signed, so normal Firefox only loads it from `about:debugging` until it closes.
 
 **Tests**
 
@@ -139,7 +144,7 @@ The last one runs a hidden copy of Zen with a temporary profile. Add `--firefox`
 
 1. Put the new number in `src/update.blood` (`VERSION`) and `package.blood`. If the extension changed, raise `ADDON` there and the number in `extension/manifest.json` too, and have Mozilla sign it.
 2. Build and pack. If Mozilla signed the extension, pack again with that file: `python scripts/pack.py build/snifang.exe signed.xpi`.
-3. Create a GitHub release tagged `v` plus the number, such as `v0.6.0`, and attach all three files from `dist`. Apps and extensions find it by themselves.
+3. Create a GitHub release tagged `v` plus the number, such as `v0.6.0`, and attach all four files from `dist`. Apps and extensions find it by themselves.
 
 **Where things are**
 
@@ -148,7 +153,7 @@ The last one runs a hidden copy of Zen with a temporary profile. Add `--firefox`
 | `src` | The app, in Blood |
 | `src/native` | Small C parts for Windows features Blood does not cover |
 | `extension` | The Firefox extension |
-| `scripts` | Packing and drawing the icon |
+| `scripts` | Packing, the installer and drawing the icon |
 | `tests` | Tests that run the real app and browser |
 
 ## License

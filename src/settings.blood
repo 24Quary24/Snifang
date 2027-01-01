@@ -13,6 +13,10 @@ pub enum Quality { Best, P1080, P720, Audio }
 @derive(std.Json, Copy, Eq, Show)
 pub enum Closing { Ask, Tray, Quit }
 
+/// What removing a finished download does: ask, or only take it off the list, or delete its file too.
+@derive(std.Json, Copy, Eq, Show)
+pub enum Removing { Ask, List, File }
+
 /// What happens to the computer once everything is downloaded. Counts once.
 @derive(std.Json, Copy, Eq, Show)
 pub enum After { Nothing, Sleep, ShutDown }
@@ -49,6 +53,7 @@ pub struct Settings {
     /// Install yt-dlp and keep it up to date.
     pub ytdlp_auto: bool = true
     pub closing: Closing = .Ask
+    pub removing: Removing = .Ask
     /// Start with Windows, hidden in the tray.
     pub autostart: bool = false
     /// Kept here only so a crash does not lose it. A normal start forgets it.

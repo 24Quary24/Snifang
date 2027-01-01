@@ -123,3 +123,16 @@ int snifang_resize(const wchar_t *title, int w, int h) {
 
 /* The program runs at low priority, but its window must still react at once. */
 int snifang_front(void) { return SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) ? 1 : 0; }
+
+/* Moves a file or folder to the Recycle Bin. Where there is none, Windows asks before deleting it. */
+int snifang_recycle(const wchar_t *path) {
+    wchar_t list[2048] = L""; /* ends with two zeros, as Windows wants */
+    size_t n = wcslen(path);
+    if (!n || n > 2040) return 0;
+    if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) return 1; /* already gone */
+    memcpy(list, path, n * sizeof *path);
+    SHFILEOPSTRUCTW op = { .wFunc = FO_DELETE, .pFrom = list, .fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_WANTNUKEWARNING };
+    /* Files of tests must not end up in the real Recycle Bin. */
+    if (GetEnvironmentVariableW(L"SNIFANG_TEST", NULL, 0)) op.fFlags = FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;
+    return SHFileOperationW(&op) == 0 && !op.fAnyOperationsAborted;
+}

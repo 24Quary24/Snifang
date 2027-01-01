@@ -1,0 +1,49 @@
+/// The question when a download is removed from the list.
+namespace dm
+
+/// Whether there is a finished file that could be deleted too.
+pub fn can_delete(j: Job) -> bool { j.state == .Done && !j.path.is_empty() && j.path != j.folder }
+
+/// What removing does from now on, by the switch in the question.
+pub fn removing_of(file: bool) -> Removing { if file { .File } else { .List } }
+
+/// Takes a download off the list, and its file to the Recycle Bin if asked. Returns what went wrong.
+pub fn remove_job(board: std.sync.Mutex<Board>, id: u64, file: bool) -> Option<str> needs { Native, std.sys.Fs } {
+    let job: Option<Job> = board.with { b => if b.find(id) is .Some(i) { .Some(b.jobs[i].clone()) } else { .None } }
+    let .Some(j) = job else { return .None }
+    if file && can_delete(j) && Native.recycle(std.sys.utf8_to_utf16_nul(j.path.replace("/", "\\"))) != 1 {
+        return .Some("That file could not be deleted. It may be open in another program.")
+    }
+    board.with { mut b => b.remove(id) }
+    .None
+}
+
+pub fn draw_remove(s: Screen, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.6)), pad: ui.Insets.zero(), fade_enter: true })
+    let card = v.style(ui.Style { bg: rgb(0x1d1d22), radius: ROUND, border_w: 1.0, border: rgb(0x3a3a43), pad: ui.Insets.all(22.0), fade_enter: true, enter_dy: 8.0 })
+    let title = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD) })
+    let muted = v.style(ui.Style { font: ui.Font.sized(13.5, ui.FACE_REGULAR), color: .Some(t.muted) })
+    v.button_box("shade", "", .Fill, .Fill, shade, .DropBack)
+    v.describe_label("Back")
+    for r in s.rows {
+        let j = r.job
+        if j.id != s.dropping { continue }
+        let file = can_delete(j)
+        v.row("middle", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.col("ask", ui.Box { w: .Fixed(460.0), gap: 12.0, style: card }) { mut v =>
+                v.text("title", "Remove this download?", title)
+                v.text("name", clip(j.name, 60), muted)
+                if file {
+                    v.col("file", ui.Box { w: .Fill }) { mut v => toggle(mut v, s.accent, "switch", "Also move the file to the Recycle Bin", s.drop_file, .DropFile) }
+                    v.col("keep", ui.Box { w: .Fill }) { mut v => toggle(mut v, s.accent, "switch", "Remember my choice", s.remember, .Remember) }
+                } else if j.state != .Done && j.received > 0 { v.text("why", "It is not finished. What has arrived so far is deleted.", muted) }
+                v.row("act", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    press(mut v, "back", "Cancel", .Bare, .DropBack)
+                    v.space()
+                    press(mut v, "go", if file && s.drop_file { "Remove and delete file" } else { "Remove from the list" }, .Main(s.accent), .DropGo)
+                }
+            }
+        }
+    }
+}

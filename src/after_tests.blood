@@ -71,3 +71,14 @@ test "time and average speed leave pauses out" {
     b.jobs[0].received = 4096
     assert spent_text(b.jobs[0]) == "2 s" && average_text(b.jobs[0]) == "2.0 KB/s"
 }
+
+test "only a finished download has a file to delete" {
+    let b = Board {}
+    let _ = b.add("http://a/1.zip", "C:/d", [], false, "")
+    b.jobs[0].path = "C:/d/1.zip"
+    assert !can_delete(b.jobs[0])
+    b.jobs[0].state = .Done
+    assert can_delete(b.jobs[0])
+    b.jobs[0].path = "C:/d"
+    assert !can_delete(b.jobs[0])
+}

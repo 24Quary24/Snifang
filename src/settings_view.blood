@@ -5,10 +5,10 @@ namespace dm
 pub enum Box1 { Folder, Limit, Host, Port, User, Pass, Site, SiteUser, SitePass, Hex }
 
 @derive(Copy, Eq)
-pub enum Flip { Sort, Unpack, DropArchive, Progress, Done, Updates, AutoUpdate, Autostart, Ytdlp }
+pub enum Flip { Sort, Unpack, DropArchive, Progress, Done, Updates, AutoUpdate, Autostart, Ytdlp, Menu }
 
 @derive(Copy, Eq)
-pub enum Pick { Connections, AtOnce, Retries, Quality, Proxy, Closing }
+pub enum Pick { Connections, AtOnce, Retries, Quality, Proxy, Closing, Removing }
 
 const CONNECTIONS: [u64; 5] = [1, 4, 8, 16, 32]
 const AT_ONCE: [u64; 5] = [1, 2, 3, 5, 10]
@@ -28,6 +28,8 @@ pub struct Form {
     pub site_pass: ui.TextField = ui.TextField {}
     pub hex: ui.TextField = ui.TextField {}
     pub note: str = ""
+    /// The first setup adds the app to the Start menu.
+    pub menu: bool = true
 }
 
 pub fn Form.of(s: Settings) -> Form {
@@ -69,6 +71,7 @@ pub fn Form.flip(mut f: Form, which: Flip) {
         .Updates => f.s.updates = !f.s.updates
         .AutoUpdate => f.s.auto_update = !f.s.auto_update
         .Ytdlp => f.s.ytdlp_auto = !f.s.ytdlp_auto
+        .Menu => f.menu = !f.menu
         .Autostart => f.s.autostart = !f.s.autostart
     }
 }
@@ -85,6 +88,7 @@ pub fn Form.pick(mut f: Form, which: Pick, i: u64) {
         .Retries => f.s.retries = RETRIES[i]
         .Quality => f.s.quality = match i { 0 => .Best, 1 => .P1080, 2 => .P720, _ => .Audio }
         .Closing => f.s.closing = match i { 0 => .Ask, 1 => .Tray, _ => .Quit }
+        .Removing => f.s.removing = match i { 0 => .Ask, 1 => .List, _ => .File }
         .Proxy => f.s.proxy = match i { 0 => .System, 1 => .Direct, 2 => .Http, _ => .Socks }
     }
 }
@@ -176,7 +180,16 @@ pub fn tool_text(t: Tool) -> str {
     if t.said.is_empty() { name } else { "$name  ·  ${t.said}" }
 }
 
-pub fn draw_settings(f: Form, said: str, tool: Tool, mut v: ui.View<Msg>) {
+/// A shortcut that can be made or removed at once, without saving the settings.
+fn shortcut(mut v: ui.View<Msg>, key: str, label: str, there: bool, which: i32) {
+    v.row(key, ui.Box { gap: 12.0, align: .Center }) { mut v =>
+        v.text("label", label, v.style(ui.Style {}))
+        v.space()
+        press(mut v, "press", if there { "Remove" } else { "Add" }, .Plain, .Shortcut(which, !there))
+    }
+}
+
+pub fn draw_settings(f: Form, said: str, tool: Tool, in_menu: bool, on_desktop: bool, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(24.0) })
     let title = v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) })
@@ -208,6 +221,8 @@ pub fn draw_settings(f: Form, said: str, tool: Tool, mut v: ui.View<Msg>) {
                 flip(mut v, a, "autostart", "Start with Windows, in the tray, so no download is missed", s.autostart, .Autostart)
                 let c: u64 = match s.closing { .Ask => 0, .Tray => 1, .Quit => 2 }
                 choice(mut v, a, "closing", "When I close the window", ["Ask me", "Go to the tray", "Quit"], c, .Closing)
+                shortcut(mut v, "menu", if in_menu { "Snifang is in the Start menu, so Windows search finds it" } else { "Add Snifang to the Start menu, so Windows search finds it" }, in_menu, 1)
+                shortcut(mut v, "desktop", if on_desktop { "Snifang is on the desktop" } else { "Put Snifang on the desktop" }, on_desktop, 2)
             }
             v.col("files", ui.Box { gap: 12.0, style: card }) { mut v =>
                 v.text("t", "Saving files", part)
@@ -218,6 +233,8 @@ pub fn draw_settings(f: Form, said: str, tool: Tool, mut v: ui.View<Msg>) {
                 flip(mut v, a, "sort", "Sort into Videos, Music, Archives and so on", s.sort, .Sort)
                 flip(mut v, a, "unpack", "Unpack archives when they finish", s.unpack, .Unpack)
                 flip(mut v, a, "drop", "Delete the archive after unpacking", s.drop_archive, .DropArchive)
+                let how: u64 = match s.removing { .Ask => 0, .List => 1, .File => 2 }
+                choice(mut v, a, "removing", "When I remove a finished download", ["Ask me", "Keep the file", "Delete the file"], how, .Removing)
             }
             v.col("speed", ui.Box { gap: 12.0, style: card }) { mut v =>
                 v.text("t", "Downloading", part)
