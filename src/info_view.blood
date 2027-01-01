@@ -7,7 +7,7 @@ fn link_box(j: Job, copied: bool, mut v: ui.View<Msg>) {
     let small = words(mut v, .Small, 0xc4c4cc)
     v.row("link", ui.Box { h: .Fixed(44.0), gap: 8.0, align: .Center, style: back }) { mut v =>
         v.col("box", ui.Box { w: .Fill, h: .Fill, justify: .Center }) { mut v =>
-            if j.url.len() <= 56 { v.text("url", j.url, small) } else { v.scroll("all", ui.Box { h: .Fill }) { mut v => v.text("url", j.url, small) } }
+            if j.url.len() <= 60 { v.text("url", j.url, small) } else { v.scroll("all", ui.Box { h: .Fill }) { mut v => v.text("url", j.url, small) } }
         }
         // Keeps its room, so the link does not move when this says "Copied".
         v.row("do", ui.Box { w: .Fixed(72.0), justify: .End }) { mut v => press(mut v, "copy", if copied { "Copied" } else { "Copy" }, .Plain, .CopyLink(j.id)) }

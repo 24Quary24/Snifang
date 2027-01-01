@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/icon.png" width="128" alt="Snifang icon"></p>
 <h1 align="center">Snifang</h1>
-<p align="center">A fast, modern download manager for Windows that also finds the video and audio pages try to hide, and downloads torrents.<br>Written in <a href="https://github.com/anomalyco/blood">Blood</a>, with extensions for Firefox and Chromium browsers.</p>
+<p align="center">A fast, modern download manager for Windows.<br>It catches your browser's downloads, finds the videos pages try to hide, and handles torrents.<br>Written in <a href="https://github.com/anomalyco/blood">Blood</a>, with extensions for Firefox and Chromium browsers.</p>
 
 <p align="center">
   <a href="https://www.firefox.com"><img src="https://img.shields.io/badge/Firefox-FF7139?style=flat-square&logo=firefoxbrowser&logoColor=white" alt="Works with Firefox"></a>
@@ -14,48 +14,67 @@
   <a href="https://buymeacoffee.com/quary"><img src="https://img.shields.io/badge/Buy_me_a_coffee-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Buy me a coffee"></a>
 </p>
 
-<p align="center"><img src="assets/downloads.png" width="760" alt="The Snifang window with five downloads"></p>
+<p align="center"><img src="assets/downloads.png" width="820" alt="The Snifang window with a list of downloads"></p>
 
-> **Early version.** It passes its tests, but it is new and Blood itself is still pre-alpha. Expect rough edges.
+<p align="center"><b><a href="https://github.com/24Quary24/Snifang/releases/latest">Download the latest version</a></b></p>
 
 **[Features](#features) · [Install](#install) · [Use](#use) · [Settings](#settings) · [Problems](#problems) · [Limits](#limits) · [Privacy](#privacy) · [Build](#build)**
 
+> **Early version.** It passes its tests, but it is new and Blood itself is still pre-alpha. Expect rough edges. A Linux version is being tested and is not released yet.
+
 ## Features
 
-### Downloading
-- **Up to 64 connections per file.** 16 is the default and suits most sites; some refuse more. Each part is written straight to its final place, so there is no slow joining step at the end.
-- **Keeps going.** Pause a download and go on with it days later. It survives dropped connections, busy servers, crashes and power cuts, and resumes where it stopped. If the app itself crashes, it starts again in the tray. If the file changed on the server, it starts again instead of mixing two versions.
-- **Stays out of the way.** Downloading, video joining and unpacking all run at low priority.
+| | |
+|---|---|
+| **Fast** | Up to 64 connections per file, written straight to their final place. There is no joining step at the end |
+| **Keeps going** | Resumes after days, dropped connections, crashes and power cuts |
+| **Finds videos** | A button on every player, including YouTube, with a choice of qualities |
+| **Torrents** | Magnet links and `.torrent` files in the same list, with nothing else to install |
+| **Works with your browser** | Takes over downloads from Firefox, Zen, Chrome, Edge, Brave and others |
+| **Free** | No ads, no tracking, open source |
+
+### Every download at a glance
+
+<img src="assets/progress.png" width="380" align="right" alt="The small window of a download with all its connections">
+
+- **A small window for each download** shows progress, speed and time left. It comes to the front without taking the keyboard.
+- **Details** shows the full link, where the file goes, every connection and which parts have arrived.
+- **When done** puts the computer to sleep or shuts it down. You get a minute to cancel, and a new download stops the countdown.
+- **Changed files are noticed.** If the file on the server is a different one now, the download starts again instead of mixing two versions.
+- **Lives in the tray** if you like, and can start with Windows, so no download is missed.
+- **Removing asks first:** off the list only, or the file to the Recycle Bin too. It can remember your choice.
+- **Speed test** with 8 connections at once, the way downloads use your line.
+- **Updates itself** with one click, after verifying the file's checksum.
+- **Stays out of the way.** Downloading, joining and unpacking run at low priority.
+
+<br clear="right">
 
 ### Videos and hidden media
-- **A button on every player**, including YouTube. It lists the qualities, with codec, bitrate and size when the site gives them. Drag it where you like, and each site remembers its place. Two sliders set its size and how round it is. It hides in fullscreen.
-- **Brings what videos need.** Snifang installs [yt-dlp](https://github.com/yt-dlp/yt-dlp), [ffmpeg](https://ffmpeg.org) and [Deno](https://deno.com) by itself, verifies their checksums and keeps its copies up to date. Video sites change often, so it looks for a new yt-dlp every six hours.
-- **Finds disguised media.** The extension reads the first bytes of what a page loads, so a video playlist named `.txt` or `.png` is still recognised. It also cleans videos that have pictures glued between their pieces.
 
-<p align="center"><img src="assets/player.png" width="400" alt="The button on a video with its list of qualities"></p>
+<img src="assets/player.png" width="320" align="right" alt="The button on a video with its list of qualities">
+
+- **Pick the quality** on the player itself, with codec, bitrate and size when the site gives them.
+- **Put the button where you like.** Each site remembers its place. Two sliders set its size and how round it is. It hides in fullscreen.
+- **The right post in a feed.** On Instagram, X, TikTok, Facebook and Reddit, it downloads the post that the video belongs to.
+- **Finds disguised media.** The extension reads the first bytes of what a page loads, so a video playlist named `.txt` or `.png` is still recognised. It also cleans videos that have pictures glued between their pieces.
+- **Brings what videos need.** Snifang installs [yt-dlp](https://github.com/yt-dlp/yt-dlp), [ffmpeg](https://ffmpeg.org) and [Deno](https://deno.com) by itself, verifies their checksums and keeps its copies up to date. It looks for a new yt-dlp every six hours, because video sites change often.
+
+<br clear="right">
 
 ### Torrents
-- **Magnet links and `.torrent` files**, in the same list as everything else. Paste them, open them, or let Snifang handle them in every browser with one button under **Settings > Torrents**. Nothing else to install.
-- **Pick the files** before it starts, or later with **Files** in the small window.
-- **See who is there.** The list and the small window show how many seeders and leechers you are connected to, and **Details** how many there are altogether.
+
+<img src="assets/torrent.png" width="400" align="right" alt="Choosing the files of a torrent">
+
+- **Pick the files** before it starts, or later.
+- **See who is there:** how many seeders and leechers you are connected to, and how many there are altogether.
 - **You decide what you give back.** Torrents upload while they download. By default that stops when the download is finished. Snifang can also go on until you have given back as much as you got, twice that, or for as long as you like.
 - **Goes through your proxy**, and can be tied to one network adapter, such as the one of your VPN. If that is gone, torrents wait instead of using another.
 
-<p align="center"><img src="assets/torrent.png" width="420" alt="Choosing the files of a torrent"></p>
+<br clear="right">
 
 ### With your browser
-- **Takes over downloads** from Firefox, Zen, Chrome, Edge, Brave and others based on them, using the same cookies and headers, so file hosts you are signed in to work. It first checks that it can get the file. If it can't, the browser carries on with the download.
-- **Connects by itself.** The app shows a green **Browser connected** when the extension is there.
 
-### The app
-- **A small window for each download** with progress, speed and time left. It has the full link with a **Copy** button. **Details** shows where the file is saved, when it started, how long it took, every connection and which parts have arrived. The ⓘ button in the list opens the same. It comes to the front without taking the keyboard, and the main window stays out of the way.
-- **Sleep or shut down when done.** Press **When done** in the small window or the sidebar. You get a minute to cancel, and a new download stops the countdown.
-- **Lives in the tray.** When you close the window, Snifang asks whether to keep running next to the clock. It can also start with Windows, so no download is missed.
-- **Removing asks first.** Take a download off the list only, or move its file to the Recycle Bin too. Snifang can remember your choice.
-- **Speed test.** Measures your connection with 8 connections at once, the way downloads use it, and says how long a 10 GB file would take.
-- **Updates itself.** It looks for a new version every hour and installs it with one click. The file's checksum is verified first.
-
-<p align="center"><img src="assets/progress.png" width="420" alt="The download window with every connection"></p>
+Snifang uses the same cookies and headers as the browser, so file hosts you are signed in to work. It first checks that it can get the file. If it can't, the browser carries on with the download. The app shows a green **Browser connected** when the extension is there; there is nothing to set up between them.
 
 ## Install
 
@@ -73,7 +92,7 @@ Get it from the [latest release](https://github.com/24Quary24/Snifang/releases/l
 - **Installer:** run `snifang-setup.exe`. It needs no administrator, adds Snifang to the Start menu and can be uninstalled in Windows' settings.
 - **Portable:** put `snifang.exe` and `snifang.xpi` in a folder where they can stay, and start `snifang.exe`. You can add it to the Start menu in the first setup, or later under **Settings > General**.
 
-> **The app is not signed, so Windows may warn you.** A certificate for signing Windows programs costs money every year, and Snifang is free and makes none. Without one, Windows says "Windows protected your PC" and shows an unknown publisher. To start it anyway, click **More info** and then **Run anyway**. If Smart App Control is on in Windows 11, it may block the app without that choice.
+> **The app is not signed, so Windows may warn you.** To start it anyway, click **More info** and then **Run anyway**. A certificate for signing Windows programs costs money every year, and Snifang is free and makes none. Without one, Windows says "Windows protected your PC" and shows an unknown publisher. If Smart App Control is on in Windows 11, it may block the app without that choice.
 >
 > You don't have to take my word for it: all the code is here, and you can [build the app yourself](#build). To check that your download is the file from the release, compare the result of `Get-FileHash snifang-setup.exe` in PowerShell with the SHA-256 shown next to it on the release page.
 
@@ -134,7 +153,6 @@ The extension has its own settings for the sites it leaves alone, the button on 
 - **"Browser not connected":** the browser is closed, or the extension is turned off.
 - **No button on a video:** reload the page. Tabs that were open before the extension was installed don't have it.
 - **A video site stopped working:** open **Settings > Videos** and press **Update now** next to yt-dlp. Sites change often.
-
 - **Windows asks about `snifang-torrent.exe`:** that is the part of Snifang that downloads torrents. Allowing it lets others connect to you, which can be faster. Torrents work without it too.
 - **A torrent finds nobody:** it may have no one left who shares it. Under **Settings > Torrents**, check that **Find people without a tracker** is on. An HTTP proxy can't carry that part; SOCKS5 can.
 
@@ -171,7 +189,20 @@ The first line makes the app run on older processors too. The second builds the 
 
 This puts `snifang.exe`, `snifang.xpi` and `updates.json` in `dist`. [Inno Setup 6](https://jrsoftware.org/isinfo.php) then makes `dist/snifang-setup.exe` from them; the first lines of `scripts/setup.iss` show the command. An extension you packed yourself is not signed, so normal Firefox only loads it from `about:debugging` until it closes.
 
-**Tests**
+**Where things are**
+
+| Folder | What is in it |
+|---|---|
+| `src` | The app, in Blood |
+| `src/native` | Small C parts for features of Windows and Linux that Blood does not cover |
+| `src/torrent` | The program that downloads torrents, in C++ |
+| `extension` | The Firefox extension, and the parts both share |
+| `extension-chromium` | What is different for Chromium browsers |
+| `scripts` | Packing, the installer and drawing the icon |
+| `tests` | Tests that run the real app and browser |
+
+<details>
+<summary><b>Tests</b></summary>
 
 ```
 blood test
@@ -186,24 +217,17 @@ python tests/torrent.py build/snifang.exe
 
 The `zen.py` test runs a hidden copy of Zen with a temporary profile. Add `--firefox` and pass `extension` instead of the `.xpi` to use Firefox, or add `--youtube` to try a real YouTube video. `chromium.py` does the same with Chrome, or with the browser whose `.exe` you name. With `--store` it tests the edition for the Chrome Web Store.
 
-**Releasing a version**
+</details>
+
+<details>
+<summary><b>Releasing a version</b></summary>
 
 1. Put the new number in `src/update.blood` (`VERSION`) and `package.blood`. If the extension changed, raise `ADDON` there and the number in both `manifest.json` files too, and have Mozilla sign it.
 2. Build and pack. If Mozilla signed the extension, pack again with that file: `python scripts/pack.py build/snifang.exe signed.xpi`.
 3. For the Chrome Web Store, upload `dist/catalog/snifang-chrome-store.zip`. It can't download from YouTube, because the store forbids that. The store gives it an ID of its own, which has to be added to `CHROMIUM_IDS` in `src/bridge.blood` before the app listens to it.
 4. Create a GitHub release tagged `v` plus the number, such as `v0.6.0`, and attach all four files from `dist`. Apps and extensions find it by themselves.
 
-**Where things are**
-
-| Folder | What is in it |
-|---|---|
-| `src` | The app, in Blood |
-| `src/native` | Small C parts for Windows features Blood does not cover |
-| `src/torrent` | The program that downloads torrents, in C++ |
-| `extension` | The Firefox extension, and the parts both share |
-| `extension-chromium` | What is different for Chromium browsers |
-| `scripts` | Packing, the installer and drawing the icon |
-| `tests` | Tests that run the real app and browser |
+</details>
 
 ## Support
 
