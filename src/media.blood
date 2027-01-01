@@ -149,6 +149,34 @@ fn last_error(text: str) -> str {
     out
 }
 
+/// Whether the same download may well work in a moment. YouTube sometimes hands out an address
+/// and then refuses it, and only asking for a new one helps.
+pub fn worth_another_try(why: str) -> bool {
+    for sign in ["HTTP Error 403", "HTTP Error 429", "HTTP Error 5", "timed out", "Connection", "getaddrinfo failed"] { if why.contains(sign) { return true } }
+    false
+}
+
+/// Downloads a stream or video page, with a few fresh starts if the site refuses.
+pub fn run_media_patiently(board: std.sync.Mutex<Board>, job: Job, s: Settings) -> Result<str, str>
+    needs { Native, std.sys.Process, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let tries = std.num.min(s.retries, 4)
+    let n: u64 = 1
+    loop {
+        let r = run_media(board, job, s)
+        match r {
+            .Err(why) if n < tries && worth_another_try(why) => ()
+            _ => return r
+        }
+        board.with { mut b => if b.find(job.id) is .Some(i) { b.jobs[i].stage = "Trying again" } }
+        for _ in 0..n * 5 {
+            if board.with({ b => b.stopped(job.id) }) { return .Err("stopped") }
+            std.tasks.sleep(std.time.millis(200)) ?? ()
+        }
+        board.with { mut b => if b.find(job.id) is .Some(i) { b.jobs[i].stage = "" } }
+        n += 1
+    }
+}
+
 pub fn run_media(board: std.sync.Mutex<Board>, asked: Job, s: Settings) -> Result<str, str> needs { Native, std.sys.Process, std.sys.Fs } {
     let job = asked.clone()
     if !job.name.is_empty() && job.name != url_name(job.url) {

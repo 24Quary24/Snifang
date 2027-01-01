@@ -94,7 +94,7 @@ fn run_job(board: std.sync.Mutex<Board>, job: Job, s: Settings, tar: str) -> Res
     let path = job.path.clone()
     if !job.unpack_only {
         std.sys.Fs.make_dir_all(job.folder) catch { _ => return .Err("could not create the folder ${job.folder}") }
-        let result: Result<str, str> = if job.media { run_media(board, job, s) } else {
+        let result: Result<str, str> = if job.media { run_media_patiently(board, job, s) } else {
             let session = open_session(s) catch { e => return .Err(e.text()) }
             defer { let _ = WinHttp.close(session) }
             let req = Request {

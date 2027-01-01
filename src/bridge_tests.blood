@@ -25,6 +25,13 @@ test "yt-dlp gets the link last and no injected headers" {
     assert media_secrets(media_job("x"), Settings {}) == "--add-headers 'Referer: r'\n"
 }
 
+test "only refusals that may pass are tried again" {
+    assert worth_another_try("unable to download video data: HTTP Error 403: Forbidden")
+    assert worth_another_try("HTTP Error 503: Service Unavailable")
+    assert !worth_another_try("[youtube] x: Private video. Sign in if you've been granted access")
+    assert !worth_another_try("HTTP Error 404: Not Found")
+}
+
 test "a removed job stops its worker" {
     let b = sample()
     let _ = b.claim()

@@ -148,6 +148,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.wfile.write(DATA[:50_000])
                 time.sleep(max(0, start + (i + 50_000) / 2_000_000 - time.time()))
             return
+        if path.startswith("/refused"):
+            # The address is looked up first and then refused once, as YouTube sometimes does.
+            if path == "/refused-always.mp4" and n > 1 and n % 2 == 0 or n == 2:
+                return self.reply(403, {}, b"no")
+            return self.reply(200, {"Content-Type": "video/mp4"}, DATA[:300_000])
         if path.startswith("/tools.zip"):
             return self.reply(200, {"Content-Type": "application/zip"}, ZIP)
         if path.startswith("/missing"):
@@ -345,8 +350,8 @@ def main():
         (home / "Snifang" / "settings.json").write_text(json.dumps(settings))
         env = {**os.environ, "LOCALAPPDATA": str(home), "USERPROFILE": str(home), "SNIFANG_TEST": feed}
 
-        def send(path, caller="snifang@snifang.app", url=None, headers=()):
-            raw = json.dumps({"url": url or base + path, "headers": list(headers), "media": False, "name": ""}).encode()
+        def send(path, caller="snifang@snifang.app", url=None, headers=(), media=False):
+            raw = json.dumps({"url": url or base + path, "headers": list(headers), "media": media, "name": ""}).encode()
             p = subprocess.run([exe, "host.json", caller], input=struct.pack("<I", len(raw)) + raw, capture_output=True, env=env, timeout=30)
             return json.loads(p.stdout[4:]) if p.stdout else None
 
@@ -426,6 +431,16 @@ def main():
         got = re.fullmatch(r"([\d.]+) Mbps, (\d+) ms", p.stderr.strip())
         assert got and 110 < float(got[1]) < 140 and int(got[2]) < 200, p.stderr
 
+    def refused_video():
+        with app("refused", retries=3) as (send, folder, env):
+            assert send("/refused.mp4", media=True)["ok"]
+            f = wait_for(lambda: list(folder.glob("*.mp4")), "video after a refusal", 40)[0]
+            assert f.stat().st_size == 300_000, f.stat().st_size
+            saved = pathlib.Path(env["LOCALAPPDATA"]) / "Snifang" / "downloads.json"
+            assert send("/refused-always.mp4", media=True)["ok"]
+            wait_for(lambda: '"Failed"' in saved.read_text("utf-8"), "giving up", 40)
+            assert "403" in saved.read_text("utf-8")
+
     def in_tray():
         run_key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_ALL_ACCESS)
         user = ctypes.windll.user32
@@ -501,6 +516,7 @@ def main():
         "updates itself and starts again": lambda: updated("good"),
         "damaged update is refused": lambda: updated("damaged"),
         "closes to the tray, starts with Windows": in_tray,
+        "refused video is asked for again": refused_video,
         "speed test measures right": lambda: speed("/gauge"),
         "speed test without a server": lambda: speed("/missing"),
         "cookies encrypted, speed limited": secrets_on_disk,

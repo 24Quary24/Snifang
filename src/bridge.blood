@@ -73,7 +73,7 @@ pub fn browser_of(text: str, now: u64) -> Browser {
     let at: Option<u64> = try std.num.parse_u64(t[0..cut])
     let .Some(time) = at else { return .Never }
     let version = t[cut..t.len()].trim()
-    if version_of(version).is_none() || newer(VERSION, version) { return .Old }
+    if version_of(version).is_none() || newer(ADDON, version) { return .Old }
     if now <= time + 300 { .Here } else { .Before }
 }
 

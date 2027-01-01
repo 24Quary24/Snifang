@@ -132,7 +132,7 @@ The last one runs a hidden copy of Zen with a temporary profile. Add `--firefox`
 
 **Releasing a version**
 
-1. Put the new number in `src/update.blood`, `package.blood` and `extension/manifest.json`.
+1. Put the new number in `src/update.blood` (`VERSION`) and `package.blood`. If the extension changed, raise `ADDON` there and the number in `extension/manifest.json` too, and have Mozilla sign it.
 2. Build and pack. If Mozilla signed the extension, pack again with that file: `python scripts/pack.py build/snifang.exe signed.xpi`.
 3. Create a GitHub release tagged `v` plus the number, such as `v0.6.0`, and attach all three files from `dist`. Apps and extensions find it by themselves.
 
