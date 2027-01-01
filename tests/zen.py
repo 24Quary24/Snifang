@@ -41,6 +41,10 @@ PLAYER = b"""<!doctype html><title>Hidden Player</title><meta property="og:video
 <body style="margin:0"><video id=v muted loop style="width:640px;height:360px"></video>
 <script>fetch("/clip.mp4?x").then(r => r.blob()).then(b => { v.src = URL.createObjectURL(b); v.play(); });</script>"""
 
+# The same player two frames deep, with another site between, as pages with series have it.
+OUTER = b"""<!doctype html><title>Episode 1</title><body style="margin:0;height:2000px"><iframe allowfullscreen style="position:absolute;left:60px;top:200px;width:640px;height:360px;border:0" src="http://127.0.0.1:PORT/nest"></iframe>"""
+NEST = b"""<!doctype html><body style="margin:0"><iframe allowfullscreen style="display:block;width:100%;height:360px;border:0" src="http://localhost:PORT/player?framed"></iframe>"""
+
 # A feed like Instagram's: several people's videos on a page whose own address is no video. The page
 # grabs the mouse for swiping and closes things when it is pressed, as the real one does.
 SLIDE = '<li style="position:absolute;width:400px;transform:translateX(%dpx)"><video muted loop style="width:400px;height:300px"></video></li>'
@@ -61,6 +65,34 @@ ICONS = "[...document.documentElement.children].filter(e => e.style.zIndex === '
 
 # The same feed as X would show it. Chromium opens Instagram only over HTTPS, which the local site does not have.
 FEED_X = FEED.replace(b"/p/First11/", b"/one/status/1111").replace(b"1111liked_by/", b"1111/likes").replace(b"/p/Third33/", b"/three/status/3333")
+
+
+def framed(load, run, icon, move, drag, hit):
+    """The button of a player in a frame can leave it, and its cross hides it until the next load."""
+    at = lambda *want: lambda: (icon() or [])[:2] == list(want)
+    inside = "[...frames[0][0].document.documentElement.children].some(e => e.style.zIndex === '2147483647' && e.getBoundingClientRect().width > 0)"
+    load()
+    wait_for(at(656, 212), "the button on the player in a frame")
+    time.sleep(1.5)
+    assert at(656, 212)() and not run(inside), ("two buttons, or it moved", icon())
+    drag(672, 228, 300, 116)  # far above the player, all in one pull
+    wait_for(at(284, 100), "the button outside the player", 5)
+    time.sleep(6)  # longer than a silent frame is kept
+    assert at(284, 100)(), icon()
+    load()
+    wait_for(at(284, 100), "the button at its place after loading again")
+    move(300, 116)
+    time.sleep(0.3)
+    hit(284 + 31, 100 + 1)
+    wait_for(lambda: not icon(), "the button to hide", 5)
+    time.sleep(3)
+    assert not icon() and not run(inside), "it came back by itself"
+    load()
+    wait_for(at(284, 100), "the button after hiding and loading again")
+    run("document.querySelector('iframe').remove()")
+    wait_for(lambda: not icon(), "the button to go with its player", 5)
+    load()
+    wait_for(at(284, 100), "the button once more")
 
 
 def feed(run, drag, hit, jobs, found, first, third):
@@ -125,8 +157,10 @@ class Site(http.server.BaseHTTPRequestHandler):
             return self.reply(200, "text/html", PAGE)
         if path == "/feed":
             return self.reply(200, "text/html; charset=utf-8", FEED if "instagram" in self.headers["Host"] else FEED_X)
+        if path in ("/outer", "/nest"):
+            return self.reply(200, "text/html", (OUTER if path == "/outer" else NEST).replace(b"PORT", str(self.server.server_port).encode()))
         if path == "/player":
-            return self.reply(200, "text/html", PLAYER.replace(b"HOST", self.headers["Host"].encode()))
+            return self.reply(200, "text/html", PLAYER.replace(b"HOST", self.headers["Host"].encode()).replace(b"Hidden", b"Framed" if "framed" in self.path else b"Hidden"))
         if path.startswith("/get/"):
             if "pass=ok" not in (self.headers.get("Cookie") or "") or not self.headers.get("Referer"):
                 return self.reply(403, "text/plain", b"no")
@@ -263,7 +297,7 @@ def main():
         z = Zen(port)
         z.do("WebDriver:NewSession", capabilities={"alwaysMatch": {"pageLoadStrategy": "normal"}})
         z.do("Addon:Install", path=str(addon), temporary=addon.is_dir())
-        uuid = z.chrome(f"return WebExtensionPolicy.getByID('{ID}').mozExtensionHostname")
+        uuid = wait_for(lambda: z.chrome(f"return WebExtensionPolicy.getByID('{ID}')?.mozExtensionHostname"), "the extension to start")
         time.sleep(1)
         # Zen starts on an empty tab that it hides from extensions, so use a normal one.
 
@@ -470,13 +504,31 @@ def main():
                 (pathlib.Path(sys.argv[1]).parent / "after.png").write_bytes(base64.b64decode(z.do("WebDriver:TakeScreenshot", full=False, hash=False)["value"]))
             return wait_for(lambda: [f for f in set(got.glob("*")) - old if f.is_file()], "the video", 30)[0]
 
+        def drag(x, y, to_x, to_y):
+            move(x, y)
+            move(x, y, {"type": "pointerDown", "button": 0}, {"type": "pointerMove", "x": int(to_x), "y": int(to_y), "duration": 0}, {"type": "pointerUp", "button": 0})
+
+        def in_frames():
+            def hover(x, y):
+                move(x, y)
+                time.sleep(0.3)
+                (pathlib.Path(sys.argv[1]).parent / "cross.png").write_bytes(base64.b64decode(z.do("WebDriver:TakeScreenshot", full=False, hash=False)["value"]))
+
+            def load():
+                z.do("WebDriver:SwitchToWindow", handle=page)
+                z.do("WebDriver:Navigate", url=f"http://localhost:{site.server_port}/outer")
+
+            framed(load, lambda code: z.js("return " + code), still, hover, drag, hit)
+            old = set(got.glob("*"))
+            b = still()
+            hit(b[0] + 16, b[1] + 16)
+            pick(b[0], b[1], 0, 2)
+            f = wait_for(lambda: [f for f in set(got.glob("*")) - old if f.is_file()], "the video", 30)[0]
+            assert f.stat().st_size > 1_000_000, f
+
         def feeds():
             z.do("WebDriver:SwitchToWindow", handle=page)
             z.do("WebDriver:Navigate", url=f"http://test.instagram.com:{site.server_port}/feed")
-
-            def drag(x, y, to_x, to_y):
-                move(x, y)
-                move(x, y, {"type": "pointerDown", "button": 0}, {"type": "pointerMove", "x": int(to_x), "y": int(to_y), "duration": 0}, {"type": "pointerUp", "button": 0})
 
             def listed():
                 nonlocal tab
@@ -533,6 +585,7 @@ def main():
         check("the icon's size and shape can be changed", shaped)
         check("the icon shows by itself, hides in fullscreen and stays where it is dragged", movable)
         check("a quality picked from the list", qualities)
+        check("a player in a frame: its button leaves the player, hides and downloads", in_frames)
         check("a feed: each video's own post, and quick pulls", feeds)
         check("button on a real YouTube video", youtube)
         print("all passed" if not bad else f"{bad} failed; files in {root}")

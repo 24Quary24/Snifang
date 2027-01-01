@@ -16,6 +16,8 @@
   const asked = new WeakMap(); // video -> the source that was last checked
   const posts = globalThis.snifangPosts;
   const feed = !!posts.siteOf(location.href); // a site with many posts on a page
+  const inner = window !== top; // in a frame, which nothing can be dragged out of
+  let lifted = null; // the video here whose button the page around this frame draws
   const postOf = (video) => (feed ? posts.find(video, location.href) : null) || "";
 
   function make(tag, style, ...children) {
@@ -68,7 +70,11 @@
     }
   }
 
-  function widget(video, choices) {
+  /** The button for a player. With `info` the player is in a frame: `video` is that frame, and `info` tells of the video in it. */
+  function widget(video, choices, info) {
+    const born = Date.now();
+    const about = () => (info ? { source: info.source, post: info.post, frame: info.frame } : { source: video.currentSrc || "", post: postOf(video) });
+    const seconds = () => (info ? info.duration : video.duration) || 0;
     let open = false;
     let drag = null;
     let dragged = false;
@@ -82,11 +88,16 @@
       button("Choose quality", side, MAIN, OVER, () => toggle(), icon("M6 9l6 6 6-6", 18)),
       button("Make this button small", side, DARK, DARK_OVER, () => resize(true), icon("M6 12h12", 18)),
       button("Hide on this page", side, DARK, DARK_OVER, () => hide(), icon(CROSS, 18)));
-    const small = make("div", { ...box, borderRadius: "var(--r)" }, button("Download this video. Drag to move.", { width: "var(--s)", height: "var(--s)", borderRadius: "var(--r)", justifyContent: "center" }, MAIN, OVER, () => toggle(), icon(DOWN, "60%")));
+    const shut = button("Hide until the page is loaded again", { display: "none", position: "absolute", top: "-7px", right: "-7px", width: "16px", height: "16px", borderRadius: "50%", justifyContent: "center", color: "#fff", boxShadow: "0 1px 4px rgba(0,0,0,.6)" }, "#3a3a43", "#66666f", () => hide(), icon(CROSS, 12));
+    const small = make("div", { ...box, position: "relative", overflow: "visible", borderRadius: "var(--r)" }, button("Download this video. Drag to move.", { width: "var(--s)", height: "var(--s)", borderRadius: "var(--r)", justifyContent: "center" }, MAIN, OVER, () => toggle(), icon(DOWN, "60%")), shut);
+    small.addEventListener("mouseenter", () => { if (!drag) shut.style.display = "flex"; });
+    small.addEventListener("mouseleave", () => { shut.style.display = "none"; });
+    // While the button is held this lies over the page, or frames would swallow the mouse.
+    const shield = make("div", { display: "none", position: "fixed", inset: "0", zIndex: "-1" });
     const menu = make("div", { display: "none", flexDirection: "column", boxSizing: "border-box", width: "330px", overflowY: "auto", padding: "6px", borderRadius: "3px", background: PANEL, boxShadow: "0 6px 24px rgba(0,0,0,.6)", color: "#fff", font: "500 13.5px system-ui, sans-serif", scrollbarWidth: "thin", scrollbarColor: "#55555f transparent" });
     const stack = make("div", { display: "flex", flexDirection: "column", gap: "8px" }, large, small, menu);
     const host = make("div", { all: "initial", position: "fixed", zIndex: "2147483647", display: "none" });
-    host.attachShadow({ mode: "closed" }).append(stack); // pages cannot reach in and press it
+    host.attachShadow({ mode: "closed" }).append(shield, stack); // pages cannot reach in and press it
 
     const row = (label, detail, press) => button("", { height: "36px", flex: "none", padding: "0 10px", borderRadius: "2px", color: "#fff", font: "inherit", justifyContent: "space-between" }, PANEL, "#3a3a43", press, make("span", { whiteSpace: "nowrap" }, label), make("span", { color: "#a0a0a8", fontSize: "12px", whiteSpace: "nowrap" }, detail));
     const note = (words) => make("div", { height: "36px", flex: "none", display: "flex", alignItems: "center", padding: "0 10px", color: "#a0a0a8" }, words);
@@ -95,18 +106,18 @@
       const mine = ++request;
       const name = make("div", { flex: "1", minWidth: "0", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: "600" }, document.title || site);
       const tool = (label, path, press) => button(label, { width: "30px", height: "30px", flex: "none", justifyContent: "center", borderRadius: "2px", color: "#c8c8d0" }, PANEL, "#3a3a43", press, icon(path, 16));
-      const time = make("span", { color: "#a0a0a8", fontSize: "12px" }, length(video.duration));
+      const time = make("span", { color: "#a0a0a8", fontSize: "12px" }, length(seconds()));
       const moved = settings.spots[site] ? [tool("Back to the corner", "M9 7H4V2M4 7a9 9 0 1 1-1 6", () => move(null))] : [];
       const head = make("div", { display: "flex", alignItems: "center", gap: "6px", height: "44px", flex: "none", padding: "0 4px 0 10px", borderBottom: LINE, marginBottom: "6px", boxSizing: "border-box" }, name, time, ...moved,
         tool(settings.small ? "Make this button large" : "Make this button small", settings.small ? "M14 5h5v5M10 19H5v-5M19 5l-6 6M5 19l6-6" : "M6 12h12", () => resize(!settings.small)), tool("Hide on this page", CROSS, hide));
       if (!choices) {
-        const kind = (/\.(\w{2,4})$/.exec(new URL(video.currentSrc, location.href).pathname)?.[1] || "video").toUpperCase();
-        menu.replaceChildren(head, row("Download", [kind, video.videoHeight ? video.videoHeight + "p" : ""].filter(Boolean).join(" · "), () => grab([""])));
+        const kind = (/\.(\w{2,4})$/.exec(new URL(about().source, location.href).pathname)?.[1] || "video").toUpperCase();
+        menu.replaceChildren(head, row("Download", [kind, (info || video).videoHeight ? (info || video).videoHeight + "p" : ""].filter(Boolean).join(" · "), () => grab([""])));
         return;
       }
       const wait = note("Looking for qualities…");
       menu.replaceChildren(head, row("Best quality", "video and sound", () => grab([""])), row("Audio only", "", () => grab(["audio"])), wait);
-      const list = await browser.runtime.sendMessage({ cmd: "formats", source: video.currentSrc || "", post: postOf(video), own: ownFormats(), duration: video.duration || 0 }).catch(() => []);
+      const list = await browser.runtime.sendMessage({ cmd: "formats", ...about(), own: info ? info.own : ownFormats(), duration: seconds() }).catch(() => []);
       if (mine !== request) return;
       // New lines only ever come below the ones already there, so nothing moves under the mouse.
       wait.replaceWith(...list.map((f) => row(f.label, f.detail, () => grab([f.value]))));
@@ -175,7 +186,9 @@
       if (!host.isConnected) document.documentElement.append(host);
       const r = video.getBoundingClientRect();
       const full = document.fullscreenElement || (innerHeight >= screen.height && r.height >= innerHeight - 2);
-      const shown = settings.button && !full && hidden !== location.href && onlyOne(video) && !tuckedAway() && fits(r) && r.bottom > 60 && r.top < innerHeight - 40 && r.right > 60 && r.left < innerWidth - 40;
+      // In a frame the page around gets a moment to take over, so the button does not jump.
+      const mine = lifted !== video && (!inner || Date.now() - born > 700) && (!info || video.checkVisibility({ visibilityProperty: true, opacityProperty: true }));
+      const shown = mine && settings.button && !full && hidden !== location.href && onlyOne(video) && !tuckedAway() && fits(r) && r.bottom > 60 && r.top < innerHeight - 40 && r.right > 60 && r.left < innerWidth - 40;
       host.style.display = shown ? "block" : "none";
       if (!shown) return;
       const tiny = settings.small && !busy;
@@ -185,8 +198,9 @@
       const high = tiny ? iconSize() : LARGE_PX;
       const wide = document.documentElement.clientWidth;
       const spot = drag?.spot || settings.spots[site] || { x: 12, y: 12 };
-      const right = Math.min(Math.max(wide - r.right + spot.x, 4), wide - bar.offsetWidth - 4);
-      const top = Math.min(Math.max(r.top + spot.y, 4), innerHeight - high - 4);
+      const edge = tiny ? 8 : 4; // the cross on the small one sticks out
+      const right = Math.min(Math.max(wide - r.right + spot.x, edge), wide - bar.offsetWidth - edge);
+      const top = Math.min(Math.max(r.top + spot.y, edge), innerHeight - high - edge);
       // The menu opens to wherever there is room.
       const up = top > innerHeight - 300 && top > innerHeight / 2;
       const toRight = wide - right < 340;
@@ -206,12 +220,12 @@
     }
 
     async function grab(qualities) {
-      const post = postOf(video); // before the page moves on
+      const which = about(); // before the page moves on
       toggle(false);
       say("Sending…");
       let error = "";
       for (const quality of qualities) {
-        const r = await browser.runtime.sendMessage({ cmd: "grab", source: video.currentSrc || "", post, quality }).catch((x) => ({ ok: false, error: x.message }));
+        const r = await browser.runtime.sendMessage({ cmd: "grab", ...which, quality }).catch((x) => ({ ok: false, error: x.message }));
         if (!r.ok) { error = r.error; break; }
       }
       say(error ? "Failed: " + error : "Sent to Snifang");
@@ -225,6 +239,7 @@
         const r = video.getBoundingClientRect();
         const b = bar.getBoundingClientRect();
         drag = { x: e.clientX, y: e.clientY, from: { x: r.right - b.right, y: b.top - r.top }, spot: null };
+        shield.style.display = "block";
         for (const [type, act] of moves) addEventListener(type, act, true);
       });
       const pull = (e) => {
@@ -232,7 +247,7 @@
         const dx = e.clientX - drag.x;
         const dy = e.clientY - drag.y;
         if (!drag.spot && Math.hypot(dx, dy) < DRAG_PX) return;
-        if (!drag.spot) { bar.setPointerCapture(e.pointerId); if (open) toggle(false); }
+        if (!drag.spot) { bar.setPointerCapture(e.pointerId); shut.style.display = "none"; if (open) toggle(false); }
         e.stopImmediatePropagation(); // the page must not swipe along
         drag.spot = { x: Math.round(drag.from.x - dx), y: Math.round(drag.from.y + dy) };
         place();
@@ -240,6 +255,7 @@
       const drop = () => {
         const spot = drag?.spot;
         drag = null;
+        shield.style.display = "none";
         for (const [type, act] of moves) removeEventListener(type, act, true);
         if (spot) { dragged = true; settings.spots[site] = spot; move(spot); }
       };
@@ -253,8 +269,9 @@
     for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "touchstart", "touchend"]) host.addEventListener(type, (e) => { e.stopPropagation(); if (type === "mousedown") e.preventDefault(); });
 
     return {
-      host, place,
+      host, place, info,
       close: () => { if (open) toggle(false); },
+      get choices() { return choices; },
       set choices(v) { choices = v; },
       dress() {
         const n = parseInt(settings.accent.slice(1), 16);
@@ -314,15 +331,96 @@
       widgets.set(m, made);
     }
     stir();
+    lift();
   }
 
-  /** All players, including ones inside a page's own building blocks. */
-  function players(root, deep) {
-    const found = [...root.querySelectorAll("video, audio")];
+  // A player in a frame: the frame says every second that it is there, each page around it passes that
+  // on, and the outermost one draws the button. What the video is goes through the extension, because
+  // pages can read and send such messages too. They only tell which frame it is.
+  const token = inner ? [...crypto.getRandomValues(new Uint8Array(16))].map((n) => n.toString(16).padStart(2, "0")).join("") : "";
+  const embeds = new Map(); // token -> { frame, seen, info }
+  const fills = (r) => fits(r) && r.width * r.height >= innerWidth * innerHeight * 0.5;
+  const QUIET_MS = 5000;
+  let told = "";
+  let tries = 0;
+
+  async function lift() {
+    if (!inner) return;
+    const v = [...widgets.keys()].filter((o) => o.isConnected).sort((a, b) => area(b) - area(a))[0];
+    if (!v || !fills(v.getBoundingClientRect())) { lifted = null; told = ""; return; }
+    parent.postMessage({ snifang: token }, "*");
+    const info = { source: v.currentSrc || "", post: postOf(v), duration: Number.isFinite(v.duration) ? v.duration : 0, videoHeight: v.videoHeight, choices: widgets.get(v).choices };
+    const now = JSON.stringify(info);
+    if (now !== told) { told = now; tries = 0; } else if (lifted === v || tries > 4) return;
+    tries++;
+    const taken = await browser.runtime.sendMessage({ cmd: "lift", token, ...info, own: ownFormats() }).catch(() => false);
+    lifted = taken ? v : null;
+    placeAll();
+  }
+
+  function embed(key) {
+    if (!embeds.has(key)) embeds.set(key, { frame: null, seen: 0, info: null });
+    if (embeds.size > 50) embeds.delete(embeds.keys().next().value);
+    return embeds.get(key);
+  }
+
+  function showEmbed({ frame, seen, info }) {
+    if (!info || !frame?.isConnected || Date.now() - seen > QUIET_MS) return false;
+    const old = widgets.get(frame);
+    if (old?.info === info) old.choices = info.choices;
+    else {
+      old?.host.remove();
+      const made = widget(frame, info.choices, info);
+      made.dress();
+      widgets.set(frame, made);
+      stir();
+    }
+    return true;
+  }
+
+  addEventListener("message", (e) => {
+    const key = e.data?.snifang;
+    if (typeof key !== "string" || key.length !== 32 || !e.source) return;
+    const from = (f) => f?.isConnected && f.contentWindow === e.source;
+    const known = embeds.get(key)?.frame;
+    const frame = from(known) ? known : all("iframe", document, false).find(from) || all("iframe", document, true).find(from);
+    if (!frame) return;
+    if (inner) {
+      if (fills(frame.getBoundingClientRect())) parent.postMessage({ snifang: key }, "*");
+      return;
+    }
+    const k = embed(key);
+    k.frame = frame;
+    k.seen = Date.now();
+    showEmbed(k);
+  });
+
+  browser.runtime.onMessage.addListener((m, sender, reply) => {
+    if (inner || !m?.lift) return;
+    const k = embed(m.lift.token);
+    k.info = Object.assign(k.info || {}, m.lift);
+    let left = 5; // the word from the frame itself may come a little later
+    const tell = () => { if (showEmbed(k)) reply(true); else if (left--) setTimeout(tell, 100); else reply(false); };
+    tell();
+    return true;
+  });
+
+  function forget() {
+    for (const k of embeds.values()) {
+      if (k.info && Date.now() - k.seen > QUIET_MS && widgets.get(k.frame)?.info === k.info) { widgets.get(k.frame).host.remove(); widgets.delete(k.frame); }
+    }
+    for (const [key, k] of embeds) if (k.frame && !k.frame.isConnected) embeds.delete(key);
+  }
+  // Nobody says anything in a tab that is not on show.
+  document.addEventListener("visibilitychange", () => { for (const k of embeds.values()) if (k.seen) k.seen = Date.now(); });
+
+  /** All elements of a kind, including ones inside a page's own building blocks. */
+  function all(kind, root, deep) {
+    const found = [...root.querySelectorAll(kind)];
     if (deep) {
       for (const e of root.querySelectorAll("*")) {
         const inner = e.localName.includes("-") && e.openOrClosedShadowRoot;
-        if (inner) found.push(...players(inner, true));
+        if (inner) found.push(...all(kind, inner, true));
       }
     }
     return found;
@@ -331,8 +429,10 @@
   let turn = 0;
   function scan() {
     if (document.hidden || !settings.button) return;
-    for (const m of players(document, turn++ % 3 === 0)) check(m);
+    for (const m of all("video, audio", document, turn++ % 3 === 0)) check(m);
     for (const [v, w] of widgets) if (!v.isConnected) { w.host.remove(); widgets.delete(v); }
+    forget();
+    lift();
     if (!following) placeAll();
   }
 

@@ -22,7 +22,7 @@ import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tests"))
-from zen import FILES, HIDDEN, HITS, PAGE, REPORT, Site, feed, make_media, wait_for  # noqa: E402
+from zen import FILES, HIDDEN, HITS, PAGE, REPORT, Site, feed, framed, make_media, wait_for  # noqa: E402
 
 BROWSER = next((a for a in sys.argv[2:] if a.lower().endswith(".exe")), r"C:\Program Files\Google\Chrome\Application\chrome.exe")
 # Each browser only gets the entry it reads. Brave reads Chrome's, so don't test those two at once.
@@ -345,14 +345,18 @@ def main():
             f = choose(5, 8)  # best, audio, 4K, 1440p, 1080p, 720p, 480p, all
             assert " 720p." in f.name, f.name
 
+        def drag(x, y, to_x, to_y):
+            mouse("mouseMoved", x, y)
+            mouse("mousePressed", x, y, 1)
+            mouse("mouseMoved", to_x, to_y, 1)
+            mouse("mouseReleased", to_x, to_y)
+
+        def in_frames():
+            framed(lambda: go(page, f"http://localhost:{site.server_port}/outer"), lambda code: js(b, page, code), icon, lambda x, y: mouse("mouseMoved", x, y), drag, hit)
+            assert choose(0, 2).stat().st_size > 1_000_000
+
         def feeds():
             go(page, f"http://test.x.com:{site.server_port}/feed")
-
-            def drag(x, y, to_x, to_y):
-                mouse("mouseMoved", x, y)
-                mouse("mousePressed", x, y, 1)
-                mouse("mouseMoved", to_x, to_y, 1)
-                mouse("mouseReleased", to_x, to_y)
 
             kept = home / "Snifang" / "downloads.json"
             feed(lambda code: js(b, page, code), drag, hit, lambda: [j["url"] for j in json.loads(kept.read_text("utf-8"))] if kept.exists() else [], found,
@@ -392,6 +396,7 @@ def main():
         check("the icon shows by itself, hides in fullscreen and stays where it is dragged", movable)
         check("button on a player that hides its address", best)
         check("a quality picked from the list", quality)
+        check("a player in a frame: its button leaves the player, hides and downloads", in_frames)
         check("a feed: each video's own post, and quick pulls", feeds)
         if STORE:
             check("leaves YouTube alone", no_youtube, online=True)

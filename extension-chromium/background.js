@@ -309,6 +309,17 @@ async function formats(m, sender) {
 
 // --- Messages and menus
 
+/** The frame a message is about. For a player in a frame, the page around it draws the button and asks. */
+async function speaker(m, sender) {
+  if (!Number.isInteger(m.frame) || sender.frameId !== 0) return sender;
+  const frame = await chrome.webNavigation.getFrame({ tabId: sender.tab.id, frameId: m.frame });
+  if (!frame || !/^https?:/i.test(frame.url)) throw new Error("the player is gone");
+  return { ...sender, frameId: m.frame, url: frame.url };
+}
+
+/** Asks the outermost page to draw the button of a player in a frame. */
+const lift = (m, sender) => (sender.frameId === 0 ? Promise.resolve(false) : chrome.tabs.sendMessage(sender.tab.id, { lift: { ...m, frame: sender.frameId } }, { frameId: 0 }).catch(() => false));
+
 const answer = (work) => work.then(() => ({ ok: true }), (e) => ({ ok: false, error: e.message }));
 
 async function respond(m, sender) {
@@ -316,8 +327,9 @@ async function respond(m, sender) {
   if (sender.tab && /^https?:/i.test(sender.url)) {
     if (m.cmd === "peek") return peeked(m, sender.tab.id);
     if (m.cmd === "playing") return playerStarted(m, sender);
-    if (m.cmd === "formats") return formats(m, sender);
-    if (m.cmd === "grab") return answer(grab(m, sender));
+    if (m.cmd === "lift") return lift(m, sender);
+    if (m.cmd === "formats") return formats(m, await speaker(m, sender));
+    if (m.cmd === "grab") return answer(speaker(m, sender).then((s) => grab(m, s)));
     return;
   }
   if (!(sender.url || "").startsWith(chrome.runtime.getURL(""))) return;
