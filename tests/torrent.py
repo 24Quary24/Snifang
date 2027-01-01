@@ -373,7 +373,7 @@ def one_file_asks_nothing():
 
 def goes_on(how):
     t = Torrent(f"resume-{how}", {"big.bin": content(how, 6_000_000), "small.bin": content(how + "s", 5000)})
-    with sharing(t, up=250 if how == "helper" else 1500) as seed, App(f"resume-{how}") as a:
+    with sharing(t, up={"quit": 1500, "crash": 800, "helper": 250}[how]) as seed, App(f"resume-{how}") as a:
         a.open(t.file)
         part = lambda: seed.last("tick")["sent"] > (500_000 if how == "helper" else 2_500_000)
         wait_for(part, "some of it")

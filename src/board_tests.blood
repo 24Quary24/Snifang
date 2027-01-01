@@ -73,3 +73,15 @@ test "connections are noted per job and go with it" {
     b.let_go(1)
     assert b.links.len() == 1 && b.parts.is_empty()
 }
+
+test "the unfinished file is saved with the list" {
+    let b = Board.load("[]")
+    let id = b.add("http://a/x.bin", "C:/d", [], false, "")
+    b.dirty = false
+    b.note_part(id, "C:/d/x.bin.1.dmpart")
+    assert b.dirty && b.jobs[0].part == "C:/d/x.bin.1.dmpart"
+    // Noting the same again does not write the list again.
+    b.dirty = false
+    b.note_part(id, "C:/d/x.bin.1.dmpart")
+    assert !b.dirty
+}

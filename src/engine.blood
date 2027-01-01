@@ -151,9 +151,9 @@ fn read_size(board: std.sync.Mutex<Board>) -> u64 {
 
 fn describe(board: std.sync.Mutex<Board>, id: u64, name: str, part: str, received: u64, total: u64) {
     board.with { mut b =>
+        b.note_part(id, part)
         if b.find(id) is .Some(i) {
             b.jobs[i].name = name.clone()
-            b.jobs[i].part = part.clone()
             b.jobs[i].received = received
             b.jobs[i].total = total
         }

@@ -143,6 +143,13 @@ pub fn Board.add_as(mut b: Board, url: str, folder: str, headers: [str], media: 
     id
 }
 
+/// Notes the unfinished file of a download. It has to be in the saved list, so the file is still known after a crash.
+pub fn Board.note_part(mut b: Board, id: u64, part: str) {
+    for i in 0..b.jobs.len() {
+        if b.jobs[i].id == id && b.jobs[i].part != part { b.jobs[i].part = part.clone(); b.dirty = true }
+    }
+}
+
 /// Counts the time that running downloads take.
 pub fn Board.spend(mut b: Board, ms: u64) {
     for i in 0..b.jobs.len() { if b.jobs[i].state == .Active && !b.jobs[i].unpack_only && b.jobs[i].stage != CHOOSE { b.jobs[i].spent_ms = b.jobs[i].spent_ms + ms } }

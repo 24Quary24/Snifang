@@ -81,7 +81,7 @@ fn run_helper(board: std.sync.Mutex<Board>, tools: str, state: str, local: bool)
             if known { continue }
             let part = media_part(w)
             board.with { mut b =>
-                if !w.sharing { if b.find(w.id) is .Some(i) { b.jobs[i].part = part.clone() } }
+                if !w.sharing { b.note_part(w.id, part) }
                 b.torrents_on.push(w.id)
                 say.push(torrent_line(["add", "${w.id}", os_path(part), if w.chosen { "0" } else { "1" }, if b.settings.torrent_order { "1" } else { "0" }, w.url.clone()]))
             }

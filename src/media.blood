@@ -208,7 +208,7 @@ pub fn run_media(board: std.sync.Mutex<Board>, asked: Job, s: Settings, tools: s
         }
     }
     let part = media_part(job)
-    board.with { mut b => if b.find(job.id) is .Some(i) { b.jobs[i].part = part.clone() } }
+    board.with { mut b => b.note_part(job.id, part) }
     let cmd = std.sys.command(tool_in(tools, "yt-dlp"))
     for a in helper_args(tools) { std.sys.arg(mut cmd, a) }
     for a in media_args(job, s) { std.sys.arg(mut cmd, a) }
