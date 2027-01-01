@@ -5,11 +5,12 @@ pub const AGENT: str = if WINDOWS { "Mozilla/5.0 (Windows NT 10.0; Win64; x64) S
 /// `get URL FOLDER ["Header: value" ...]`: one download without a window.
 fn run_get(session: u64, args: [str]) -> u8 needs { WinHttp, Native, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
     let list = Board {}
-    let id = list.add(args[1], args[2], args[3..args.len()], false, "")
+    let url = tidy_link(args[1])
+    let id = list.add(url, args[2], args[3..args.len()], false, "")
     let _ = list.claim()
     let board = std.sync.Mutex.new(move list)
     defer { let _ = std.sync.Mutex.into_inner(move board) }
-    let req = Request { url: args[1].clone(), folder: args[2].clone(), headers: args[3..args.len()].to_vec(), id }
+    let req = Request { url, folder: args[2].clone(), headers: args[3..args.len()].to_vec(), id }
     let r = try download(session, board, req)
     match r {
         .Ok(path) => { std.sys.Stdio.eprintln("saved $path"); 0 }

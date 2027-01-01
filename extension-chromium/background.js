@@ -10,6 +10,7 @@ const WEB = { urls: ["http://*/*", "https://*/*"] };
 const MAX_ITEMS = 80;
 const MAX_REMEMBERED = 300;
 const PEEK_WAIT_MS = 1500;
+const ERROR_MS = 20000;
 const KEEP = ["cookie", "referer", "origin", "user-agent", "authorization", "accept-language"];
 
 const requests = new Map(); // requestId -> { headers, range, method }
@@ -354,7 +355,12 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     return send({ url: direct, headers: await headersFor(direct, tab.url) });
   };
   work().catch((e) => {
-    chrome.action.setBadgeText({ text: "!" });
-    chrome.action.setTitle({ title: "Snifang: " + e.message });
+    if (!tab || !(tab.id >= 0)) return;
+    chrome.action.setBadgeText({ tabId: tab.id, text: "!" });
+    chrome.action.setTitle({ tabId: tab.id, title: "Snifang: " + e.message });
+    setTimeout(() => {
+      badge(tab.id);
+      Promise.resolve(chrome.action.setTitle({ tabId: tab.id, title: "Snifang" })).catch(() => {}); // the tab may be closed
+    }, ERROR_MS);
   });
 });

@@ -27,3 +27,10 @@ test "secrets stay on the original site" {
     assert header_lines(h, true) == "Cookie: a=1\r\nauthorization: b\r\nReferer: r\r\n"
     assert header_lines(h, false) == "Referer: r\r\n"
 }
+
+test "pasted links are tidied" {
+    assert tidy_link(" \"http://a.test/my file.zip\" ") == "http://a.test/my%20file.zip"
+    assert try_link("http://a.test/1 http://a.test/2").is_err()
+}
+
+fn try_link(text: str) -> Result<Url, NetError> { try Url.parse(tidy_link(text)) }

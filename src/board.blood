@@ -91,6 +91,8 @@ pub struct Board {
     pub no_adapter: bool = false
     /// The programs for videos are being installed for the first time.
     pub tools_coming: bool = false
+    /// The saved list or the settings could not be read completely.
+    pub damaged: bool = false
 }
 
 pub const MOST_AT_ONCE: u64 = 10
@@ -105,13 +107,26 @@ pub fn Board.pace(mut b: Board, n: u64, now: u64) -> u64 {
     b.free_at - now
 }
 
-/// The speed limit for torrents, or for everything else. Each gets half while both are running.
-pub fn Board.limit_part(b: Board, torrents: bool) -> u64 {
-    let all = b.settings.limit_kb
-    let other = false
-    for j in b.jobs { if j.state == .Active && !j.unpack_only && j.torrent != torrents { other = true } }
-    if all > 1 && other { all / 2 } else { all }
+/// Into how many equal parts the speed limit goes: one for all torrents, one for all files, and one
+/// for each video, because every yt-dlp keeps to a limit of its own. `torrents`, `files` and `video`
+/// say who asks, and so has a part in any case.
+fn Board.sharers(b: Board, torrents: bool, files: bool, video: bool) -> u64 {
+    let (some_torrents, some_files, videos) = (torrents, files, 0u64)
+    for j in b.jobs {
+        if j.state != .Active || j.unpack_only { continue }
+        if j.torrent { some_torrents = true } else if j.media { videos += 1 } else { some_files = true }
+    }
+    if video { videos = std.num.max(videos, 1) }
+    videos + (if some_torrents { 1 } else { 0 }) + (if some_files { 1 } else { 0 })
 }
+
+fn part_of(all: u64, sharers: u64) -> u64 { if all == 0 { 0 } else { std.num.max(all / sharers, 1) } }
+
+/// The speed limit for torrents, or for files.
+pub fn Board.limit_part(b: Board, torrents: bool) -> u64 { part_of(b.settings.limit_kb, b.sharers(torrents, !torrents, false)) }
+
+/// The speed limit for one video.
+pub fn Board.video_part(b: Board) -> u64 { part_of(b.settings.limit_kb, b.sharers(false, false, true)) }
 
 pub fn Board.find(b: Board, id: u64) -> Option<u64> {
     for i in 0..b.jobs.len() { if b.jobs[i].id == id { return .Some(i) } }
@@ -146,7 +161,18 @@ pub fn Board.add_as(mut b: Board, url: str, folder: str, headers: [str], media: 
 /// Notes the unfinished file of a download. It has to be in the saved list, so the file is still known after a crash.
 pub fn Board.note_part(mut b: Board, id: u64, part: str) {
     for i in 0..b.jobs.len() {
-        if b.jobs[i].id == id && b.jobs[i].part != part { b.jobs[i].part = part.clone(); b.dirty = true }
+        if b.jobs[i].id != id || b.jobs[i].part == part { continue }
+        // The file has another name now, so what the old one left is of no use.
+        let old = b.jobs[i].part.clone()
+        if old.ends_with(".dmpart") && part.ends_with(".dmpart") {
+            b.trash.push(Trash { id, path: old.clone() })
+            b.trash.push(Trash { id, path: "$old.json" })
+        }
+        let keep: Vec<Trash> = []
+        for t in b.trash { if t.path != part && t.path != "$part.json" { keep.push(Trash { id: t.id, path: t.path.clone() }) } }
+        b.trash = move keep
+        b.jobs[i].part = part.clone()
+        b.dirty = true
     }
 }
 
@@ -242,13 +268,29 @@ pub fn Board.failed(mut b: Board, id: u64, why: str) {
 
 /// The saved list. Downloads cut off by a closed app wait to start again.
 pub fn Board.load(text: str) -> Board {
-    let jobs: Vec<Job> = std.json.decode<Vec<Job>>(text) ?? []
+    let (jobs, whole) = read_jobs(text)
     let next: u64 = 1
     for i in 0..jobs.len() {
         if jobs[i].state == .Active { jobs[i].state = .Queued }
         next = std.num.max(next, jobs[i].id + 1)
     }
-    Board { jobs: move jobs, next_id: next }
+    Board { jobs: move jobs, next_id: next, damaged: !whole }
+}
+
+/// The jobs in a saved list, and whether that was all of it. One that cannot be read, perhaps from a
+/// newer version, does not take the others with it.
+fn read_jobs(text: str) -> (Vec<Job>, bool) {
+    let all: Option<Vec<Job>> = try std.json.decode<Vec<Job>>(text)
+    if all is .Some(jobs) { return (jobs.clone(), true) }
+    let out: Vec<Job> = []
+    let any: Option<std.json.Value> = try std.json.decode<std.json.Value>(text)
+    if any is .Some(.List { items }) {
+        for i in 0..items.len() {
+            let one: Option<Job> = try std.json.decode<Job>(std.json.encode(items[i]))
+            if one is .Some(j) { out.push(j.clone()) }
+        }
+    }
+    (out, false)
 }
 
 pub fn size_text(n: u64) -> str {

@@ -2,6 +2,8 @@
 namespace dm
 
 const MARK: str = "snifang:"
+/// Why yt-dlp was stopped when its part of the speed limit changed. It then goes on with the new one.
+const NEW_LIMIT: str = "new speed limit"
 
 /// yt-dlp arguments. The URL comes last, after `--`, so it can never act as an option.
 pub fn media_args(job: Job, s: Settings) -> Vec<str> {
@@ -182,6 +184,7 @@ pub fn run_media_patiently(board: std.sync.Mutex<Board>, job: Job, s: Settings, 
     loop {
         let r = run_media(board, job, s, tools)
         match r {
+            .Err(why) if why == NEW_LIMIT => continue
             .Err(why) if n < tries && worth_another_try(why) => ()
             _ => return r
         }
@@ -195,9 +198,11 @@ pub fn run_media_patiently(board: std.sync.Mutex<Board>, job: Job, s: Settings, 
     }
 }
 
-pub fn run_media(board: std.sync.Mutex<Board>, asked: Job, s: Settings, tools: str) -> Result<str, str> needs { Native, std.sys.Process, std.sys.Fs } {
+pub fn run_media(board: std.sync.Mutex<Board>, asked: Job, s: Settings, tools: str) -> Result<str, str> needs { Native, std.sys.Process, std.sys.Fs, std.sys.Clock } {
     let job = asked.clone()
     if !job.name.is_empty() && job.name != url_name(job.url) {
+        // yt-dlp adds long endings of its own to pieces.
+        job.name = shorten(job.name, 150)
         let files: Vec<str> = []
         for f in std.sys.Fs.list(job.folder) ?? [] { files.push(f.name.clone()) }
         let wanted = safe_name(job.name)
@@ -211,7 +216,9 @@ pub fn run_media(board: std.sync.Mutex<Board>, asked: Job, s: Settings, tools: s
     board.with { mut b => b.note_part(job.id, part) }
     let cmd = std.sys.command(tool_in(tools, "yt-dlp"))
     for a in helper_args(tools) { std.sys.arg(mut cmd, a) }
-    for a in media_args(job, s) { std.sys.arg(mut cmd, a) }
+    let mine = s.clone()
+    mine.limit_kb = board.with { b => b.video_part() }
+    for a in media_args(job, mine) { std.sys.arg(mut cmd, a) }
     let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: false }
     let started = try std.sys.spawn_io(cmd, options)
     let child = match move started {
@@ -222,7 +229,15 @@ pub fn run_media(board: std.sync.Mutex<Board>, asked: Job, s: Settings, tools: s
     child.close_stdin()
     let pending = std.bytes.Bytes.new()
     let path = ""
+    let steady = std.time.Timer.start()
     while true {
+        let (part_now, ending) = board.with { b => (b.video_part(), if b.find(job.id) is .Some(i) { b.jobs[i].total > 0 && b.jobs[i].received >= b.jobs[i].total } else { false }) }
+        if part_now == mine.limit_kb || ending { steady = std.time.Timer.start() }
+        // Going faster can wait, in case the next download starts soon.
+        if steady.elapsed_ms() > (if slower(part_now, mine.limit_kb) { 2000 } else { 15_000 }) {
+            std.sys.IoChild.abort(move child)
+            return .Err(NEW_LIMIT)
+        }
         if board.with({ b => b.stopped(job.id) }) {
             std.sys.IoChild.abort(move child)
             return .Err("stopped")
@@ -252,6 +267,9 @@ pub fn run_media(board: std.sync.Mutex<Board>, asked: Job, s: Settings, tools: s
         .Err(_) => .Err("yt-dlp stopped unexpectedly")
     }
 }
+
+/// Whether limit `a` is lower than `b`. 0 is no limit.
+pub fn slower(a: u64, b: u64) -> bool { a > 0 && (b == 0 || a < b) }
 
 /// Takes glued-in pictures out of a finished video. Leaves any other file alone.
 fn repair(path: str, part: str, ffmpeg: str) needs { Native, std.sys.Process, std.sys.Fs } {

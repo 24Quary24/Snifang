@@ -1,0 +1,64 @@
+/// Goes on with a download when the server or the network gets in the way.
+namespace dm
+
+/// How long a download waits without getting any further before it gives up.
+const MOST_WAIT_MS: u64 = 7_200_000
+const WAITING: str = "Waiting for the connection"
+
+/// Whether a part of this download is on the disk, with notes that say which.
+fn begun(board: std.sync.Mutex<Board>, req: Request) -> bool needs { std.sys.Fs } {
+    let part = board.with { b => if b.find(req.id) is .Some(i) { b.jobs[i].part.clone() } else { "" } }
+    if part.ends_with(".dmpart") && (std.sys.Fs.exists("$part.json") ?? false) { return true }
+    let end = ".${url_tag(req.url)}.dmpart.json"
+    for f in std.sys.Fs.list(req.folder) ?? [] { if f.name.ends_with(end) { return true } }
+    false
+}
+
+/// Downloads `req`. If the server's answers do not fit together, it goes on with one connection, and
+/// after that it starts over with one. That works with any server.
+fn download_steady(session: u64, board: std.sync.Mutex<Board>, req: Request) -> str
+    needs { WinHttp, Native, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { NetError } {
+    let now = req.clone()
+    for n in 0..3u64 {
+        let r = try download_once(session, board, now, n == 2)
+        match move r {
+            .Ok(path) => return path.clone()
+            .Err(.Changed) if n < 2 => now.connections = 1
+            .Err(e) => fail move e
+        }
+    }
+    fail .Changed
+}
+
+/// How long to wait before try `n`, in milliseconds.
+pub fn wait_ms(n: u64) -> u64 { std.num.min(2000 * (1u64 << std.num.min(n, 4)), 30_000) }
+
+fn show_stage(board: std.sync.Mutex<Board>, id: u64, stage: str) {
+    board.with { mut b => if b.find(id) is .Some(i) { b.jobs[i].stage = stage.clone() } }
+}
+
+/// Downloads `req` and returns the finished file's path. Once a part of it is there, an outage only
+/// makes it wait.
+pub fn download(session: u64, board: std.sync.Mutex<Board>, req: Request) -> str
+    needs { WinHttp, Native, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { NetError } {
+    let idle = std.time.Timer.start()
+    let best: u64 = 0
+    let tries: u64 = 0
+    defer show_stage(board, req.id, "")
+    loop {
+        let r = try download_steady(session, board, req)
+        match move r {
+            .Ok(path) => return path.clone()
+            .Err(e) => {
+                if !e.transient() || !begun(board, req) { fail move e }
+                let have = board.with { b => if b.find(req.id) is .Some(i) { b.jobs[i].received } else { 0 } }
+                if have > best { best = have; tries = 0; idle = std.time.Timer.start() }
+                if idle.elapsed_ms() > MOST_WAIT_MS { fail move e }
+                show_stage(board, req.id, WAITING)
+                rest(board, req.id, wait_ms(tries))
+                tries += 1
+                if board.with({ b => b.stopped(req.id) }) { fail .Stopped }
+            }
+        }
+    }
+}

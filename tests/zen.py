@@ -30,6 +30,7 @@ FILES = {}
 PAGE = b"""<!doctype html><title>Night Drive</title><body>
 <a id=file href=/get/report.zip>file</a> <a id=named download=notes.txt href=/get/notes.txt>named</a>
 <a id=once href=/once/ticket.zip>once</a> <a id=human href=/wall/locked.zip>wall</a>
+<form method=post action=/form/answer.zip><button id=form>form</button></form>
 <img src=/logo.png><img src=/cover.png><video id=v muted src=/clip.dat></video>
 <script>document.cookie = "pass=ok; path=/";
 fetch("/data/list.txt").then(r => r.text()); fetch("/api/track?id=7"); fetch("/style.json");
@@ -112,6 +113,10 @@ class Site(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        self.do_GET()
+
     def do_GET(self):
         path = self.path.split("?")[0]
         agent = "Snifang" if self.headers.get("Accept-Encoding") == "identity" else "browser"
@@ -130,6 +135,9 @@ class Site(http.server.BaseHTTPRequestHandler):
             if sum(h[0] == path for h in HITS) > 1:
                 return self.reply(403, "text/plain", b"used")
             return self.reply(200, "application/zip", REPORT)
+        if path.startswith("/form/"):
+            # Asked for without the form, it gives some other file.
+            return self.reply(200, "application/zip", REPORT if self.command == "POST" else b"PK something else")
         if path.startswith("/wall/"):
             if "Mozilla" in self.headers.get("User-Agent", "") and agent == "browser":
                 return self.reply(200, "application/zip", REPORT)
@@ -345,6 +353,11 @@ def main():
                 except PermissionError:
                     time.sleep(0.2)
 
+        def answered():
+            left("form", "answer.zip")
+            time.sleep(4)  # the app would come a little later than the browser
+            assert not (got / "answer.zip").exists(), "asked again without the form"
+
         def move(x, y, *then):
             for left in range(20, -1, -1):
                 try:
@@ -515,6 +528,7 @@ def main():
         check("takes over a link with a download attribute", lambda: taken("named", "notes.txt"))
         check("leaves a link that works once to the browser", lambda: left("once", "ticket.zip"))
         check("leaves a file behind a human check to the browser", lambda: left("human", "locked.zip"))
+        check("leaves the answer to a form to the browser", answered)
         check("button on a player that hides its address", button)
         check("the icon's size and shape can be changed", shaped)
         check("the icon shows by itself, hides in fullscreen and stays where it is dragged", movable)

@@ -55,3 +55,16 @@ test "the map shows which parts of a file are there" {
     assert c[0] == 100 && c[11] == 100 && c[17] == 100
     assert c[18] == 0 && c[35] == 0 && c[36] == 50 && c[47] == 0
 }
+
+test "long names are cut, and keep their ending" {
+    let long = safe_name("${"a".repeat(236)}.bin")
+    assert long.len() == 200 && long.ends_with("a.bin")
+    assert shorten("žž.txt", 7) == "ž.txt"
+    assert shorten("${"b".repeat(30)}. And a long sentence after it", 20) == "b".repeat(20)
+    assert shorten("short.bin", 200) == "short.bin"
+}
+
+test "a name may say its language" {
+    assert disposition_name("attachment; filename=\"plain.bin\"; filename*=UTF-8'de'Gr%C3%B6%C3%9Fe.bin") == .Some("Größe.bin")
+    assert disposition_name("attachment; filename=x; filename*=UTF-8broken") == .Some("x")
+}

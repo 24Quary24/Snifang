@@ -12,7 +12,9 @@ const requests = new Map(); // requestId -> { headers, range }
 const tabs = new Map(); // tabId -> Map(key -> item)
 const recent = new Map(); // address -> time, so one click is not taken twice
 const declined = new Map(); // address -> time, so the browser is then left alone
+const posted = new Set(); // addresses a form was last sent to. Asking for them again gives something else
 const HELLO_MS = 120000;
+const ERROR_MS = 20000;
 const { version } = browser.runtime.getManifest();
 const settings = { takeover: true, endings: DEFAULT_ENDINGS, skip: [] };
 
@@ -88,6 +90,11 @@ browser.webRequest.onSendHeaders.addListener((d) => {
     if (KEEP.includes(name) && h.value) headers.push(h.name + ": " + h.value);
   }
   requests.set(d.requestId, { headers, range });
+  if (d.type === "main_frame" || d.type === "sub_frame") {
+    posted.delete(d.url);
+    if (d.method !== "GET") posted.add(d.url);
+    if (posted.size > 100) posted.delete(posted.values().next().value);
+  }
 }, WEB, ["requestHeaders"]);
 
 /** Reads the first bytes as they pass, without changing them. */
@@ -174,7 +181,7 @@ browser.tabs.onRemoved.addListener((id) => tabs.delete(id));
 // Links with a `download` attribute skip the page request, so they are caught here.
 browser.downloads.onCreated.addListener(async (d) => {
   if (!settings.takeover || d.incognito || d.byExtensionId || !/^https?:/i.test(d.url) || skipped(d.url, d.referrer || d.url)) return;
-  if (Date.now() - (declined.get(d.url) || 0) < 60000) return;
+  if (posted.has(d.url) || Date.now() - (declined.get(d.url) || 0) < 60000) return;
   const headers = await headersFor(d.url, d.referrer, d.cookieStoreId);
   // The browser keeps downloading meanwhile. Pausing would make it ask again, which breaks links that work once.
   try {
@@ -302,7 +309,12 @@ browser.menus.onClicked.addListener(async (info, tab) => {
     return send({ url: direct, headers: await headersFor(direct, tab.url, tab.cookieStoreId) });
   };
   work().catch((e) => {
-    browser.browserAction.setBadgeText({ text: "!" });
-    browser.browserAction.setTitle({ title: "Snifang: " + e.message });
+    if (!tab || !(tab.id >= 0)) return;
+    browser.browserAction.setBadgeText({ tabId: tab.id, text: "!" });
+    browser.browserAction.setTitle({ tabId: tab.id, title: "Snifang: " + e.message });
+    setTimeout(() => {
+      badge(tab.id);
+      Promise.resolve(browser.browserAction.setTitle({ tabId: tab.id, title: "Snifang" })).catch(() => {}); // the tab may be closed
+    }, ERROR_MS);
   });
 });

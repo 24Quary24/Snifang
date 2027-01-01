@@ -98,8 +98,29 @@ pub struct Settings {
     pub adapter: str = ""
 }
 
+/// Whether saved settings can be read as they are.
+pub fn good_settings(text: str) -> bool {
+    let s: Option<Settings> = try std.json.decode<Settings>(text)
+    s.is_some()
+}
+
+/// Leaves out the settings that cannot be read, so the others stay.
+fn readable(text: str) -> str {
+    let any: Option<std.json.Value> = try std.json.decode<std.json.Value>(text)
+    let out = ""
+    if any is .Some(.Object { keys, values }) {
+        for i in 0..keys.len() {
+            let one = "${std.json.encode(keys[i])}:${std.json.encode(values[i])}"
+            if !good_settings("{$one}") { continue }
+            if !out.is_empty() { out.push(",") }
+            out.push(one)
+        }
+    }
+    "{$out}"
+}
+
 pub fn Settings.parse(text: str) -> Settings {
-    let s = std.json.decode<Settings>(text) ?? Settings {}
+    let s = std.json.decode<Settings>(if good_settings(text) { text.clone() } else { readable(text) }) ?? Settings {}
     s.connections = std.num.clamp(s.connections, 1, MOST_CONNECTIONS)
     s.at_once = std.num.clamp(s.at_once, 1, MOST_AT_ONCE)
     s.accent = std.num.min(s.accent, 0xffffff)

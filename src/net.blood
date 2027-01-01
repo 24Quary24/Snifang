@@ -32,6 +32,8 @@ pub enum NetError {
     TooManyRedirects
     Changed
     Short
+    /// A web page came instead of the file.
+    Page
     Disk { step: str }
     Stopped
 }
@@ -45,6 +47,7 @@ pub fn NetError.text(e: NetError) -> str {
         .TooManyRedirects => "too many redirects"
         .Changed => "the file changed on the server"
         .Short => "the server closed the connection early"
+        .Page => "the site sent a page instead of the file. You may have to sign in there and start it again from the browser"
         .Disk { step } => "could not $step on disk"
         .Stopped => "stopped"
     }
@@ -55,7 +58,7 @@ pub fn NetError.transient(e: NetError) -> bool {
     match e {
         .Offline { .. } | .Short => true
         .Status { code, .. } => code == 408 || code == 425 || code == 429 || code >= 500
-        .BadUrl | .TooManyRedirects | .Changed | .Disk { .. } | .Stopped => false
+        .BadUrl | .TooManyRedirects | .Changed | .Page | .Disk { .. } | .Stopped => false
     }
 }
 
@@ -95,6 +98,13 @@ pub fn Url.parse(s: str) -> Url fails { NetError } {
 pub fn Url.origin(u: Url) -> str {
     let scheme = if u.secure { "https" } else { "http" }
     "$scheme://${u.host}:${u.port}"
+}
+
+/// A link as people paste it. Browsers show some addresses with spaces in them.
+pub fn tidy_link(text: str) -> str {
+    let t = text.trim().replace("\"", "")
+    // Two links at once are not one link.
+    if t.contains(" http") { t } else { t.replace(" ", "%20") }
 }
 
 /// Resolves a `Location` header against the page it came from.
@@ -150,9 +160,12 @@ pub fn Reply.read_up_to(r: Reply, mut buf: Vec<u8>, most: u64) -> u64 needs { Wi
     got.to_u64()
 }
 
+/// Whether this is a web page, and not one offered as a file.
+pub fn Reply.is_page(r: Reply) -> bool { r.kind.starts_with("text/html") && r.disposition.is_none() }
+
 /// Whether one connection failing this way can be left to the others.
 pub fn NetError.can_drop(e: NetError) -> bool {
-    match e { .Status { .. } | .Offline { .. } | .Short => true, _ => false }
+    match e { .Status { .. } | .Offline { .. } | .Short | .Changed => true, _ => false }
 }
 
 fn wide(s: str) -> Vec<u16> { std.sys.utf8_to_utf16_nul(s) }
@@ -203,8 +216,13 @@ fn send_one(session: u64, url: str, lines: str) -> Reply needs { WinHttp } fails
 
 /// GETs `url`, following redirects. `range` is a `Range` value such as `bytes=0-99`.
 pub fn get(session: u64, url: str, headers: [str], range: str, if_range: str) -> Reply needs { WinHttp } fails { NetError } {
+    get_at(session, url, url, headers, range, if_range)?
+}
+
+/// The same, but starts at `from`, where `url` led before. Secrets still only go to the site of `url`.
+pub fn get_at(session: u64, url: str, from: str, headers: [str], range: str, if_range: str) -> Reply needs { WinHttp } fails { NetError } {
     let home = Url.parse(url)?.origin()
-    let at = url.clone()
+    let at = from.clone()
     let same_site = true
     for _hop in 0..10 {
         let here = Url.parse(at)?
@@ -225,7 +243,7 @@ pub fn get(session: u64, url: str, headers: [str], range: str, if_range: str) ->
         let next = header(r.req, Q_LOCATION) ?? ""
         r.close()
         if next.is_empty() { fail .BadUrl }
-        at = here.follow(next)
+        at = here.follow(next).replace(" ", "%20")
     }
     fail .TooManyRedirects
 }

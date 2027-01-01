@@ -178,7 +178,7 @@ fn refusal(m: Incoming, s: Settings) -> Option<str> needs { WinHttp, Native } {
     match move r {
         .Ok(reply) => {
             reply.close()
-            if reply.kind.starts_with("text/html") && reply.disposition.is_none() { .Some("this link opens a page, not a file") } else { .None }
+            if reply.is_page() { .Some("this link opens a page, not a file") } else { .None }
         }
         // Busy servers and empty files are fine. The download itself deals with those.
         .Err(.Status { code, .. }) if code == 416 || code == 429 || code == 503 => .None

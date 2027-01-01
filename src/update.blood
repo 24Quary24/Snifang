@@ -154,6 +154,8 @@ pub fn watch_updates(board: std.sync.Mutex<Board>, news: std.sync.Mutex<News>, e
     let off = !fake.is_empty() && !fake.starts_with("http://127.0.0.1:")
     let next: u64 = 0
     let ticks: u64 = 0
+    // After a failed installation, the next try by itself waits as long as a check.
+    let again: u64 = 0
     while !board.with({ b => b.quit }) {
         // The program that was replaced may need a moment to close before it can be deleted.
         if ticks < 50 { std.sys.Fs.remove("${plain_path(exe)}.old") ?? () }
@@ -170,12 +172,13 @@ pub fn watch_updates(board: std.sync.Mutex<Board>, news: std.sync.Mutex<News>, e
             news.with { mut n => n.said = said; if found is .Some(u) { n.found = .Some(u) } }
         }
         let job: Option<Update> = news.with { mut n =>
-            let go = n.go || (s.auto_update && idle && s.after == .Nothing && n.problem.is_empty())
+            let go = n.go || (s.auto_update && idle && s.after == .Nothing && now_s() >= again)
             n.go = false
             if go && !n.ready && n.found.is_some() { n.busy = true; n.problem = ""; n.found.clone() } else { .None }
         }
         if job is .Some(u) {
             let wrong = install(s, u, exe)
+            again = now_s() + CHECK_S
             news.with { mut n =>
                 n.busy = false
                 if wrong is .Some(why) { n.problem = why } else { n.ready = true }

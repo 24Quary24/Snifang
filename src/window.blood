@@ -100,6 +100,7 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
         let sharer = fork { watch_torrents(board, tools, torrents, hidden) }
         let crew = fork { std.tasks.for_n_unordered(MOST_AT_ONCE, MOST_AT_ONCE, { _w => work(board, tar, tools, torrents) }) }
         let s = Screen {}
+        if board.with({ b => b.damaged }) { s.note = "Some saved data was damaged. A copy of it was kept." }
         let tray = Native.tray_start() == 1
         defer Native.tray_stop()
         if !hidden { connect_browsers(exe) }
@@ -212,7 +213,7 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
                     .InstallUpdate => news.with { mut n => n.go = true }
                     .Link(c) => { let _ = s.link.apply_change(c) }
                     .Add(media) => {
-                        let url = s.link.value.trim().replace("\"", "")
+                        let url = tidy_link(s.link.value)
                         if !media && paste_torrent(board, url, torrents) { s.link.set(""); s.note = ""; return }
                         let ok: Result<Url, NetError> = try Url.parse(url)
                         if ok.is_ok() {

@@ -65,6 +65,8 @@ pub struct Live {
     /// A connection is busy saving the progress.
     pub saving: bool = false
     pub error: Option<NetError> = .None
+    /// Where the link led. All connections go there, because a link may lead to another server each time.
+    pub from: str = ""
 }
 
 /// Takes the best place for a connection to start: the front of an untouched stretch, or the
@@ -156,6 +158,7 @@ fn describe(board: std.sync.Mutex<Board>, id: u64, name: str, part: str, receive
             b.jobs[i].name = name.clone()
             b.jobs[i].received = received
             b.jobs[i].total = total
+            b.jobs[i].stage = ""
         }
     }
 }
@@ -215,6 +218,22 @@ fn save_progress(fd: std.os.Fd, state_path: str, s: Saved) needs { std.sys.Fs } 
     std.sys.Fs.write_atomic(state_path, std.bytes.of_str(std.json.encode(s))) ?? ()
 }
 
+/// Asks for a part of the file where the first reply came from, or through the link itself once
+/// that address is no longer good.
+fn ask_part(session: u64, req: Request, live: std.sync.Mutex<Live>, range: str, validator: str) -> Reply needs { WinHttp } fails { NetError } {
+    let from = live.with { l => l.from.clone() }
+    if from.is_empty() || from == req.url { return get(session, req.url, req.headers, range, validator)? }
+    let r = try get_at(session, req.url, from, req.headers, range, validator)
+    match move r {
+        .Ok(reply) => reply.clone()
+        .Err(.Status { code, .. }) if code == 401 || code == 403 || code == 404 || code == 410 => {
+            live.with { mut l => l.from = "" }
+            get(session, req.url, req.headers, range, validator)?
+        }
+        .Err(e) => fail move e
+    }
+}
+
 /// Downloads from chunk `i` onward over one connection, moving `i` along until it meets a part
 /// that another connection has.
 fn run_from(session: u64, board: std.sync.Mutex<Board>, req: Request, live: std.sync.Mutex<Live>, fd: std.os.Fd, state_path: str, clock: std.time.Timer, me: u64, mut i: u64, opened: Option<Reply>)
@@ -222,7 +241,7 @@ fn run_from(session: u64, board: std.sync.Mutex<Board>, req: Request, live: std.
     let (total, size, have, validator, stop) = live.with { l => (l.saved.total, l.saved.chunk, l.saved.done[i], l.saved.validator.clone(), l.stretch_end(i)) }
     let at = i * size + have
     if have < chunk_len(total, size, i) || opened.is_some() {
-        let r = if opened is .Some(o) { o.clone() } else { get(session, req.url, req.headers, "bytes=$at-${stop - 1}", validator)? }
+        let r = if opened is .Some(o) { o.clone() } else { ask_part(session, req, live, "bytes=$at-${stop - 1}", validator)? }
         defer r.close()
         if r.status != 206 { fail .Changed }
         let range = r.range.clone() ?? ""
@@ -285,11 +304,20 @@ fn connection(session: u64, board: std.sync.Mutex<Board>, req: Request, live: st
             .Err(e) => {
                 let moved = i != started || live.with({ l => l.saved.done[i] }) > before
                 tries = if moved { 0 } else { tries + 1 }
-                let refused = e is .Status { .. }
+                // One odd answer does not mean that the file changed. Some sites have several servers
+                // that disagree, or send everything when only a part was asked for.
+                let odd = e is .Changed
+                let refused = odd || e is .Status { .. }
+                // Another connection may have taken this part over and finished it. Then nothing is wrong.
+                if e.can_drop() && live.with({ l => l.holder[i] != me }) {
+                    if live.with({ mut l => l.claim(me) }) is .Some(c) { i = c } else { board.with { mut b => b.link(req.id, me, "Finished", 0) }; return }
+                    pause(board, req.id, tries, e)
+                    continue
+                }
                 if (refused || tries >= 3) && e.can_drop() {
                     if live.with({ mut l => l.give_up(i, me) }) { board.with { mut b => b.link(req.id, me, "Refused by the site", 0) }; return }
                 }
-                if !e.transient() || tries >= req.retries {
+                if (!e.transient() && !(odd && tries < 3)) || tries >= req.retries {
                     live.with { mut l => if l.error.is_none() { l.error = .Some(move e) } }
                     return
                 }
@@ -325,13 +353,24 @@ fn stream_whole(board: std.sync.Mutex<Board>, id: u64, r: Reply, part: str) need
     if r.length is .Some(n) { if n != at { fail .Short } }
 }
 
-fn probe(session: u64, board: std.sync.Mutex<Board>, req: Request) -> Reply needs { WinHttp, std.tasks.Tasks } fails { NetError } {
+/// The first reply. `begun` says that a part of the file is there already.
+fn probe(session: u64, board: std.sync.Mutex<Board>, req: Request, begun: bool) -> Reply needs { WinHttp, std.tasks.Tasks } fails { NetError } {
     let tries: u64 = 0
     let range = "bytes=0-"
     while true {
         let r = try get(session, req.url, req.headers, range, "")
         match move r {
             .Ok(reply) => {
+                // Sites often answer with a page for signing in, and call that a success.
+                if reply.is_page() && (begun || kind_folder(url_name(req.url)) != "Other") { reply.close(); fail .Page }
+                // Sending everything once must not cost what is there. Only a server that insists gets its way.
+                if begun && reply.status == 200 && !range.is_empty() && tries < 3 {
+                    reply.close()
+                    tries += 1
+                    pause(board, req.id, tries, .Short)
+                    if board.with({ b => b.stopped(req.id) }) { fail .Stopped }
+                    continue
+                }
                 // A part whose total is unknown must never pass for the whole file.
                 if reply.status == 206 && range_total(reply.range.clone() ?? "").is_none() {
                     reply.close()
@@ -353,10 +392,25 @@ fn probe(session: u64, board: std.sync.Mutex<Board>, req: Request) -> Reply need
     fail .Short
 }
 
-/// Downloads `req` and returns the finished file's path.
-pub fn download(session: u64, board: std.sync.Mutex<Board>, req: Request) -> str
+/// Takes the whole file again, for servers that cannot send parts.
+fn stream_again(session: u64, board: std.sync.Mutex<Board>, req: Request, part: str) needs { WinHttp, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { NetError } {
+    let again = get(session, req.url, req.headers, "", "")?
+    defer again.close()
+    if again.is_page() { fail .Page }
+    stream_whole(board, req.id, again, part)?
+}
+
+/// Forgets what an older try had, before its file is emptied. Otherwise a crash could leave notes
+/// that promise data which is gone.
+fn drop_notes(state_path: str) needs { std.sys.Fs } fails { NetError } {
+    remove_quiet(state_path)
+    if exists(state_path) { fail .Disk { step: "remove old notes" } }
+}
+
+/// One try at downloading `req`. Returns the finished file's path. `fresh_start` starts over in any case.
+fn download_once(session: u64, board: std.sync.Mutex<Board>, req: Request, fresh_start: bool) -> str
     needs { WinHttp, Native, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { NetError } {
-    let first = probe(session, board, req)?
+    let first = probe(session, board, req, !fresh_start && begun(board, req))?
     let offered = disposition_name(first.disposition.clone() ?? "") ?? url_name(first.url)
     let name = safe_name(offered)
     let folder = if req.sort { std.path.join(req.folder, kind_folder(name)) } else { req.folder.clone() }
@@ -368,6 +422,7 @@ pub fn download(session: u64, board: std.sync.Mutex<Board>, req: Request) -> str
 
     let .Some(size) = total else {
         describe(board, req.id, name, part, 0, first.length ?? 0)
+        drop_notes(state_path) catch { x => { first.close(); fail move x } }
         let r = try stream_whole(board, req.id, first, part)
         first.close()
         let tries: u64 = 0
@@ -376,9 +431,7 @@ pub fn download(session: u64, board: std.sync.Mutex<Board>, req: Request) -> str
             if !e.transient() || tries >= req.retries { remove_quiet(part); fail e.clone() }
             pause(board, req.id, tries, e)
             describe(board, req.id, name, part, 0, 0)
-            let again = get(session, req.url, req.headers, "", "")?
-            r = try stream_whole(board, req.id, again, part)
-            again.close()
+            r = try stream_again(session, board, req, part)
         }
         return finish(folder, name, part, state_path)?
     }
@@ -389,7 +442,7 @@ pub fn download(session: u64, board: std.sync.Mutex<Board>, req: Request) -> str
     let resumed = false
     let saved = move fresh
     if old is .Some(s) {
-        if exists(part) && can_resume(s, req.url, validator, size) { saved = s.clone(); resumed = true }
+        if !fresh_start && exists(part) && can_resume(s, req.url, validator, size) { saved = s.clone(); resumed = true }
     }
     let count = saved.done.len()
     let have: u64 = 0
@@ -397,6 +450,7 @@ pub fn download(session: u64, board: std.sync.Mutex<Board>, req: Request) -> str
     board.with { mut b => b.show_parts(req.id, saved.cells()) }
     describe(board, req.id, name, part, have, size)
     let clock = std.time.Timer.start()
+    if !resumed { drop_notes(state_path) catch { x => { first.close(); fail move x } } }
     let fd = open_part(part, !resumed) catch { x => { first.close(); fail move x } }
     // Not every disk format can do this. It only affects speed.
     if !resumed { let _ = Native.mark_sparse(std.sys.utf8_to_utf16_nul(part)) }
@@ -411,7 +465,7 @@ pub fn download(session: u64, board: std.sync.Mutex<Board>, req: Request) -> str
     let use_first = count > 0 && saved.done[0] == 0
     if use_first { holder[0] = 1 } else { first.close() }
     let crew = std.num.clamp(std.num.min(req.connections, left), 1, MOST_CONNECTIONS)
-    let live = std.sync.Mutex.new(Live { saved: move saved, holder: move holder, sure: Vec.filled(count, false), active: crew })
+    let live = std.sync.Mutex.new(Live { saved: move saved, holder: move holder, sure: Vec.filled(count, false), active: crew, from: first.url.clone() })
     std.tasks.for_n_unordered(crew, crew, { n =>
         let opened: Option<Reply> = if n == 0 && use_first { .Some(first.clone()) } else { .None }
         board.with { mut b => b.link(req.id, n + 1, "Connecting", 0) }
@@ -421,7 +475,6 @@ pub fn download(session: u64, board: std.sync.Mutex<Board>, req: Request) -> str
     save_progress(fd, state_path, end.saved)
     std.sys.Fs.close_quiet(move fd)
     if move end.error is .Some(e) {
-        if e is .Changed { remove_quiet(part); remove_quiet(state_path) }
         fail move e
     }
     for i in 0..count { if end.saved.done[i] != chunk_len(size, end.saved.chunk, i) { fail .Short } }

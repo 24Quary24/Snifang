@@ -223,6 +223,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
             finally:
                 with LOCK:
                     BUSY[path] -= 1
+        if path.startswith("/mirror.bin"):
+            # Each request is sent to another server, and each server has a tag of its own.
+            return self.reply(302, {"Location": f"/mirror {n % 2}/m.bin"})
+        if path.startswith("/expires.bin"):
+            return self.reply(302, {"Location": f"/expired-{n}.bin"})
+        if path.startswith("/expired") and n > 4:
+            return self.reply(403, {}, b"too late")
+        if path.startswith("/flaky") and n == 2:
+            return self.reply(503, {}, b"busy")
+        mood = self.server.moods.get(path)
+        if mood == "page":
+            return self.reply(200, {"Content-Type": "text/html"}, b"<h1>Please sign in</h1>")
+        if mood == "down":
+            self.close_connection = True
+            return
         if path.startswith("/busy") and n % 3 == 2:
             return self.reply(503, {"Retry-After": "1"}, b"busy")
 
@@ -233,14 +248,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path.startswith("/changes") and self.server.changed:
             etag = '"v2"'
         body = DATA if etag == '"v1"' else DATA[::-1]
+        if path.startswith("/mirror"):
+            etag = f'"{path[:11]}"'
         if path.startswith("/many"):
             body = memoryview(MANY)  # without a copy for each of the 192 connections
         headers = {"ETag": etag}
+        if path.startswith("/long-name"):
+            headers["Content-Disposition"] = f'attachment; filename="{"a" * 236}.bin"'
         if path.startswith("/named"):
             headers["Content-Disposition"] = 'attachment; filename="..\\\\..\\\\evil name.bin"'
         rng = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
         if_range = self.headers.get("If-Range")
-        if path.startswith("/norange") or not rng or (if_range and if_range != etag):
+        whole = path.startswith(("/norange", "/flaky")) or self.server.moods.get(path) == "whole"
+        whole = whole or (path.startswith("/sloppy") and n % 2 == 0) or (path.startswith("/stubborn") and rng and rng[1] != "0")
+        if whole or not rng or (if_range and if_range != etag):
             part, code = body, 200
         else:
             lo, hi = int(rng[1]), min(int(rng[2] or len(body)), len(body) - 1)
@@ -253,7 +274,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(part)))
         self.end_headers()
         # Half the chunk requests die in the middle.
-        if path.startswith("/drops") and len(part) > 1 and n % 2 == 0:
+        if (path.startswith("/drops") and len(part) > 1 and n % 2 == 0) or (path.startswith("/flaky") and n == 1):
             self.wfile.write(part[: len(part) // 2])
             self.wfile.flush()
             self.close_connection = True
@@ -272,6 +293,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         slow = path.startswith(("/slow", "/changes", "/strict"))
         for i in range(0, len(part), 65536):
+            if self.server.moods.get(path) == "down":
+                self.close_connection = True
+                return
             self.wfile.write(part[i:i + 65536])
             with LOCK:
                 SENT[path] = SENT.get(path, 0) + 65536
@@ -283,6 +307,10 @@ class Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 512
     changed = False
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.moods = {}  # path -> how the server treats it from now on: "down", "page" or "whole"
 
     def handle_error(self, request, client_address):
         pass
@@ -405,6 +433,95 @@ def main():
         f = only(downloads("/marked.exe"))
         with open(str(f) + ":Zone.Identifier") as z:
             assert "ZoneId=3" in z.read()
+
+    def signed_out():
+        folder = root / "signed out"
+        kill_midway("/slow-login.bin", folder)
+        notes = next(folder.glob("*.json"))
+        saved = sum(json.loads(notes.read_text("utf-8"))["done"])
+        server.moods["/slow-login.bin"] = "page"
+        p, _ = run("/slow-login.bin", folder=folder)
+        assert p.returncode == 1 and "sign in" in p.stderr, p.stderr
+        assert sum(json.loads(notes.read_text("utf-8"))["done"]) == saved, "lost the progress"
+        del server.moods["/slow-login.bin"]
+        p, _ = run("/slow-login.bin", folder=folder)
+        assert p.returncode == 0 and digest(only(folder)) == good, p.stderr
+
+    def forgetful():
+        """The server sends everything for a while, and the program is ended just then."""
+        folder = root / "forgetful"
+        kill_midway("/slow-forgets.bin", folder)
+        part = next(folder.glob("*.dmpart"))
+        server.moods["/slow-forgets.bin"] = "whole"
+        p = subprocess.Popen(command("/slow-forgets.bin", folder), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            wait_for(lambda: not list(folder.glob("*.json")) and part.stat().st_size > 1 << 20, "starting over")
+        finally:
+            p.kill()
+            p.wait()
+        del server.moods["/slow-forgets.bin"]
+        p, _ = run("/slow-forgets.bin", folder=folder)
+        assert p.returncode == 0 and digest(only(folder)) == good, p.stderr or "a broken file"
+
+    def outage():
+        folder = root / "outage"
+        folder.mkdir()
+        path = "/slow-outage.bin"
+        p = subprocess.Popen(command(path, folder), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        try:
+            wait_for(lambda: SENT.get(path, 0) > 6 << 20, "some progress")
+            server.moods[path] = "down"
+            time.sleep(25)  # all tries of one connection take 16 seconds
+            assert p.poll() is None, "gave up: " + p.stderr.read()
+            before = SENT[path]
+            del server.moods[path]
+            assert p.wait(50) == 0, p.stderr.read()
+        finally:
+            p.kill()
+            p.wait()
+        assert digest(only(folder)) == good
+        assert SENT[path] - before < len(DATA) * 0.9, "started over"
+
+    def long_name():
+        f = only(downloads("/long-name"))
+        assert len(f.name) == 200 and f.suffix == ".bin", f.name
+
+    def damaged_data():
+        home = root / "damaged data"
+        (home / OWN).mkdir(parents=True)
+        env = {**home_env(home), "SNIFANG_TEST": "1"}
+        job = lambda i, state: {"id": i, "url": f"{base}/old{i}.bin", "folder": str(home), "headers": [], "media": False, "name": f"old{i}.bin", "path": "", "state": state, "received": 0, "total": 0, "error": ""}
+        kept = json.dumps([job(1, "Paused"), job(2, "FromTheFuture"), job(3, "Paused")])
+        (home / OWN / "downloads.json").write_text(kept)
+        (home / OWN / "settings.json").write_text('{"accent": 1012334, "closing": "FromTheFuture"}')
+        window = reopen(env)
+        try:
+            wait_for(lambda: (home / OWN / ".window.lock.lock").exists(), "window start")
+            raw = json.dumps({"url": base + "/new.bin", "headers": [], "media": False, "name": ""}).encode()
+            p = subprocess.run([exe, "host.json", "snifang@snifang.app"], input=struct.pack("<I", len(raw)) + raw, capture_output=True, env=env, timeout=30)
+            assert json.loads(p.stdout[4:]) == {"ok": True, "accent": "#0f726e"}, p.stdout
+            wait_for(lambda: "new.bin" in saved_list(env), "the new download in the list")
+            assert saved_list(env).keys() == {"old1.bin", "old3.bin", "new.bin"}, saved_list(env).keys()
+            assert (home / OWN / "downloads.json.damaged").read_text() == kept
+            assert "FromTheFuture" in (home / OWN / "settings.json.damaged").read_text()
+        finally:
+            window.kill()
+            window.wait()
+
+    def videos_share():
+        with app("share", limit_kb=1500) as (send, folder, env):
+            paths = ["/shared-1.mp4", "/shared-2.mp4"]
+            start = time.monotonic()
+            assert send(paths[0], media=True)["ok"]
+            wait_for(lambda: SENT.get(paths[0], 0) > 1 << 20, "the first video", 40)
+            assert send(paths[1], media=True)["ok"]
+            for x in paths:
+                name = pathlib.Path(x).stem
+                f = wait_for(lambda: list(folder.glob(f"*{name}*.mp4")), "a whole video", 90)[0]
+                assert digest(f) == good
+            # Systems buffer ahead of the reader, so only the time for everything is exact.
+            speed = len(DATA) * len(paths) / (time.monotonic() - start) / 1024
+            assert speed < 1750, f"limit 1500 KB/s, got {speed:.0f}"
 
     def changed():
         folder = root / "changed"
@@ -999,6 +1116,18 @@ def main():
         "existing file kept": no_overwrite,
         "resume after a crash": resume,
         "file changed before resume": changed,
+        "mirrors that differ": lambda: downloads("/mirror.bin"),
+        "address that expires midway": lambda: downloads("/expires.bin"),
+        "server that sometimes sends everything": lambda: downloads("/sloppy.bin"),
+        "server that only sends parts from the start": lambda: downloads("/stubborn.bin"),
+        "server without ranges fails twice": lambda: downloads("/flaky.bin"),
+        "signed out before resume": signed_out,
+        "crash while the server sends everything": forgetful,
+        "outage in the middle": outage,
+        "very long file name": long_name,
+        "link with a space": lambda: downloads("/my file.bin"),
+        "damaged list and settings": damaged_data,
+        "videos share the speed limit": videos_share,
     }
     tests = {k: v for k, v in tests.items() if all(word in k for word in sys.argv[2:])}
     bad = 0

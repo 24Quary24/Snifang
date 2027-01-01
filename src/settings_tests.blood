@@ -89,3 +89,10 @@ test "videos with the same title get their own names" {
     assert free_stem(b, 2, [], "Night") == "Night (1)"
     assert free_stem(b, 1, [], "Night") == "Night"
 }
+
+test "one unreadable setting does not take the others with it" {
+    let text = "{\"at_once\":5,\"closing\":\"Explode\",\"folder\":\"D:/x\"}"
+    assert !good_settings(text) && good_settings("{}")
+    let s = Settings.parse(text)
+    assert s.at_once == 5 && s.folder == "D:/x" && s.closing == .Ask
+}
