@@ -246,7 +246,8 @@ fn job_row(r: Shown, accent: u32, mut v: ui.View<Msg>) {
 
 pub fn draw_main(s: Screen, mut v: ui.View<Msg>) {
     if s.welcome > 0 { draw_welcome(s, mut v); return }
-    if s.editing { draw_settings(s.form, s.update_said, s.tools, s.in_menu, s.on_desktop, mut v); return }
+    let fresh = Fresh { version: if s.update is .Some(u) { u.version.clone() } else { "" }, busy: s.updating, problem: s.update_problem.clone(), said: s.update_said.clone() }
+    if s.editing { draw_settings(s.form, fresh, s.tools, s.in_menu, s.on_desktop, mut v); return }
     let t = ui.Theme.dark()
     let back = v.style(ui.Style { bg: .Some(t.bg) })
     let inside = v.style(ui.Style { pad: ui.Insets.all(24.0) })

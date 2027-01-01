@@ -269,21 +269,34 @@ fn network_page(f: Form, mut v: ui.View<Msg>) {
     }
 }
 
-fn updates_page(f: Form, said: str, mut v: ui.View<Msg>) {
+/// What there is to say about a new version: its number, or "" for none, and how installing it goes.
+@derive(Eq, Show)
+pub struct Fresh { pub version: str, pub busy: bool, pub problem: str, pub said: str }
+
+pub fn update_text(n: Fresh) -> str {
+    let more = if n.version.is_empty() { n.said.clone() } else if n.busy { "Updating to ${n.version}…" } else if !n.problem.is_empty() { "Failed: ${n.problem}" } else if n.said == "Checking…" { n.said.clone() } else { "Version ${n.version} is ready" }
+    if more.is_empty() { "You have version $VERSION" } else { "You have version $VERSION  ·  $more" }
+}
+
+fn updates_page(f: Form, n: Fresh, mut v: ui.View<Msg>) {
     let s = f.s
     let a = s.accent.to_u32()
     group(mut v, "updates", "Snifang") { mut v =>
         v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            v.text("said", if said.is_empty() { "You have version $VERSION" } else { "You have version $VERSION  ·  $said" }, v.style(ui.Style {}))
+            v.text("said", update_text(n), v.style(ui.Style {}))
             v.space()
-            press(mut v, "check", "Check now", .Plain, .CheckUpdates)
+            if !n.busy {
+                press(mut v, "check", "Check now", .Plain, .CheckUpdates)
+                if !n.version.is_empty() { press(mut v, "go", if n.problem.is_empty() { "Update now" } else { "Try again" }, .Main(a), .InstallUpdate) }
+            }
         }
+        if !n.version.is_empty() { hint(mut v, "restart", "Snifang restarts to update. Save first if you changed any settings. Downloads go on afterwards.") }
         flip(mut v, a, "look", "Look for new versions every hour", s.updates, .Updates)
         flip(mut v, a, "auto", "Install them automatically when nothing is downloading", s.auto_update, .AutoUpdate)
     }
 }
 
-pub fn draw_settings(f: Form, said: str, tools: [Tool], in_menu: bool, on_desktop: bool, mut v: ui.View<Msg>) {
+pub fn draw_settings(f: Form, n: Fresh, tools: [Tool], in_menu: bool, on_desktop: bool, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let back = v.style(ui.Style { bg: .Some(t.bg) })
     let side = v.style(ui.Style { bg: rgb(SIDE), pad: ui.Insets.xy(12.0, 18.0) })
@@ -317,7 +330,7 @@ pub fn draw_settings(f: Form, said: str, tools: [Tool], in_menu: bool, on_deskto
                         .Videos => videos_page(f, tools, mut v)
                         .Torrents => torrents_page(f, mut v)
                         .Network => network_page(f, mut v)
-                        .Updates => updates_page(f, said, mut v)
+                        .Updates => updates_page(f, n, mut v)
                     }
                 }
             }

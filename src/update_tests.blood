@@ -50,3 +50,14 @@ test "only the app's own extension may talk to it from Chromium" {
     assert !from_chromium("chrome-extension://ojnlkbkeikdkkhncknngmkohplmlgaca.evil/")
     assert !from_chromium("chrome-extension://")
 }
+
+test "the settings tell about a new version" {
+    let n = Fresh { version: "", busy: false, problem: "", said: "" }
+    assert update_text(n) == "You have version $VERSION"
+    n.version = "99.0.0"
+    assert update_text(n).ends_with("Version 99.0.0 is ready")
+    n.problem = "x"
+    assert update_text(n).ends_with("Failed: x")
+    n.busy = true
+    assert update_text(n).ends_with("Updating to 99.0.0…")
+}
