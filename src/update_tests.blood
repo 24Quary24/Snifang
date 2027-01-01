@@ -61,3 +61,16 @@ test "the settings tell about a new version" {
     n.busy = true
     assert update_text(n).ends_with("Updating to 99.0.0…")
 }
+
+test "an old extension and its update are each told once" {
+    let old = "old $ADDON;"
+    assert addon_news("200 0.5.0", "", 100, 260, 150) == .Old
+    assert addon_news("200 0.5.0", "", 100, 240, 150) == .Nothing
+    assert addon_news("90 0.5.0", "", 100, 260, 150) == .Nothing
+    assert addon_news("200 0.5.0", old, 100, 260, 150) == .Nothing
+    assert addon_news("200 0.5.0", "old 0.5.0;new 0.5.0;", 100, 260, 150) == .Old
+    assert addon_news("200 $ADDON", "", 100, 260, 150) == .Nothing
+    assert addon_news("200 $ADDON", old, 100, 260, 150) == .Updated
+    assert addon_news("200 $ADDON", "${old}new $ADDON;", 100, 260, 150) == .Nothing
+    assert addon_news("", "", 100, 260, 150) == .Nothing
+}

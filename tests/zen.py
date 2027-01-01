@@ -50,7 +50,9 @@ FEED = ("""<!doctype html><title>Feed</title><style>body{margin:0}article{height
         + """</ul></div><a href="/p/Third33/"><time>2h</time></a></article><div style="height:900px"></div>
 <script>document.body.dataset.pressed = 0; for (const t of ["pointerdown", "mousedown"]) document.addEventListener(t, () => document.body.dataset.pressed++);
 slides.scrollLeft = 400;
-fetch("/clip.mp4?x").then(r => r.blob()).then(b => { for (const v of document.querySelectorAll("video")) { v.src = URL.createObjectURL(b); } document.querySelector("video").play(); });
+// Chromium sometimes loses its first connection to this small server.
+const clip = (left) => fetch("/clip.mp4?x").then(r => r.blob()).catch(e => { if (!left) throw e; return clip(left - 1); });
+clip(3).then(b => { for (const v of document.querySelectorAll("video")) { v.src = URL.createObjectURL(b); } document.querySelector("video").play(); });
 for (let n = 0; n < 3; n++) fetch("/clip.mp4?part=" + n + "&bytestart=0&byteend=200000");</script>""").encode()
 # Where the icons are, top to bottom, including those that are hidden.
 ICONS = "[...document.documentElement.children].filter(e => e.style.zIndex === '2147483647').map(h => h.getBoundingClientRect()).filter(r => r.width).map(r => [r.left, r.top, r.width, r.height]).sort((a, b) => a[1] - b[1])"

@@ -30,7 +30,7 @@ static void menu(HWND w) {
 
 static LRESULT CALLBACK handle(HWND w, UINT msg, WPARAM a, LPARAM b) {
     if (msg == WM_ICON) {
-        if (LOWORD(b) == WM_LBUTTONUP) InterlockedExchange(&asked, OPEN);
+        if (LOWORD(b) == WM_LBUTTONUP || LOWORD(b) == NIN_BALLOONUSERCLICK) InterlockedExchange(&asked, OPEN);
         if (LOWORD(b) == WM_RBUTTONUP) menu(w);
         return 0;
     }
@@ -70,6 +70,15 @@ int snifang_tray_start(void) {
 }
 
 void snifang_tray_stop(void) { if (tray && !testing()) Shell_NotifyIconW(NIM_DELETE, &icon); }
+
+/* Shows a Windows notification. A click on it opens the window. */
+int snifang_notify(const wchar_t *title, const wchar_t *text) {
+    if (!tray || testing()) return 0;
+    NOTIFYICONDATAW n = { .cbSize = sizeof n, .hWnd = tray, .uID = 1, .uFlags = NIF_INFO, .dwInfoFlags = NIIF_INFO | NIIF_RESPECT_QUIET_TIME };
+    wcsncpy(n.szInfoTitle, title, sizeof n.szInfoTitle / sizeof(wchar_t) - 1);
+    wcsncpy(n.szInfo, text, sizeof n.szInfo / sizeof(wchar_t) - 1);
+    return Shell_NotifyIconW(NIM_MODIFY, &n) ? 1 : 0;
+}
 
 /* What was picked since the last call: 0 nothing, 1 open, 2 quit. */
 int snifang_tray_asked(void) { return (int)InterlockedExchange(&asked, 0); }

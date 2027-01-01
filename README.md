@@ -130,7 +130,7 @@ The extension has its own settings for the sites it leaves alone, the button on 
 
 - **"Windows protected your PC":** the app is [not signed](#install). Click **More info** and then **Run anyway**.
 - **`VCRUNTIME140.dll` is missing:** use the installer, which brings it, or install Microsoft's [Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe).
-- **"Update the extension":** the one in your browser is older than the app. In Firefox, install the `snifang.xpi` that is next to the app. In Chromium browsers, press the reload arrow on Snifang at `chrome://extensions`.
+- **"Extension … is ready":** the one in your browser is older than the app. Browsers usually update it by themselves within about a day, and Snifang shows a notification when that happened. To do it now in Firefox, install the `snifang.xpi` that is next to the app. In Chromium browsers, press the reload arrow on Snifang at `chrome://extensions`.
 - **"Browser not connected":** the browser is closed, or the extension is turned off.
 - **No button on a video:** reload the page. Tabs that were open before the extension was installed don't have it.
 - **A video site stopped working:** open **Settings > Videos** and press **Update now** next to yt-dlp. Sites change often.
@@ -143,7 +143,6 @@ The extension has its own settings for the sites it leaves alone, the button on 
 - DRM-protected video, such as Netflix or Spotify, can't be downloaded.
 - Hosts that allow one connection or limit speed are downloaded within those limits.
 - Chromium browsers show extensions less than Firefox does. Snifang sees what a page's own code loads there, but not what is loaded as a picture or by a background script of the page. A video or music file you open directly plays in the browser; use the button on it to download it.
-- The extension's right-click menu does not take magnet links yet. Click or paste them instead.
 - Links that work only once stay with the browser, because it has already used them.
 - Only download what you are allowed to.
 

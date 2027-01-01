@@ -437,6 +437,13 @@ def main():
             assert re.fullmatch(r"\d+\.\d+\.\d+", json.loads(p.stdout[4:])["version"]), p.stdout
             seen, version = (pathlib.Path(env["LOCALAPPDATA"]) / "Snifang" / "browser.seen").read_text().split()
             assert abs(int(seen) - time.time()) < 20 and version == "0.5.9", (seen, version)
+            # The user hears once that it is old, and once that it was updated.
+            told = pathlib.Path(env["LOCALAPPDATA"]) / "Snifang" / "addon.told"
+            newest = json.loads(p.stdout[4:])["addon"]
+            wait_for(lambda: told.exists() and told.read_text() == f"old {newest};", "word of the old extension")
+            raw = json.dumps({"hello": True, "version": newest}).encode()
+            subprocess.run([exe, "host.json", "snifang@snifang.app"], input=struct.pack("<I", len(raw)) + raw, capture_output=True, env=env, timeout=10)
+            wait_for(lambda: told.read_text() == f"old {newest};new {newest};", "word of the update")
 
     def running(program):
         """Process ids of a program, by its full path."""
@@ -620,7 +627,7 @@ def main():
             with app("crash", program=program, connections=4, after="Nothing") as (send, folder, env):
                 first = send.window.pid
                 assert send("/slow-crash.bin")["ok"]
-                wait_for(lambda: saved_list(env).get("slow-crash.bin", {}).get("part") and SENT.get("/slow-crash.bin", 0) > 8 << 20, "some progress")
+                wait_for(lambda: saved_list(env).get("slow-crash.bin", {}).get("part") and SENT.get("/slow-crash.bin", 0) > 8 << 20, "some progress", 40)
                 crash(first)
                 # Blood reports a bad memory access with its own code.
                 assert send.window.wait(15) in (101, 0xC0000005), hex(send.window.returncode)

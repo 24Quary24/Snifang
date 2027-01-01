@@ -83,6 +83,42 @@ pub fn browser_of(text: str, now: u64) -> Browser {
     if now <= time + 300 { .Here } else { .Before }
 }
 
+/// What to tell the user about the extension.
+@derive(Copy, Eq)
+pub enum AddonNews { Nothing, Old, Updated }
+
+/// `seen` is what `serve_browser` stored, `told` what was said before, `since` when to start counting.
+/// Each thing is said once for each version. Chromium browsers load a new one right after they
+/// say hello, and then there is nothing to do, so an old one only counts after a while.
+pub fn addon_news(seen: str, told: str, since: u64, now: u64, patience: u64) -> AddonNews {
+    let t = seen.trim()
+    let at = std.num.parse_u64(t[0..t.find(" ") ?? t.len()].clone()) ?? return .Nothing
+    if at < since { return .Nothing }
+    let said_old = told.contains("old $ADDON;")
+    let said_new = told.contains("new $ADDON;")
+    match browser_of(seen, now) {
+        .Old if now >= since + patience && !said_old => .Old
+        .Here if said_old && !said_new => .Updated
+        _ => .Nothing
+    }
+}
+
+/// Says with a Windows notification that the extension is old, and later that it was updated.
+pub fn tell_about_addon(since: u64, hidden: bool) needs { Native, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let file = std.path.join(app_dir(), "addon.told")
+    let told = std.sys.Fs.read_text(file) ?? ""
+    let news = addon_news(std.sys.Fs.read_text(seen_file()) ?? "", told, since, now_s(), if hidden { 3 } else { 150 })
+    let (mark, title, text): (str, str, str) = match news {
+        .Nothing => return
+        .Old => ("old", "Extension $ADDON is ready", "Your browser updates it by itself within about a day. Click here to do it now.")
+        .Updated => ("new", "The extension was updated", "Your browser now has version $ADDON. Reload open pages to use it there.")
+    }
+    // Only the newest version matters, so the file stays small.
+    let kept = if mark == "new" { "old $ADDON;new $ADDON;" } else { "old $ADDON;" }
+    std.sys.Fs.write_atomic(file, std.bytes.of_str(kept)) catch { _ => return }
+    let _ = Native.notify(std.sys.utf8_to_utf16_nul(title), std.sys.utf8_to_utf16_nul(text))
+}
+
 pub fn color_text(c: u64) -> str {
     let out = std.bytes.Bytes.new()
     out.push_byte('#')

@@ -178,8 +178,20 @@ fn sidebar(s: Screen, mut v: ui.View<Msg>) {
         if s.kofi { kofi_row(mut v) }
         nav(mut v, s.accent, "after", after_text(s.after), "power", 0, s.after != .Nothing, .SetAfter(s.after.next()))
         nav(mut v, s.accent, "speed", "Speed test", "bolt", 0, s.speed_page, .SpeedPage)
-        browser_row(s.browser, "Add to your browser", mut v)
+        if s.browser == .Old && s.update.is_none() { addon_card(s.accent, mut v) } else { browser_row(s.browser, "Add to your browser", mut v) }
         nav(mut v, s.accent, "settings", "Settings", "gearshape", 0, false, .Settings)
+    }
+}
+
+/// Appears when the browser still has an older extension.
+fn addon_card(accent: u32, mut v: ui.View<Msg>) {
+    let card = v.style(ui.Style { bg: rgb(0x1d1d22), radius: ROUND, border_w: 1.0, border: rgb(0xf0a92e), pad: ui.Insets.all(12.0), fade_enter: true, enter_dy: 8.0 })
+    let strong = v.style(ui.Style { font: ui.Font.sized(13.5, ui.FACE_SEMIBOLD) })
+    let muted = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: rgb(0xa1a1aa) })
+    v.col("addon", ui.Box { gap: 8.0, style: card }) { mut v =>
+        v.text("head", "Extension $ADDON is ready", strong)
+        v.text("why", "Your browser updates it by itself within about a day.", muted)
+        press(mut v, "go", "Update it now", .Main(accent), .Guide)
     }
 }
 
@@ -274,7 +286,12 @@ pub fn draw_main(s: Screen, mut v: ui.View<Msg>) {
             for r in s.rows { if fits(s.filter, r.job.state) { shown += 1 } }
             if shown == 0 {
                 let detail = if s.filter == .All { "Paste a link above, or start a download in your browser." } else { "" }
-                ui.kit.empty_state(mut v, "empty", "tray.and.arrow.down", "Nothing here yet", detail, "", .Dark, .None)
+                let strong = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD) })
+                v.col("empty", ui.Box { h: .Fill, gap: 10.0, align: .Center, justify: .Center }) { mut v =>
+                    v.row("picture", ui.Box { w: .Fixed(40.0), h: .Fixed(40.0), align: .Center, justify: .Center }) { mut v => symbol(mut v, "arrow.down", 36.0, 0x6b6b76) }
+                    v.text("head", "Nothing here yet", strong)
+                    if !detail.is_empty() { v.text("detail", detail, muted) }
+                }
             } else {
                 v.scroll("list", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
                     for i in 0..s.rows.len() {
