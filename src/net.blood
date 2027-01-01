@@ -1,4 +1,4 @@
-/// HTTP over Windows' own WinHTTP: TLS 1.2 and 1.3, system proxy and system certificates.
+/// WinHTTP uses the system's TLS settings, proxy and certificates.
 namespace dm
 
 pub shareable extern service WinHttp {

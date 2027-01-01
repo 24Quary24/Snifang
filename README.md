@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://www.firefox.com"><img src="https://img.shields.io/badge/Firefox-FF7139?style=flat-square&logo=firefoxbrowser&logoColor=white" alt="Works with Firefox"></a>
-  <a href="#install"><img src="https://img.shields.io/badge/Windows_11-64--bit-0078D4?style=flat-square" alt="64-bit Windows 11"></a>
+  <a href="#install"><img src="https://img.shields.io/badge/Windows_10_%26_11-64--bit-0078D4?style=flat-square" alt="64-bit Windows 10 and 11"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-7C3AED?style=flat-square" alt="MIT license"></a>
 </p>
 
@@ -45,7 +45,7 @@
 ## Install
 
 You need:
-- 64-bit Windows 11
+- 64-bit Windows 10 (version 1803, build 17134 or later) or Windows 11
 - [Firefox](https://www.firefox.com) or a browser based on it, version 140 or newer. Tested with Firefox 161 and [Zen](https://zen-browser.app)
 - for videos, [ffmpeg](https://ffmpeg.org) on your `PATH`, and [Node.js](https://nodejs.org) for YouTube. Snifang installs [yt-dlp](https://github.com/yt-dlp/yt-dlp) by itself
 
