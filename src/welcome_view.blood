@@ -4,8 +4,8 @@ namespace dm
 pub const WELCOME_PAGES: u64 = 3
 
 fn line(mut v: ui.View<Msg>, key: str, icon: str, accent: u32, head: str, body: str) {
-    let strong = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD) })
-    let muted = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: rgb(0xa1a1aa) })
+    let strong = words(mut v, .Head, TEXT)
+    let muted = words(mut v, .Body, MUTED)
     v.row(key, ui.Box { gap: 14.0, align: .Center }) { mut v =>
         v.row("pic", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center }) { mut v => symbol(mut v, icon, 18.0, mix(accent, 255, 40)) }
         v.col("words", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
@@ -16,12 +16,11 @@ fn line(mut v: ui.View<Msg>, key: str, icon: str, accent: u32, head: str, body: 
 }
 
 pub fn draw_welcome(s: Screen, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
-    let back = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.xy(40.0, 14.0) })
-    let title = v.style(ui.Style { font: ui.Font.sized(26.0, ui.FACE_SEMIBOLD) })
-    let muted = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_REGULAR), color: rgb(0xa1a1aa) })
-    let strong = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD) })
-    let card = v.style(ui.Style { bg: .Some(t.surface), radius: ROUND, border_w: 1.0, border: .Some(t.border), pad: ui.Insets.all(20.0) })
+    let back = v.style(ui.Style { bg: rgb(BACK), pad: ui.Insets.xy(40.0, 14.0) })
+    let title = words(mut v, .Title, TEXT)
+    let muted = words(mut v, .Body, MUTED)
+    let strong = words(mut v, .Head, TEXT)
+    let card = panel(mut v, 20.0)
     let a = s.accent
     let n = s.welcome
     v.row("outer", ui.Box { h: .Fill, justify: .Center, style: back }) { mut v =>
@@ -50,7 +49,7 @@ pub fn draw_welcome(s: Screen, mut v: ui.View<Msg>) {
                     flip(mut v, a, "done", "Show a popup when a download finishes", s.form.s.done, .Done)
                 }
             } else if n == 2 {
-                v.col("state", ui.Box { style: card }) { mut v => browser_row(s.browser, "Waiting for the extension…", mut v) }
+                v.col("state", ui.Box { style: panel(mut v, 9.0) }) { mut v => browser_row(s.browser, "Waiting for the extension…", mut v) }
                 v.col("firefox", ui.Box { gap: 10.0, style: card }) { mut v =>
                     v.text("t", "Firefox, Zen and others based on Firefox", strong)
                     v.text("how", "Open about:addons, click the gear, choose Install Add-on From File and pick snifang.xpi.", muted)
@@ -65,7 +64,7 @@ pub fn draw_welcome(s: Screen, mut v: ui.View<Msg>) {
             } else {
                 v.col("how", ui.Box { gap: 20.0, style: card }) { mut v =>
                     line(mut v, "files", "arrow.down", a, "Download as usual", "Click any download in your browser and Snifang takes it over.")
-                    line(mut v, "video", "video.fill", a, "Videos", "Use the button on any video to pick its quality. You can drag it anywhere.")
+                    line(mut v, "video", "video", a, "Videos", "Use the button on any video to pick its quality. You can drag it anywhere.")
                     line(mut v, "sniff", "magnifyingglass", a, "Hidden media", "Click the Snifang icon in the browser to see everything found on the page.")
                     line(mut v, "tool", "square.and.arrow.down", a, "Video downloader", tools_text(s.tools))
                     line(mut v, "link", "link", a, "Links", "Paste a link into the box at the top of this window.")

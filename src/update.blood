@@ -16,7 +16,7 @@ const CHECK_S: u64 = 3600
 pub struct Asset { pub name: str, pub browser_download_url: str, pub digest: Option<str> = .None }
 
 @derive(std.Json, Eq, Show)
-struct Release { tag_name: str, assets: Vec<Asset> }
+struct Release { tag_name: str, published_at: str = "", assets: Vec<Asset> }
 
 @derive(Eq, Show)
 pub struct Update { pub version: str, pub app: Asset, pub addon: Option<Asset> }

@@ -38,11 +38,12 @@ RELEASED = "snifang.exe" if WIN else "snifang-linux-x64"
 OWN = "Snifang" if WIN else "snifang"
 YTDLP = "yt-dlp.exe" if WIN else "yt-dlp_linux"
 DENO = "deno-x86_64-pc-windows-msvc.zip" if WIN else "deno-x86_64-unknown-linux-gnu.zip"
-FFMPEG = ["ffmpeg-essentials_build.7z", "ffmpeg-essentials_build.zip"] if WIN else ["ffmpeg-linux-x64.zip"]
+FFMPEG = ["ffmpeg-essentials_build.7z", "ffmpeg-essentials_build.zip"] if WIN else ["ffmpeg-master-latest-linux64-gpl.tar.xz"]
 
 # Test windows must not pop up on the desktop of whoever runs this.
 HIDDEN = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=subprocess.SW_HIDE) if WIN else None
 DATA = random.Random(7).randbytes(24 * 1024 * 1024 + 123)
+MANY = DATA * 4
 LOCK = threading.Lock()
 HITS = {}
 SEEN = {}
@@ -233,7 +234,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             etag = '"v2"'
         body = DATA if etag == '"v1"' else DATA[::-1]
         if path.startswith("/many"):
-            body = DATA * 4
+            body = memoryview(MANY)  # without a copy for each of the 192 connections
         headers = {"ETag": etag}
         if path.startswith("/named"):
             headers["Content-Disposition"] = 'attachment; filename="..\\\\..\\\\evil name.bin"'
@@ -558,7 +559,7 @@ def main():
         if WIN:
             server.kits |= {"ffmpeg-essentials_build.7z": b"not an archive", "ffmpeg-essentials_build.zip": packed("ffmpeg-9/bin/ffmpeg.exe", "ffmpeg-9/bin/ffplay.exe", "ffmpeg-9/bin/ffprobe.exe")}
         else:
-            server.kits |= {FFMPEG[0]: packed("ffmpeg", "ffplay", "ffprobe")}
+            server.kits |= {FFMPEG[0]: packed("ffmpeg-9/bin/ffmpeg", "ffmpeg-9/bin/ffplay", "ffmpeg-9/bin/ffprobe")}
         home = root / "kits"
         tools = home / OWN / "tools"
         tools.mkdir(parents=True)
@@ -694,13 +695,16 @@ def main():
                 crash(first)
                 # Blood reports a bad memory access with its own code.
                 assert send.window.wait(15) in (101, 0xC0000005, -11), hex(send.window.returncode)
+                before = SENT["/slow-crash.bin"]
                 again = wait_for(lambda: running(program), "start after the crash")
                 assert again != [first] and len(again) == 1, again
                 wait_for((folder / "slow-crash.bin").exists, "end of the download")
                 assert digest(folder / "slow-crash.bin") == good
                 assert wait_for(lambda: saved_list(env)["slow-crash.bin"]["ended"] and saved_list(env)["slow-crash.bin"]["spent_ms"], "time taken") < 60_000
-                # Linux keeps several megabytes under way for each connection, which a crash loses.
-                assert SENT["/slow-crash.bin"] < len(DATA) * (1.5 if WIN else 1.8), f"{SENT['/slow-crash.bin']} bytes sent for {len(DATA)}"
+                # While a program crashes, Linux goes on receiving several megabytes that it never reads.
+                # So there, only what was fetched after the crash is counted.
+                sent, most = (SENT["/slow-crash.bin"], 1.5) if WIN else (SENT["/slow-crash.bin"] - before, 0.92)
+                assert sent < len(DATA) * most, f"{sent} bytes sent for {len(DATA)}"
                 assert " code " in (pathlib.Path(env["LOCALAPPDATA"]) / OWN / "crashes.txt").read_text()
                 # Ended by Task Manager, it stays closed.
                 end(again[0])
@@ -846,7 +850,7 @@ def main():
                 assert send(f"/rm-{name}.zip")["ok"]
                 wait_for(lambda: saved_list(env).get(f"rm-{name}.zip", {}).get("state") == "Done", "download")
             time.sleep(0.6)
-            bin_button, cancel, go = (925, 224), (315, 442), (620, 442)
+            bin_button, cancel, go = (925, 194), (505, 442), (620, 442)
             click(*bin_button)
             click(*cancel)
             time.sleep(0.6)
@@ -883,7 +887,7 @@ def main():
             with app(f"kofi-{shown}", welcomed=True, kofi=shown) as (send, _folder, env):
                 click = clicker(send.window.pid)
                 opened = pathlib.Path(env["LOCALAPPDATA"]) / OWN / "opened.txt"
-                click(90, 486)
+                click(90, 618)
                 if shown:
                     wait_for(opened.exists, "the page", 5)
                     assert opened.read_text() == "https://ko-fi.com/24quary24"
@@ -906,7 +910,7 @@ def main():
             names = [f"/many-{i}.bin" for i in range(3)]
             for name in names:
                 assert send(name)["ok"]
-            whole = hashlib.sha256(DATA * 4).hexdigest()
+            whole = hashlib.sha256(MANY).hexdigest()
             for name in names:
                 wait_for((folder / name[1:]).exists, "download", 50)
                 assert digest(folder / name[1:]) == whole

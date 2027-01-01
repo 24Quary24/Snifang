@@ -25,11 +25,10 @@ pub fn remove_job(board: std.sync.Mutex<Board>, id: u64, file: bool) -> Option<s
 }
 
 pub fn draw_remove(s: Screen, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
     let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.6)), pad: ui.Insets.zero(), fade_enter: true })
-    let card = v.style(ui.Style { bg: rgb(0x1d1d22), radius: ROUND, border_w: 1.0, border: rgb(0x3a3a43), pad: ui.Insets.all(22.0), fade_enter: true, enter_dy: 8.0 })
-    let title = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD) })
-    let muted = v.style(ui.Style { font: ui.Font.sized(13.5, ui.FACE_REGULAR), color: .Some(t.muted) })
+    let card = dialog(mut v)
+    let title = words(mut v, .Title, TEXT)
+    let muted = words(mut v, .Body, MUTED)
     v.button_box("shade", "", .Fill, .Fill, shade, .DropBack)
     v.describe_label("Back")
     for r in s.rows {
@@ -45,9 +44,9 @@ pub fn draw_remove(s: Screen, mut v: ui.View<Msg>) {
                     v.col("keep", ui.Box { w: .Fill }) { mut v => toggle(mut v, s.accent, "switch", "Remember my choice", s.remember, .Remember) }
                 } else if j.state != .Done && j.received > 0 { v.text("why", "It is not finished. What has arrived so far is deleted.", muted) }
                 v.row("act", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                    press(mut v, "back", "Cancel", .Bare, .DropBack)
                     v.space()
-                    press(mut v, "go", if file && s.drop_file { "Remove and delete file" } else { "Remove from the list" }, .Main(s.accent), .DropGo)
+                    press(mut v, "back", "Cancel", .Bare, .DropBack)
+                    press(mut v, "go", if file && s.drop_file { "Remove and delete file" } else { "Remove from the list" }, .Main(if file && s.drop_file { DELETE } else { s.accent }), .DropGo)
                 }
             }
         }

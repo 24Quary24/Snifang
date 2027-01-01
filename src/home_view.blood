@@ -1,9 +1,8 @@
 /// The main screen: a sidebar, the link box and the list of downloads.
 namespace dm
 
-const SIDE: u32 = 0x141417
-const HOVER: u32 = 0x2e2e36
-const PICKED: u32 = 0x2b2b31
+/// The width of the sidebar, here and in the settings.
+const SIDE_W: f32 = 212.0
 
 pub fn clip(s: str, most: u64) -> str {
     if s.len() <= most { return s.clone() }
@@ -50,14 +49,14 @@ fn leechers_text(j: Job) -> str { let n = leechers(j); if n == 1 { "1 leecher" }
 
 /// The picture and its color for a kind of file.
 fn kind_look(j: Job) -> (str, u32) {
-    if j.torrent && kind_folder(j.name) == "Other" { return ("person.2.wave.2", 0x2dd4bf) }
+    if j.torrent && kind_folder(j.name) == "Other" { return ("nodes", 0x2dd4bf) }
     let kind = if j.media && j.quality == "audio" { "Music" } else if j.media { "Videos" } else { kind_folder(j.name) }
-    if kind == "Videos" { ("video.fill", 0xa78bfa) }
-    else if kind == "Music" { ("waveform", 0xf06bb2) }
-    else if kind == "Archives" { ("folder.fill", 0xf0a92e) }
-    else if kind == "Programs" { ("macwindow", 0x3e8bff) }
-    else if kind == "Pictures" { ("photo", 0x2fb872) }
-    else { ("doc.fill", 0x8a8a94) }
+    if kind == "Videos" { ("video", 0xa78bfa) }
+    else if kind == "Music" { ("music", 0xf06bb2) }
+    else if kind == "Archives" { ("archive", 0xf0a92e) }
+    else if kind == "Programs" { ("window", 0x5b9dff) }
+    else if kind == "Pictures" { ("photo", 0x3cc47e) }
+    else { ("doc", 0xa1a1aa) }
 }
 
 fn fits(f: Filter, s: JobState) -> bool {
@@ -69,74 +68,48 @@ fn fits(f: Filter, s: JobState) -> bool {
     }
 }
 
-fn nav(mut v: ui.View<Msg>, accent: u32, key: str, label: str, icon: str, count: u64, picked: bool, move msg: Msg) {
-    let t = ui.Theme.dark()
-    let back = if picked { rgb(PICKED) } else { Option.Some(ui.Color.clear()) }
-    let hit = v.style(ui.Style { bg: back, hover_bg: if picked { rgb(PICKED) } else { rgb(HOVER) }, pressed_bg: rgb(PICKED), radius: ROUND, pad: ui.Insets.zero() })
+/// A line of the sidebar. `side` is on its right, and `mark` is the color of its icon.
+fn side_row(mut v: ui.View<Msg>, key: str, label: str, icon: str, mark: u32, side: str, accent: Option<u32>, move msg: Msg) {
+    let picked = accent.is_some()
+    let hit = v.style(ui.Style { bg: if picked { rgb(0x26262c) } else { Option.Some(ui.Color.clear()) }, hover_bg: rgb(if picked { 0x26262c } else { 0x1d1d21 }), pressed_bg: rgb(0x26262c), radius: ROUND, pad: ui.Insets.zero() })
     let inside = v.style(ui.Style { pad: ui.Insets.xy(11.0, 0.0) })
-    let words = v.style(ui.Style { font: ui.Font.sized(13.5, ui.FACE_MEDIUM), color: .Some(if picked { t.text } else { t.muted }), hover_color: .Some(t.text), inherit_hover: true })
-    let edge = v.style(ui.Style { bg: rgb(accent) })
-    let muted = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) })
-    v.stack(key, ui.Box { h: .Fixed(38.0) }) { mut v =>
+    let name = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: rgb(if picked { TEXT } else { MUTED }), hover_color: rgb(TEXT), inherit_hover: true })
+    let small = words(mut v, .Small, FAINT)
+    v.stack(key, ui.Box { h: .Fixed(36.0) }) { mut v =>
         v.button_box("press", "", .Fill, .Fill, hit, move msg)
-        v.describe_label(label)
+        v.describe_label(if side.is_empty() { label.clone() } else { "$label: $side" })
         v.row("look", ui.Box { h: .Fill, gap: 11.0, align: .Center, style: inside }) { mut v =>
             v.decorative()
             // All icons take the same room, so the words line up.
-            v.row("icon", ui.Box { w: .Fixed(18.0), align: .Center, justify: .Center }) { mut v => symbol(mut v, icon, 15.0, if picked { mix(accent, 255, 45) } else { 0xa0a0a8 }) }
-            v.text("label", label, words)
-            v.space()
-            if count > 0 { v.text("count", "$count", muted) }
+            v.row("icon", ui.Box { w: .Fixed(18.0), align: .Center, justify: .Center }) { mut v => symbol(mut v, icon, 16.0, mark) }
+            // One line at any width, also with the wide fonts of some Linux desktops.
+            v.text_box("label", label, .Fill, .Fixed(18.0), name)
+            if !side.is_empty() { v.text("side", side, small) }
         }
         // Lies on top, so that nothing moves when this is picked.
-        if picked { v.row("mark", ui.Box { h: .Fill, align: .Center }) { mut v => v.decorative(); v.rect("edge", ui.Box { w: .Fixed(3.0), h: .Fixed(18.0), style: edge }) } }
+        if accent is .Some(c) {
+            let edge = v.style(ui.Style { bg: rgb(c) })
+            v.row("mark", ui.Box { h: .Fill, align: .Center }) { mut v => v.decorative(); v.rect("edge", ui.Box { w: .Fixed(3.0), h: .Fixed(18.0), style: edge }) }
+        }
     }
+}
+
+/// A page that can be picked in the sidebar.
+fn nav(mut v: ui.View<Msg>, accent: u32, key: str, label: str, icon: str, count: u64, picked: bool, move msg: Msg) {
+    side_row(mut v, key, label, icon, if picked { mix(accent, 255, 45) } else { MUTED }, if count > 0 { "$count" } else { "" }, if picked { Option.Some(accent) } else { Option.None }, move msg)
 }
 
 pub const KOFI: str = "https://ko-fi.com/24quary24"
 
-/// Ko-fi's cup with its heart, and a link to the page.
-fn kofi_row(mut v: ui.View<Msg>) {
-    let hit = v.style(ui.Style { bg: Option.Some(ui.Color.clear()), hover_bg: rgb(HOVER), pressed_bg: rgb(PICKED), radius: ROUND, pad: ui.Insets.zero() })
-    let inside = v.style(ui.Style { pad: ui.Insets.xy(9.0, 0.0) })
-    let words = v.style(ui.Style { font: ui.Font.sized(13.5, ui.FACE_MEDIUM), color: rgb(0xa1a1aa) })
-    let body = v.style(ui.Style { bg: rgb(0xf4f4f5), radius: 3.0 })
-    let handle = v.style(ui.Style { radius: 3.0, border_w: 1.5, border: rgb(0xf4f4f5) })
-    let heart = v.style(ui.Style { font: ui.Font.sized(10.0, ui.FACE_REGULAR), color: rgb(0xff5e5b) })
-    v.stack("kofi", ui.Box { h: .Fixed(38.0) }) { mut v =>
-        v.button_box("press", "", .Fill, .Fill, hit, .Donate)
-        v.describe_label("Support on Ko-fi")
-        v.row("look", ui.Box { h: .Fill, gap: 9.0, align: .Center, style: inside }) { mut v =>
-            v.decorative()
-            v.row("cup", ui.Box { w: .Fixed(19.0), h: .Fixed(13.0), align: .Center }) { mut v =>
-                v.row("body", ui.Box { w: .Fixed(14.0), h: .Fixed(13.0), align: .Center, justify: .Center, style: body }) { mut v => v.text("heart", "\u{2665}", heart) }
-                v.rect("handle", ui.Box { w: .Fixed(5.0), h: .Fixed(7.0), style: handle })
-            }
-            v.text("label", "Support on Ko-fi", words)
-        }
-    }
-}
-
 /// Whether the browser extension is in touch. Opens the guide.
 pub fn browser_row(b: Browser, waiting: str, mut v: ui.View<Msg>) {
     let (text, icon, color): (str, str, u32) = match b {
-        .Here => ("Browser connected", "checkmark.circle.fill", 0x34d17b)
-        .Before => ("Browser not connected", "checkmark.circle", 0x8a8a94)
-        .Old => ("Update the extension", "exclamationmark.triangle", 0xf0a92e)
-        .Never => (waiting.clone(), "link", 0xf0a92e)
+        .Here => ("Browser connected", "checkmark.circle", GOOD)
+        .Before => ("Browser not connected", "link", MUTED)
+        .Old => ("Update the extension", "exclamationmark.triangle", WARN)
+        .Never => (waiting.clone(), "link", WARN)
     }
-    let hit = v.style(ui.Style { bg: Option.Some(ui.Color.clear()), hover_bg: rgb(HOVER), pressed_bg: rgb(PICKED), radius: ROUND, pad: ui.Insets.zero() })
-    let inside = v.style(ui.Style { pad: ui.Insets.xy(11.0, 0.0) })
-    let words = v.style(ui.Style { font: ui.Font.sized(13.5, ui.FACE_MEDIUM), color: if b == .Here { rgb(0xe4e4e7) } else { rgb(0xa1a1aa) } })
-    v.stack("browser", ui.Box { h: .Fixed(38.0) }) { mut v =>
-        v.button_box("press", "", .Fill, .Fill, hit, .Guide)
-        v.describe_label(text)
-        v.row("look", ui.Box { h: .Fill, gap: 11.0, align: .Center, style: inside }) { mut v =>
-            v.decorative()
-            symbol(mut v, icon, 15.0, color)
-            v.text("label", text, words)
-        }
-    }
+    side_row(mut v, "browser", text, icon, color, "", Option.None, .Guide)
 }
 
 fn total_history(rows: [Shown]) -> Vec<u64> {
@@ -149,47 +122,55 @@ fn total_history(rows: [Shown]) -> Vec<u64> {
     out
 }
 
-fn sidebar(s: Screen, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
-    let back = v.style(ui.Style { bg: rgb(SIDE), pad: ui.Insets.xy(12.0, 18.0) })
-    let speed_card = v.style(ui.Style { bg: rgb(0x1d1d22), radius: ROUND, pad: ui.Insets.all(13.0) })
-    let muted = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) })
-    let strong = v.style(ui.Style { font: ui.Font.sized(19.0, ui.FACE_SEMIBOLD) })
+fn sidebar(s: Screen, counts: [u64], mut v: ui.View<Msg>) {
+    let back = v.style(ui.Style { bg: rgb(SIDE), pad: ui.Insets.xy(12.0, 16.0) })
+    let speed_card = v.style(ui.Style { pad: ui.Insets.xy(11.0, 10.0) })
+    let muted = words(mut v, .Small, MUTED)
+    let strong = words(mut v, .Head, TEXT)
     let speed: u64 = 0
-    let counts: Vec<u64> = [0, 0, 0]
-    for r in s.rows {
-        speed += r.speed
-        if fits(.Active, r.job.state) { counts[0] = counts[0] + 1 }
-        if fits(.Done, r.job.state) { counts[1] = counts[1] + 1 }
-        if fits(.Failed, r.job.state) { counts[2] = counts[2] + 1 }
-    }
-    v.col("side", ui.Box { w: .Fixed(212.0), h: .Fill, gap: 4.0, style: back }) { mut v =>
-        nav(mut v, s.accent, "all", "All downloads", "tray", s.rows.len(), s.filter == .All && !s.speed_page, .Filter(.All))
-        nav(mut v, s.accent, "active", "In progress", "arrow.down", counts[0], s.filter == .Active && !s.speed_page, .Filter(.Active))
-        nav(mut v, s.accent, "done", "Finished", "checkmark", counts[1], s.filter == .Done && !s.speed_page, .Filter(.Done))
-        nav(mut v, s.accent, "failed", "Failed", "exclamationmark.triangle", counts[2], s.filter == .Failed && !s.speed_page, .Filter(.Failed))
+    for r in s.rows { speed += r.speed }
+    let list = !s.speed_page
+    v.col("side", ui.Box { w: .Fixed(SIDE_W), h: .Fill, gap: 2.0, style: back }) { mut v =>
+        nav(mut v, s.accent, "all", "All downloads", "tray", s.rows.len(), list && s.filter == .All, .Filter(.All))
+        nav(mut v, s.accent, "active", "In progress", "arrow.down", counts[0], list && s.filter == .Active, .Filter(.Active))
+        nav(mut v, s.accent, "done", "Finished", "checkmark", counts[1], list && s.filter == .Done, .Filter(.Done))
+        nav(mut v, s.accent, "failed", "Failed", "exclamationmark.triangle", counts[2], list && s.filter == .Failed, .Filter(.Failed))
         v.space()
         if speed > 0 {
-            v.col("speed", ui.Box { gap: 3.0, style: speed_card }) { mut v =>
-                v.text("label", "Total speed", muted)
-                v.text("value", "${size_text(speed)}/s", strong)
-                graph(mut v, "graph", total_history(s.rows), 40, 34.0, s.accent)
+            v.col("speed", ui.Box { gap: 8.0, style: speed_card }) { mut v =>
+                v.row("now", ui.Box { align: .Center }) { mut v =>
+                    v.text("label", "Total speed", muted)
+                    v.space()
+                    v.text("value", "${size_text(speed)}/s", strong)
+                }
+                graph(mut v, "graph", total_history(s.rows), 40, 30.0, s.accent)
             }
         }
         update_card(s, mut v)
-        if s.kofi { kofi_row(mut v) }
-        nav(mut v, s.accent, "after", after_text(s.after), "power", 0, s.after != .Nothing, .SetAfter(s.after.next()))
-        nav(mut v, s.accent, "speed", "Speed test", "bolt", 0, s.speed_page, .SpeedPage)
-        if s.browser == .Old && s.update.is_none() { addon_card(s.accent, mut v) } else { browser_row(s.browser, "Add to your browser", mut v) }
+        if s.browser == .Old && s.update.is_none() { addon_card(s.accent, mut v) }
+        if s.browser == .Old || s.update.is_some() { below(mut v) }
+        let then = match s.after { .Nothing => "Nothing", .Sleep => "Sleep", .ShutDown => "Shut down" }
+        side_row(mut v, "after", "When done", "power", if s.after == .Nothing { MUTED } else { WARN }, then, Option.None, .SetAfter(s.after.next()))
+        nav(mut v, s.accent, "speed", "Speed test", "gauge", 0, s.speed_page, .SpeedPage)
+        if s.browser != .Old || s.update.is_some() { browser_row(s.browser, "Add to your browser", mut v) }
+        if s.kofi { side_row(mut v, "kofi", "Support on Ko-fi", "cup", MUTED, "", Option.None, .Donate) }
         nav(mut v, s.accent, "settings", "Settings", "gearshape", 0, false, .Settings)
     }
 }
 
+/// A notice at the bottom of the sidebar.
+fn notice(mut v: ui.View<Msg>, edge: u32) -> ui.StyleId {
+    v.style(ui.Style { bg: rgb(CARD), radius: ROUND, border_w: 1.0, border: rgb(blend(edge, CARD, 55)), pad: ui.Insets.all(12.0), fade_enter: true, enter_dy: 8.0 })
+}
+
+/// Room between a notice and what is below it.
+fn below(mut v: ui.View<Msg>) { v.spacer("below", .Fill, .Fixed(8.0)) }
+
 /// Appears when the browser still has an older extension.
 fn addon_card(accent: u32, mut v: ui.View<Msg>) {
-    let card = v.style(ui.Style { bg: rgb(0x1d1d22), radius: ROUND, border_w: 1.0, border: rgb(0xf0a92e), pad: ui.Insets.all(12.0), fade_enter: true, enter_dy: 8.0 })
-    let strong = v.style(ui.Style { font: ui.Font.sized(13.5, ui.FACE_SEMIBOLD) })
-    let muted = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: rgb(0xa1a1aa) })
+    let card = notice(mut v, WARN)
+    let strong = words(mut v, .Label, TEXT)
+    let muted = words(mut v, .Small, MUTED)
     v.col("addon", ui.Box { gap: 8.0, style: card }) { mut v =>
         v.text("head", "Extension $ADDON is ready", strong)
         v.text("why", "Your browser updates it by itself within about a day.", muted)
@@ -200,9 +181,9 @@ fn addon_card(accent: u32, mut v: ui.View<Msg>) {
 /// Appears when there is a new version.
 fn update_card(s: Screen, mut v: ui.View<Msg>) {
     let .Some(u) = s.update else { return }
-    let card = v.style(ui.Style { bg: rgb(0x1d1d22), radius: ROUND, border_w: 1.0, border: rgb(s.accent), pad: ui.Insets.all(12.0), fade_enter: true, enter_dy: 8.0 })
-    let strong = v.style(ui.Style { font: ui.Font.sized(13.5, ui.FACE_SEMIBOLD) })
-    let muted = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: rgb(0xa1a1aa) })
+    let card = notice(mut v, s.accent)
+    let strong = words(mut v, .Label, TEXT)
+    let muted = words(mut v, .Small, MUTED)
     v.col("update", ui.Box { gap: 8.0, style: card }) { mut v =>
         v.text("head", "Version ${u.version} is ready", strong)
         if s.updating { v.text("busy", "Updating…", muted) } else {
@@ -212,93 +193,119 @@ fn update_card(s: Screen, mut v: ui.View<Msg>) {
     }
 }
 
-fn job_row(r: Shown, accent: u32, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
+/// One download. All are equally high, so nothing jumps when one finishes.
+fn job_row(r: Shown, accent: u32, first: bool, last: bool, mut v: ui.View<Msg>) {
     let j = r.job
     let (icon, color) = kind_look(j)
-    let card = v.style(ui.Style { bg: .Some(t.surface), hover_bg: rgb(0x202026), radius: ROUND, border_w: 1.0, border: .Some(t.border), hover_border: rgb(mix(accent, 0, 25)), pressed_bg: rgb(0x1b1b20), pad: ui.Insets.zero(), fade_enter: true, enter_dy: 8.0 })
-    let inside = v.style(ui.Style { pad: ui.Insets.all(14.0), fade_enter: true, enter_dy: 8.0 })
-    let tile = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(color, 0.16)), radius: ROUND })
-    let strong = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD) })
-    let small = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: if j.state == .Failed { rgb(0xff6b76) } else { .Some(t.muted) } })
+    let top = if first { ROUND } else { 0.0 }
+    let low = if last { ROUND } else { 0.0 }
+    let back = v.style(ui.Style { bg: rgb(CARD), hover_bg: rgb(0x232328), pressed_bg: rgb(0x202025), inherit_hover: true, radii: .Some(ui.CornerRadii { tl: top, tr: top, br: low, bl: low }), pad: ui.Insets.zero(), fade_enter: true })
+    let inside = v.style(ui.Style { pad: ui.Insets.xy(14.0, 0.0), fade_enter: true })
+    let strong = words(mut v, .Head, TEXT)
+    let small = words(mut v, .Small, MUTED)
+    let red = words(mut v, .Small, BAD)
+    let part = v.style(ui.Style { font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Right), color: rgb(TEXT) })
     let moving = j.state == .Active || j.state == .Paused
-    v.stack("job${j.id}", ui.Box {}) { mut v =>
-        v.button_box("open", "", .Fill, .Fill, card, .ShowCard(j.id))
+    v.stack("job${j.id}", ui.Box { h: .Fixed(68.0) }) { mut v =>
+        v.button_box("open", "", .Fill, .Fill, back, .ShowCard(j.id))
         v.describe_label("Show the window of ${j.name}")
-        v.row("card", ui.Box { gap: 14.0, align: .Center, style: inside }) { mut v =>
-        v.row("tile", ui.Box { w: .Fixed(44.0), h: .Fixed(44.0), align: .Center, justify: .Center, style: tile }) { mut v => symbol(mut v, icon, 20.0, color) }
-        v.col("text", ui.Box { gap: 6.0 }) { mut v =>
-            v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                v.text("name", clip(j.name, 58), strong)
-                v.space()
-                if moving && j.total > 0 { v.text("percent", "${std.num.min(j.received * 100 / j.total, 100)}%", strong) }
-            }
-            if moving {
-                let part = if j.total > 0 { (j.received.to_f64() / j.total.to_f64()).to_f32() } else { 0.0 }
-                bar(mut v, "bar", part, if j.state == .Active { accent } else { 0x6b6b76 })
-            }
-            v.text("status", clip(status_line(r), 96), small)
-        }
-        v.row("act", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
-            match j.state {
-                .Active if j.stage == CHOOSE => press(mut v, "choose", "Choose files", .Main(accent), .AskFiles(j.id))
-                .Active | .Queued => press_icon(mut v, "pause", "Pause", "pause.fill", .Bare, .Pause(j.id))
-                .Paused => press_icon(mut v, "resume", "Resume", "play.fill", .Plain, .Resume(j.id))
-                .Failed => press_icon(mut v, "retry", "Try again", "arrow.clockwise", .Plain, .Resume(j.id))
-                .Done => {
-                    if j.sharing { press(mut v, "unshare", "Stop sharing", .Plain, .StopSharing(j.id)) }
-                    if can_unpack(j.path) { press(mut v, "unpack", "Unpack", .Plain, .Unpack(j.id)) }
-                    press(mut v, "open", "Open", .Plain, .Open(j.id))
-                    press_icon(mut v, "show", "Show in folder", "folder", .Bare, .Show(j.id))
+        v.row("card", ui.Box { h: .Fill, gap: 14.0, align: .Center, style: inside }) { mut v =>
+            tile(mut v, icon, color)
+            v.col("text", ui.Box { w: .Fill, gap: if moving { 5.0 } else { 3.0 } }) { mut v =>
+                v.row("top", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+                    v.text_box("name", j.name, .Fill, .Fixed(18.0), strong)
+                    if moving && j.total > 0 { v.text_box("percent", "${std.num.min(j.received * 100 / j.total, 100)}%", .Fixed(44.0), .Fixed(18.0), part) }
                 }
+                if moving {
+                    let done = if j.total > 0 { (j.received.to_f64() / j.total.to_f64()).to_f32() } else { 0.0 }
+                    bar(mut v, "bar", done, if j.state == .Active { accent } else { 0x6b6b76 })
+                }
+                if j.state == .Failed {
+                    v.row("status", ui.Box { gap: 6.0 }) { mut v =>
+                        v.text("failed", "Failed", red)
+                        v.text_box("why", j.error, .Fill, .Fixed(16.0), small)
+                    }
+                } else { v.text_box("status", status_line(r), .Fill, .Fixed(16.0), small) }
             }
-            press_icon(mut v, "info", "Details", "info.circle", .Bare, .Info(j.id))
-            press_icon(mut v, "remove", "Remove from the list", "trash", .Bare, .Drop(j.id))
+            v.row("act", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                match j.state {
+                    .Active if j.stage == CHOOSE => press(mut v, "choose", "Choose files", .Main(accent), .AskFiles(j.id))
+                    .Active | .Queued => press_icon(mut v, "pause", "Pause", "pause.fill", .Bare, .Pause(j.id))
+                    .Paused => press_icon(mut v, "resume", "Resume", "play.fill", .Plain, .Resume(j.id))
+                    .Failed => press_icon(mut v, "retry", "Try again", "arrow.clockwise", .Plain, .Resume(j.id))
+                    .Done => {
+                        if j.sharing { press(mut v, "unshare", "Stop sharing", .Plain, .StopSharing(j.id)) }
+                        if can_unpack(j.path) { press(mut v, "unpack", "Unpack", .Plain, .Unpack(j.id)) }
+                        press(mut v, "open", "Open", .Plain, .Open(j.id))
+                        press_icon(mut v, "show", "Show in folder", "folder", .Bare, .Show(j.id))
+                    }
+                }
+                press_icon(mut v, "info", "Details", "info.circle", .Bare, .Info(j.id))
+                press_icon(mut v, "remove", "Remove from the list", "trash", .Bare, .Drop(j.id))
+            }
         }
-    } }
+        if !last { v.col("end", ui.Box { h: .Fill, justify: .End }) { mut v => v.decorative(); hairline(mut v, "line") } }
+    }
+}
+
+/// What a page says when it has nothing to show.
+fn nothing_here(f: Filter, mut v: ui.View<Msg>) {
+    let (icon, head, detail) = match f {
+        .All => ("arrow.down", "Nothing here yet", "Paste a link above, or start a download in your browser.")
+        .Active => ("arrow.down", "Nothing in progress", "Downloads that are running or paused show up here.")
+        .Done => ("checkmark", "Nothing finished yet", "Finished downloads show up here.")
+        .Failed => ("checkmark", "No failed downloads", "")
+    }
+    let strong = words(mut v, .Head, TEXT)
+    let muted = words(mut v, .Body, MUTED)
+    let round = v.style(ui.Style { bg: rgb(CARD), radius: ROUND, border_w: 1.0, border: rgb(LINE) })
+    v.col("empty", ui.Box { h: .Fill, gap: 6.0, align: .Center, justify: .Center }) { mut v =>
+        v.row("picture", ui.Box { w: .Fixed(56.0), h: .Fixed(56.0), align: .Center, justify: .Center, style: round }) { mut v => symbol(mut v, icon, 24.0, FAINT) }
+        v.spacer("gap", .Fixed(1.0), .Fixed(6.0))
+        v.text("head", head, strong)
+        if !detail.is_empty() { v.text("detail", detail, muted) }
+    }
 }
 
 pub fn draw_main(s: Screen, mut v: ui.View<Msg>) {
     if s.welcome > 0 { draw_welcome(s, mut v); return }
     let fresh = Fresh { version: if s.update is .Some(u) { u.version.clone() } else { "" }, busy: s.updating, problem: s.update_problem.clone(), said: s.update_said.clone() }
     if s.editing { draw_settings(s.form, fresh, s.tools, s.in_menu, s.on_desktop, mut v); return }
-    let t = ui.Theme.dark()
-    let back = v.style(ui.Style { bg: .Some(t.bg) })
+    let back = v.style(ui.Style { bg: rgb(BACK) })
     let inside = v.style(ui.Style { pad: ui.Insets.all(24.0) })
-    let title = v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) })
-    let muted = v.style(ui.Style { color: .Some(t.muted) })
-    let card = v.style(ui.Style { bg: .Some(t.surface), radius: ROUND, border_w: 1.0, border: .Some(t.border), pad: ui.Insets.all(14.0) })
+    let title = words(mut v, .Title, TEXT)
+    let muted = words(mut v, .Small, MUTED)
+    let counts: [u64; 3] = [0, 0, 0]
+    let shown: u64 = 0
+    for r in s.rows {
+        let kind: u64 = if fits(.Done, r.job.state) { 1 } else if fits(.Failed, r.job.state) { 2 } else { 0 }
+        counts[kind] = counts[kind] + 1
+        if fits(s.filter, r.job.state) { shown += 1 }
+    }
     let heading = match s.filter { .All => "All downloads", .Active => "In progress", .Done => "Finished", .Failed => "Failed" }
     v.row("root", ui.Box { h: .Fill, style: back }) { mut v =>
-        sidebar(s, mut v)
+        sidebar(s, counts, mut v)
         if s.speed_page { draw_speed(s, mut v); return }
         v.col("main", ui.Box { h: .Fill, gap: 16.0, style: inside }) { mut v =>
-            v.row("head", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+            v.row("head", ui.Box { h: .Fixed(34.0), align: .Center, gap: 12.0 }) { mut v =>
                 v.text("title", heading, title)
                 v.space()
                 if !s.note.is_empty() { v.text("note", clip(s.note, 60), muted) }
-                press(mut v, "clear", "Clear finished", .Bare, .ClearDone)
+                if counts[1] > 0 { press(mut v, "clear", "Clear finished", .Bare, .ClearDone) }
             }
-            v.row("add", ui.Box { gap: 10.0, align: .Center, style: card }) { mut v =>
+            v.row("add", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                 v.col("link", ui.Box {}) { mut v => text_box(mut v, "field", "Paste a link or magnet link here", s.link, { move c => Msg.Link(move c) }) }
                 press(mut v, "file", "Download", .Main(s.accent), .Add(false))
                 press(mut v, "video", "Video page", .Plain, .Add(true))
             }
-            let shown: u64 = 0
-            for r in s.rows { if fits(s.filter, r.job.state) { shown += 1 } }
-            if shown == 0 {
-                let detail = if s.filter == .All { "Paste a link above, or start a download in your browser." } else { "" }
-                let strong = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD) })
-                v.col("empty", ui.Box { h: .Fill, gap: 10.0, align: .Center, justify: .Center }) { mut v =>
-                    v.row("picture", ui.Box { w: .Fixed(40.0), h: .Fixed(40.0), align: .Center, justify: .Center }) { mut v => symbol(mut v, "arrow.down", 36.0, 0x6b6b76) }
-                    v.text("head", "Nothing here yet", strong)
-                    if !detail.is_empty() { v.text("detail", detail, muted) }
-                }
-            } else {
-                v.scroll("list", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
+            if shown == 0 { nothing_here(s.filter, mut v) } else {
+                v.scroll("list", ui.Box { h: .Fill, gap: 0.0 }) { mut v =>
+                    let at: u64 = 0
                     for i in 0..s.rows.len() {
                         let r = s.rows[s.rows.len() - 1 - i]
-                        if fits(s.filter, r.job.state) { job_row(r, s.accent, mut v) }
+                        if !fits(s.filter, r.job.state) { continue }
+                        at += 1
+                        job_row(r, s.accent, at == 1, at == shown, mut v)
                     }
                 }
             }

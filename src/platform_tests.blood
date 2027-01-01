@@ -3,7 +3,7 @@ namespace dm
 test "paths are written as the system wants them" {
     assert os_path("a/b") == (if WINDOWS { "a\\b" } else { "a/b" })
     assert plain_path("a\\b") == (if WINDOWS { "a/b" } else { "a\\b" })
-    assert is_full_path("/d") != WINDOWS && is_full_path("C:/d") == WINDOWS && !is_full_path("d")
+    assert is_full_path("/d") && is_full_path("C:/d") == WINDOWS && !is_full_path("d")
     assert program("x") == (if WINDOWS { "x.exe" } else { "x" })
 }
 

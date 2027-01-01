@@ -8,9 +8,9 @@ pub const CARD_TALL: f32 = 710.0
 pub const CARD_DONE_TALL: f32 = 476.0
 
 fn fact(mut v: ui.View<Msg>, width: f32, key: str, label: str, value: str) {
-    let small = v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_REGULAR), color: rgb(0xa1a1aa) })
-    let strong = v.style(ui.Style { font: ui.Font.sized(13.5, ui.FACE_SEMIBOLD) })
-    v.col(key, ui.Box { w: .Fixed(width), gap: 2.0 }) { mut v =>
+    let small = words(mut v, .Small, MUTED)
+    let strong = words(mut v, .Label, TEXT)
+    v.col(key, ui.Box { w: .Fixed(width), gap: 3.0 }) { mut v =>
         v.text("label", label, small)
         v.text("value", value, strong)
     }
@@ -20,7 +20,7 @@ fn fact(mut v: ui.View<Msg>, width: f32, key: str, label: str, value: str) {
 fn parts_map(mut v: ui.View<Msg>, cells: [u64], accent: u32) {
     v.row("map", ui.Box { h: .Fixed(18.0), gap: 1.0 }) { mut v =>
         for i in 0..cells.len() {
-            let c = if cells[i] >= 100 { accent } else if cells[i] > 0 { mix(accent, 0, 45) } else { 0x2b2b31 }
+            let c = if cells[i] >= 100 { accent } else if cells[i] > 0 { mix(accent, 0, 45) } else { CONTROL }
             let st = v.style(ui.Style { bg: rgb(c) })
             v.rect("c$i", ui.Box { w: .Fill, h: .Fill, style: st })
         }
@@ -28,8 +28,10 @@ fn parts_map(mut v: ui.View<Msg>, cells: [u64], accent: u32) {
 }
 
 fn details(s: Screen, j: Job, mut v: ui.View<Msg>) {
-    let muted = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: rgb(0xa1a1aa) })
-    let plain = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
+    let muted = words(mut v, .Small, MUTED)
+    let plain = words(mut v, .Small, TEXT)
+    let right = v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Right), color: rgb(TEXT) })
+    let speed = v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Right), color: rgb(MUTED) })
     for p in s.parts { if p.job == j.id { parts_map(mut v, p.cells, s.accent) } }
     let any = false
     for l in s.links { if l.job == j.id { any = true } }
@@ -44,19 +46,18 @@ fn details(s: Screen, j: Job, mut v: ui.View<Msg>) {
             v.row("l${l.no}", ui.Box { h: .Fixed(26.0), align: .Center, gap: 8.0 }) { mut v =>
                 v.row("no", ui.Box { w: .Fixed(28.0) }) { mut v => v.text("t", "${l.no}", muted) }
                 v.row("stage", ui.Box { w: .Fixed(150.0) }) { mut v => v.text("t", clip(l.stage, 21), plain) }
-                v.row("got", ui.Box { w: .Fill }) { mut v => v.text("t", size_text(l.got), plain) }
-                v.row("speed", ui.Box { w: .Fixed(96.0) }) { mut v => v.text("t", if l.speed > 0 && (j.torrent || l.stage == "Receiving") { "${size_text(l.speed)}/s" } else { "" }, muted) }
+                v.text_box("got", size_text(l.got), .Fill, .Fixed(16.0), right)
+                v.text_box("speed", if l.speed > 0 && (j.torrent || l.stage == "Receiving") { "${size_text(l.speed)}/s" } else { "" }, .Fixed(96.0), .Fixed(16.0), speed)
             }
         }
     }
 }
 
 pub fn draw_card(s: Screen, id: u64, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
-    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(18.0) })
-    let title = v.style(ui.Style { font: ui.Font.sized(14.5, ui.FACE_SEMIBOLD) })
-    let big = v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_SEMIBOLD) })
-    let muted = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: rgb(0xa1a1aa) })
+    let root = v.style(ui.Style { bg: rgb(BACK), pad: ui.Insets.all(18.0) })
+    let title = words(mut v, .Head, TEXT)
+    let big = words(mut v, .Title, TEXT)
+    let muted = words(mut v, .Small, MUTED)
     let wide = false
     for c in s.cards { if c.id == id { wide = c.details } }
     for r in s.rows {
@@ -64,16 +65,11 @@ pub fn draw_card(s: Screen, id: u64, mut v: ui.View<Msg>) {
         let j = r.job
         let (icon, color) = kind_look(j)
         let ended = j.state == .Done || j.state == .Failed
-        let tile = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(if j.state == .Done { 0x34d17b } else if ended { 0xff6b76 } else { color }, 0.16)), radius: ROUND })
         v.col("card", ui.Box { h: .Fill, gap: 14.0, style: root }) { mut v =>
             v.row("top", ui.Box { gap: 13.0, align: .Center }) { mut v =>
-                v.row("tile", ui.Box { w: .Fixed(42.0), h: .Fixed(42.0), align: .Center, justify: .Center, style: tile }) { mut v =>
-                    if j.state == .Done { symbol(mut v, "checkmark", 20.0, 0x34d17b) }
-                    else if ended { symbol(mut v, "exclamationmark.triangle", 20.0, 0xff6b76) }
-                    else { symbol(mut v, icon, 20.0, color) }
-                }
+                if j.state == .Done { tile(mut v, "checkmark", GOOD) } else if ended { tile(mut v, "exclamationmark.triangle", BAD) } else { tile(mut v, icon, color) }
                 v.col("names", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
-                    v.text("name", clip(j.name, 42), title)
+                    v.text_box("name", j.name, .Fill, .Fixed(18.0), title)
                     v.text("state", if j.state == .Done { "Download finished" } else if ended { clip(j.error, 54) } else if !j.stage.is_empty() { "${j.stage}…" } else if j.state == .Paused { "Paused" } else if j.state == .Queued { "Waiting" } else { "Downloading" }, muted)
                 }
                 if !ended && j.total > 0 { v.text("percent", "${std.num.min(j.received * 100 / j.total, 100)}%", big) }
@@ -106,13 +102,13 @@ pub fn draw_card(s: Screen, id: u64, mut v: ui.View<Msg>) {
                     if j.torrent { fact(mut v, 116.0, "open", "Seeders / Leechers", if j.peers > 0 { "${j.seeds} / ${leechers(j)}" } else { "–" }) }
                     else { fact(mut v, 78.0, "open", "Connections", if open > 0 { "$open" } else { "–" }) }
                 }
-                graph(mut v, "graph", r.history, HISTORY, 34.0, s.accent)
+                graph(mut v, "graph", r.history, HISTORY, 52.0, s.accent)
                 link_box(j, s.copied == id, mut v)
                 if wide { facts_list(j, mut v); details(s, j, mut v) } else { v.space() }
                 v.row("act", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                     press(mut v, "details", if wide { "Hide details" } else { "Details" }, .Plain, .Details(id))
                     if j.torrent && j.state == .Active && (j.chosen && j.total > 0 || j.stage == CHOOSE) { press(mut v, "files", "Files", .Plain, .AskFiles(id)) }
-                    press(mut v, "after", after_text(s.after), .Plain, .SetAfter(s.after.next()))
+                    press(mut v, "after", match s.after { .Nothing => "Then: nothing", .Sleep => "Then: sleep", .ShutDown => "Then: shut down" }, .Bare, .SetAfter(s.after.next()))
                     v.space()
                     press(mut v, "cancel", "Cancel", .Bare, .Remove(id))
                     if j.state == .Paused { press(mut v, "go", "Resume", .Main(s.accent), .Resume(id)) } else { press(mut v, "pause", "Pause", .Main(s.accent), .Pause(id)) }

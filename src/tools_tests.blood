@@ -9,6 +9,14 @@ fn tool_release(tag: str, names: [str], from: str, digest: str) -> str {
     "{\"tag_name\":\"$tag\",\"assets\":[$list]}"
 }
 
+test "a release that is always called latest goes by its date" {
+    let sum = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    let asset = "{\"name\":\"a.zip\",\"size\":3,\"browser_download_url\":\"https://x.test/a.zip\",\"digest\":\"sha256:$sum\"}"
+    let read = read_tool("{\"tag_name\":\"latest\",\"published_at\":\"2026-12-31T21:20:25Z\",\"assets\":[$asset]}", "https://x.test/", ["a.zip"])
+    assert read is .Some((tag, _)) && tag == "2026.12.31"
+    assert read_tool("{\"tag_name\":\"latest\",\"assets\":[$asset]}", "https://x.test/", ["a.zip"]).is_none()
+}
+
 test "only checked files from the project itself are accepted" {
     assert read_tool(tool_release("2026.12.12", ["yt-dlp.exe"], TOOL_FILES, HASH_TEXT), TOOL_FILES, ["yt-dlp.exe"]).is_some()
     assert read_tool(tool_release("2026.12.12", ["yt-dlp.exe"], "https://evil.test/", HASH_TEXT), TOOL_FILES, ["yt-dlp.exe"]).is_none()

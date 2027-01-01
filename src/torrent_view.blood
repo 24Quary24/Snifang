@@ -72,11 +72,10 @@ fn ask_for_links(on: bool) -> str needs { Native } {
 }
 
 pub fn draw_torrent_notice(s: Screen, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
     let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.6)), pad: ui.Insets.zero(), fade_enter: true })
-    let card = v.style(ui.Style { bg: rgb(0x1d1d22), radius: ROUND, border_w: 1.0, border: rgb(0x3a3a43), pad: ui.Insets.all(22.0), fade_enter: true, enter_dy: 8.0 })
-    let title = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD) })
-    let muted = v.style(ui.Style { font: ui.Font.sized(13.5, ui.FACE_REGULAR), color: .Some(t.muted) })
+    let card = dialog(mut v)
+    let title = words(mut v, .Title, TEXT)
+    let muted = words(mut v, .Body, MUTED)
     v.button_box("shade", "", .Fill, .Fill, shade, .TorrentOk(false))
     v.describe_label("Not now")
     v.row("middle", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
@@ -86,8 +85,8 @@ pub fn draw_torrent_notice(s: Screen, mut v: ui.View<Msg>) {
             v.text("up", "While you download, Snifang also uploads the parts you already have to them. It stops when the download is finished, unless you change that in Settings under Torrents.", muted)
             v.text("law", "Only download and share what you are allowed to.", muted)
             v.row("act", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                press(mut v, "no", "Not now", .Bare, .TorrentOk(false))
                 v.space()
+                press(mut v, "no", "Not now", .Bare, .TorrentOk(false))
                 press(mut v, "yes", "Got it, start", .Main(s.accent), .TorrentOk(true))
             }
         }
@@ -95,11 +94,11 @@ pub fn draw_torrent_notice(s: Screen, mut v: ui.View<Msg>) {
 }
 
 fn file_row(mut v: ui.View<Msg>, accent: u32, id: u64, at: u64, f: TorrentFile, on: bool) {
-    let hit = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: rgb(0x26262c), radius: ROUND, pad: ui.Insets.zero() })
+    let hit = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: rgb(0x26262b), radius: ROUND, pad: ui.Insets.zero() })
     let inside = v.style(ui.Style { pad: ui.Insets.xy(10.0, 0.0) })
-    let words = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: rgb(if on { 0xf4f4f5 } else { 0x8a8a94 }) })
-    let muted = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: rgb(0xa1a1aa) })
-    let tick = v.style(ui.Style { bg: rgb(if on { accent } else { 0x1b1b20 }), radius: 2.0, border_w: 1.0, border: rgb(if on { accent } else { 0x5b5b66 }) })
+    let name = words(mut v, .Body, if on { TEXT } else { FAINT })
+    let muted = words(mut v, .Small, MUTED)
+    let tick = v.style(ui.Style { bg: rgb(if on { accent } else { 0x0f0f12 }), radius: 2.0, border_w: 1.0, border: rgb(if on { accent } else { 0x5b5b66 }) })
     v.stack("f$at", ui.Box { h: .Fixed(32.0) }) { mut v =>
         v.button_box("press", "", .Fill, .Fill, hit, .PickFile(id, at))
         v.describe_label(f.path)
@@ -107,7 +106,7 @@ fn file_row(mut v: ui.View<Msg>, accent: u32, id: u64, at: u64, f: TorrentFile, 
         v.row("look", ui.Box { h: .Fill, gap: 11.0, align: .Center, style: inside }) { mut v =>
             v.decorative()
             v.row("tick", ui.Box { w: .Fixed(17.0), h: .Fixed(17.0), align: .Center, justify: .Center, style: tick }) { mut v => if on { symbol(mut v, "checkmark", 11.0, ink(accent)) } }
-            v.text("path", clip_start(inside_path(f.path), 66), words)
+            v.text("path", clip_start(inside_path(f.path), 66), name)
             v.space()
             v.text("size", size_text(f.size), muted)
         }
@@ -128,11 +127,10 @@ pub fn clip_start(s: str, most: u64) -> str {
 }
 
 pub fn draw_files(s: Screen, id: u64, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
-    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(18.0) })
-    let title = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD) })
-    let muted = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: rgb(0xa1a1aa) })
-    let list = v.style(ui.Style { bg: .Some(t.surface), radius: ROUND, border_w: 1.0, border: .Some(t.border), pad: ui.Insets.all(6.0) })
+    let root = v.style(ui.Style { bg: rgb(BACK), pad: ui.Insets.all(18.0) })
+    let title = words(mut v, .Head, TEXT)
+    let muted = words(mut v, .Small, MUTED)
+    let list = panel(mut v, 6.0)
     for p in s.picking {
         if p.id != id { continue }
         let name = "Torrent"

@@ -2,14 +2,13 @@
 namespace dm
 
 pub fn draw_speed(s: Screen, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
     let inside = v.style(ui.Style { pad: ui.Insets.all(24.0) })
-    let title = v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) })
+    let title = words(mut v, .Title, TEXT)
     let huge = v.style(ui.Style { font: ui.Font.sized(64.0, ui.FACE_SEMIBOLD) })
-    let unit = v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_MEDIUM), color: .Some(t.muted) })
-    let strong = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD) })
-    let muted = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(t.muted) })
-    let card = v.style(ui.Style { bg: .Some(t.surface), radius: ROUND, border_w: 1.0, border: .Some(t.border), pad: ui.Insets.all(24.0) })
+    let unit = words(mut v, .Title, MUTED)
+    let strong = words(mut v, .Head, TEXT)
+    let muted = words(mut v, .Small, MUTED)
+    let card = panel(mut v, 24.0)
     let x = s.speed
     let busy = false
     for r in s.rows { if r.job.state == .Active { busy = true } }
@@ -19,7 +18,7 @@ pub fn draw_speed(s: Screen, mut v: ui.View<Msg>) {
         ("A 10 GB file takes", if x.rate > 0 { time_text(10_737_418_240 / x.rate) } else { "–" }),
     ]
     v.col("main", ui.Box { h: .Fill, gap: 16.0, style: inside }) { mut v =>
-        v.text("title", "Speed test", title)
+        v.row("head", ui.Box { h: .Fixed(34.0), align: .Center }) { mut v => v.text("title", "Speed test", title) }
         v.col("card", ui.Box { gap: 20.0, style: card }) { mut v =>
             v.row("top", ui.Box { gap: 10.0, align: .End }) { mut v =>
                 v.text("number", if x.rate > 0 { mbps_text(x.rate) } else { "0" }, huge)

@@ -43,7 +43,7 @@ fn linux_kits() -> Vec<Kit> {
     [
         Kit { name: "yt-dlp", about: "Finds the videos", repo: "yt-dlp/yt-dlp", slug: "ytdlp", gets: ["yt-dlp_linux"], exes: ["yt-dlp"], inside: "", strip: 0, others: [], check_s: 21_600, rest_s: 0 }
         Kit { name: "Deno", about: "Needed for YouTube", repo: "denoland/deno", slug: "deno", gets: ["deno-x86_64-unknown-linux-gnu.zip"], exes: ["deno"], inside: "deno", strip: 0, others: ["deno", "node"], check_s: 86_400, rest_s: 1_209_600 }
-        Kit { name: "ffmpeg", about: "Joins picture and sound", repo: "Tyrrrz/FFmpegBin", slug: "ffmpeg", gets: ["ffmpeg-linux-x64.zip"], exes: ["ffmpeg", "ffprobe"], inside: "./", strip: 0, others: ["ffmpeg"], check_s: 86_400, rest_s: 1_209_600 }
+        Kit { name: "ffmpeg", about: "Joins picture and sound", repo: "yt-dlp/FFmpeg-Builds", slug: "ffmpeg", gets: ["-linux64-gpl.tar.xz"], exes: ["ffmpeg", "ffprobe"], inside: "*/bin/", strip: 2, others: ["ffmpeg"], check_s: 86_400, rest_s: 1_209_600 }
     ]
 }
 
@@ -102,17 +102,23 @@ pub fn on_path(paths: str, names: [str]) -> bool needs { std.sys.Fs } {
 /// "9.1" is a version too.
 pub fn full_version(tag: str) -> str { if tag.split(".").len() == 2 { "$tag.0" } else { tag.clone() } }
 
+/// The version of a release. One that is always called "latest" goes by its date.
+fn release_version(r: Release) -> str {
+    if r.tag_name == "latest" && r.published_at.len() > 10 && r.published_at.is_char_boundary(10) { r.published_at[0..10].clone().replace("-", ".") } else { r.tag_name.clone() }
+}
+
 /// Reads GitHub's answer. Only files with a checksum from the project's own releases are accepted.
 pub fn read_tool(text: str, files: str, gets: [str]) -> Option<(str, Vec<Asset>)> {
     let r = std.json.decode<Release>(text) ?? return .None
-    if version_of(full_version(r.tag_name)).is_none() { return .None }
+    let tag = release_version(r)
+    if version_of(full_version(tag)).is_none() { return .None }
     let out: Vec<Asset> = []
     for end in gets {
         for a in r.assets {
             if a.name.ends_with(end) && a.browser_download_url.starts_with(files) && checksum(a).is_some() { out.push(a.clone()) }
         }
     }
-    if out.is_empty() { .None } else { .Some((r.tag_name.clone(), out)) }
+    if out.is_empty() { .None } else { .Some((tag, out)) }
 }
 
 /// Downloads a file, telling how far it is, until the app closes.
@@ -153,7 +159,8 @@ fn open_kit(k: Kit, pack: str, fresh: str, tar: str) -> bool needs { std.sys.Fs,
         std.sys.arg(mut start, if k.name == "ffmpeg" { "-version" } else { "--version" })
         let ran = try std.sys.Process.run_status(start)
         // A program that this processor or Windows cannot run ends with a very large number.
-        match ran { .Ok(o) => match o.status { .Code { code } => if code < 0 || code > 255 || (!WINDOWS && code >= 126) { return false }, _ => return false }, .Err(_) => return false }
+        // On Linux, one that needs a newer system ends with 1.
+        match ran { .Ok(o) => match o.status { .Code { code } => if code < 0 || code > 255 || (!WINDOWS && code != 0) { return false }, _ => return false }, .Err(_) => return false }
     }
     true
 }

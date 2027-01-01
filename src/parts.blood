@@ -8,8 +8,60 @@ pub const COLORS: [(str, u32); 8] = [
 ]
 const ROUND: f32 = 3.0
 
+// Every screen takes its colors from here, from the darkest surface to the brightest text.
+const SIDE: u32 = 0x0e0e10
+const BACK: u32 = 0x141417
+const CARD: u32 = 0x1c1c20
+const RAISED: u32 = 0x232328
+const CONTROL: u32 = 0x2c2c33
+const HOVER: u32 = 0x393942
+const LINE: u32 = 0x2a2a30
+const EDGE: u32 = 0x4a4a55
+const TEXT: u32 = 0xf4f4f5
+const MUTED: u32 = 0xa1a1aa
+const FAINT: u32 = 0x8b8b96
+const GOOD: u32 = 0x34d17b
+const WARN: u32 = 0xf0a92e
+const BAD: u32 = 0xff6b76
+const DELETE: u32 = 0xdc2626
+
+/// The only sizes of text, apart from the large number of the speed test.
+pub enum Type { Small, Body, Label, Head, Title }
+
+fn words(mut v: ui.View<Msg>, kind: Type, color: u32) -> ui.StyleId {
+    let font = match kind {
+        .Small => ui.Font.sized(12.0, ui.FACE_REGULAR)
+        .Body => ui.Font.sized(13.0, ui.FACE_REGULAR)
+        .Label => ui.Font.sized(13.0, ui.FACE_MEDIUM)
+        .Head => ui.Font.sized(14.0, ui.FACE_SEMIBOLD)
+        .Title => ui.Font.sized(20.0, ui.FACE_SEMIBOLD)
+    }
+    v.style(ui.Style { font, color: rgb(color) })
+}
+
+/// A surface that holds a group of things.
+fn panel(mut v: ui.View<Msg>, pad: f32) -> ui.StyleId {
+    v.style(ui.Style { bg: rgb(CARD), radius: ROUND, border_w: 1.0, border: rgb(LINE), pad: ui.Insets.all(pad) })
+}
+
+/// The surface of a question, above everything else.
+fn dialog(mut v: ui.View<Msg>) -> ui.StyleId {
+    v.style(ui.Style { bg: rgb(RAISED), radius: ROUND, border_w: 1.0, border: rgb(0x3a3a43), pad: ui.Insets.all(24.0), shadow_blur: 32.0, shadow_dy: 12.0, shadow_alpha: 0.5, fade_enter: true, enter_dy: 8.0 })
+}
+
+/// A thin line between two things.
+fn hairline(mut v: ui.View<Msg>, key: str) {
+    let st = v.style(ui.Style { bg: rgb(LINE) })
+    v.rect(key, ui.Box { w: .Fill, h: .Fixed(1.0), style: st })
+}
+
+/// The picture of a download on a quiet tint of its color.
+fn tile(mut v: ui.View<Msg>, icon: str, color: u32) {
+    let st = v.style(ui.Style { bg: rgb(blend(color, CARD, 13)), radius: ROUND })
+    v.row("tile", ui.Box { w: .Fixed(38.0), h: .Fixed(38.0), align: .Center, justify: .Center, style: st }) { mut v => symbol(mut v, icon, 18.0, color) }
+}
 @derive(Copy, Eq)
-pub enum Look { Main(u32), Plain, Bare }
+pub enum Look { Main(u32), Picked(u32), Plain, Bare }
 
 fn rgb(c: u32) -> Option<ui.Color> { Option.Some(ui.Color.from_rgb(c, 1.0)) }
 
@@ -25,28 +77,39 @@ fn mix(c: u32, to: u32, part: u32) -> u32 {
     out
 }
 
+/// `part` percent of one color over another.
+fn blend(c: u32, under: u32, part: u32) -> u32 {
+    let out: u32 = 0
+    for i in 0..3u32 {
+        let by = 16 - i * 8
+        out = out * 256 + (channel(c, by) * part + channel(under, by) * (100 - part)) / 100
+    }
+    out
+}
+
 /// Text that can be read on a color.
 fn ink(c: u32) -> u32 {
     if (channel(c, 16) * 299 + channel(c, 8) * 587 + channel(c, 0) * 114) / 1000 > 150 { 0x111113 } else { 0xffffff }
 }
 
 fn look_style(look: Look, id: ui.Id, pad: ui.Insets) -> ui.Style {
+    // A main button gets darker, so that its white text stays easy to read.
     let (bg, over, down) = match look {
-        .Main(c) => (rgb(c), rgb(mix(c, 255, 22)), rgb(mix(c, 0, 18)))
-        .Plain => (rgb(0x2b2b31), rgb(0x494954), rgb(0x222227))
-        .Bare => (Option.Some(ui.Color.clear()), rgb(0x3a3a43), rgb(0x232328))
+        .Main(c) => (rgb(c), rgb(mix(c, 0, 12)), rgb(mix(c, 0, 24)))
+        .Picked(c) => (rgb(blend(c, CONTROL, 30)), rgb(blend(c, CONTROL, 40)), rgb(blend(c, CONTROL, 20)))
+        .Plain => (rgb(CONTROL), rgb(HOVER), rgb(0x232328))
+        .Bare => (Option.Some(ui.Color.clear()), rgb(CONTROL), rgb(0x232328))
     }
-    let edge = match look { .Main(c) => mix(c, 255, 45), .Plain => 0x6e6e7c, .Bare => 0x4b4b56 }
-    ui.Style { border_w: 1.0, border: Option.Some(ui.Color.clear()), hover_border: rgb(edge), font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center), bg, hover_bg: over, pressed_bg: down, color: rgb(match look { .Main(c) => ink(c), _ => 0xf4f4f5 }), radius: ROUND, pad, focus_for: id }
+    let rest = match look { .Picked(c) => rgb(c), .Plain => rgb(0x383840), _ => Option.Some(ui.Color.clear()) }
+    let edge = match look { .Main(c) => mix(c, 255, 45), .Picked(c) => mix(c, 255, 30), .Plain => EDGE, .Bare => 0x383840 }
+    let text = match look { .Main(c) => ink(c), .Bare => MUTED, _ => TEXT }
+    let lit = match look { .Main(c) => ink(c), _ => TEXT }
+    ui.Style { border_w: 1.0, border: rest, hover_border: rgb(edge), font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center), bg, hover_bg: over, pressed_bg: down, color: rgb(text), hover_color: rgb(lit), radius: ROUND, pad, focus_for: id }
 }
 
 pub fn press(mut v: ui.View<Msg>, key: str, label: str, look: Look, move msg: Msg) {
     let st = v.style(look_style(look, v.scope_id().child(key), ui.Insets.xy(14.0, 8.0)))
     v.button_box(key, label, .Hug, .Fixed(34.0), st, move msg)
-}
-
-fn symbol(mut v: ui.View<Msg>, name: str, size: f32, color: u32) {
-    v.icon("icon", name, ui.Size { w: size, h: size }, ui.IconSpec { pt_size: size, tint: .Color { color: ui.Color.from_rgb(color, 1.0) } })
 }
 
 pub fn press_icon(mut v: ui.View<Msg>, key: str, label: str, icon: str, look: Look, move msg: Msg) {
@@ -56,35 +119,35 @@ pub fn press_icon(mut v: ui.View<Msg>, key: str, label: str, icon: str, look: Lo
         v.describe_label(label)
         v.row("look", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
             v.decorative()
-            symbol(mut v, icon, 15.0, 0xe4e4e7)
+            symbol(mut v, icon, 16.0, if look == .Bare { MUTED } else { TEXT })
         }
     }
 }
 
 pub fn bar(mut v: ui.View<Msg>, key: str, part: f32, color: u32) {
     let p = ui.clamp01(part)
-    let track = v.style(ui.Style { bg: rgb(0x2b2b31), radius: 1.0, clip_children: true })
-    let light = ui.Color.from_rgb(mix(color, 255, 38), 1.0)
+    let track = v.style(ui.Style { bg: rgb(CONTROL), radius: 1.0, clip_children: true })
+    let light = ui.Color.from_rgb(mix(color, 255, 25), 1.0)
     let fill = v.style(ui.Style { gradient: .Some(ui.Gradient { from: ui.Color.from_rgb(color, 1.0), to: light }), radius: 1.0, transition: .Curve(motion.REFLOW.enter) })
     let cols: [ui.GridTrack; 2] = if p <= 0.0 { [.Fixed { pt: 0.0 }, .Fr { n: 1.0 }] } else if p >= 1.0 { [.Fr { n: 1.0 }, .Fixed { pt: 0.0 }] } else { [.Fr { n: p }, .Fr { n: 1.0 - p }] }
-    v.grid(key, ui.Box { w: .Fill, h: .Fixed(5.0), style: track }, cols) { mut v =>
-        v.col("fill", ui.Box { w: .Fill, h: .Fixed(5.0), style: fill }) { mut _v => () }
-        v.spacer("rest", .Fill, .Fixed(5.0))
+    v.grid(key, ui.Box { w: .Fill, h: .Fixed(4.0), style: track }, cols) { mut v =>
+        v.col("fill", ui.Box { w: .Fill, h: .Fixed(4.0), style: fill }) { mut _v => () }
+        v.spacer("rest", .Fill, .Fixed(4.0))
     }
 }
 
 pub fn toggle(mut v: ui.View<Msg>, accent: u32, key: str, label: str, on: bool, move msg: Msg) {
     v.stack(key, ui.Box { h: .Fixed(34.0) }) { mut v =>
-        let hit = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: rgb(0x26262c), radius: ROUND, pad: ui.Insets.zero(), focus_for: v.scope_id().child("press") })
+        let hit = v.style(ui.Style { bg: .Some(ui.Color.clear()), radius: ROUND, pad: ui.Insets.zero(), focus_for: v.scope_id().child("press") })
         v.button_box("press", "", .Fill, .Fill, hit, move msg)
         v.describe_label(label)
         v.describe_switch(on)
         v.row("look", ui.Box { h: .Fill, align: .Center }) { mut v =>
             v.decorative()
-            v.text("label", label, v.style(ui.Style {}))
+            v.text("label", label, words(mut v, .Body, TEXT))
             v.space()
-            let track = v.style(ui.Style { bg: if on { rgb(accent) } else { rgb(0x3f3f47) }, radius: ROUND, pad: ui.Insets.all(3.0), transition: .Curve(motion.SNAP.enter) })
-            let knob = v.style(ui.Style { bg: rgb(0xf4f4f5), radius: 2.0, transition: .Curve(motion.SNAP.enter) })
+            let track = v.style(ui.Style { bg: if on { rgb(accent) } else { rgb(0x3f3f48) }, hover_bg: rgb(if on { mix(accent, 255, 12) } else { 0x52525c }), inherit_hover: true, radius: ROUND, pad: ui.Insets.all(3.0), transition: .Curve(motion.SNAP.enter) })
+            let knob = v.style(ui.Style { bg: rgb(0xf4f4f5), radius: 2.0, animate: true, transition: .Curve(motion.SNAP.enter) })
             v.row("track", ui.Box { w: .Fixed(38.0), h: .Fixed(20.0), style: track }) { mut v =>
                 if on { v.space() }
                 v.rect("knob", ui.Box { w: .Fixed(14.0), h: .Fixed(14.0), style: knob })
@@ -93,16 +156,19 @@ pub fn toggle(mut v: ui.View<Msg>, accent: u32, key: str, label: str, on: bool, 
     }
 }
 
-pub fn options(mut v: ui.View<Msg>, accent: u32, key: str, labels: [str], at: u64, width: f32, pick: |u64| -> Msg) {
-    let rail = v.style(ui.Style { bg: rgb(0x111113), radius: ROUND, pad: ui.Insets.all(2.0) })
-    let each = (width - 4.0) / labels.len().to_f32()
-    v.row(key, ui.Box { w: .Fixed(width), h: .Fixed(32.0), style: rail }) { mut v =>
+/// A choice between a few things. The chosen one is raised, not colored, so it does not look like a button.
+pub fn options(mut v: ui.View<Msg>, key: str, labels: [str], at: u64, pick: |u64| -> Msg) {
+    let rail = v.style(ui.Style { bg: rgb(BACK), radius: ROUND, border_w: 1.0, border: rgb(0x34343c), pad: ui.Insets.all(3.0) })
+    let longest: u64 = 0
+    for l in labels { longest = std.num.max(longest, l.len()) }
+    let each = std.num.max(46.0, longest.to_f32() * 7.0 + 22.0)
+    v.row(key, ui.Box { w: .Fixed(each * labels.len().to_f32() + 6.0), h: .Fixed(34.0), style: rail }) { mut v =>
         for i in 0..labels.len() {
             let on = i == at
             let st = v.style(ui.Style {
-                font: ui.Font.aligned(12.5, ui.FACE_MEDIUM, .Center), radius: 2.0, focus_for: v.scope_id().child(labels[i])
-                bg: if on { rgb(accent) } else { Option.Some(ui.Color.clear()) }, hover_bg: if on { rgb(accent) } else { rgb(0x34343c) }
-                color: if on { rgb(ink(accent)) } else { rgb(0xa1a1aa) }
+                font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center), radius: 2.0, focus_for: v.scope_id().child(labels[i])
+                bg: if on { rgb(0x3e3e48) } else { Option.Some(ui.Color.clear()) }, hover_bg: rgb(if on { 0x3e3e48 } else { 0x27272d }), pressed_bg: rgb(0x34343c)
+                color: rgb(if on { 0xffffff } else { MUTED }), hover_color: rgb(0xffffff)
             })
             v.button_box(labels[i], labels[i], .Fixed(each), .Fill, st, pick(i))
             v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
@@ -111,8 +177,8 @@ pub fn options(mut v: ui.View<Msg>, accent: u32, key: str, labels: [str], at: u6
 }
 
 pub fn text_box(mut v: ui.View<Msg>, key: str, hint: str, f: ui.TextField, send: |move ui.FieldChange| -> Msg) {
-    let t = ui.Theme.dark()
-    let st = v.style(ui.Style { pad: ui.Insets.xy(11.0, 8.0), radius: ROUND, focus_for: v.scope_id().child(key), bg: .Some(t.bg), color: .Some(t.text), border_w: 1.0, border: rgb(0x34343b), hover_border: rgb(0x6e6e7c) })
+    // Without a color, so that the hint of an empty box is dimmer than what is typed.
+    let st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), pad: ui.Insets.xy(11.0, 8.0), radius: ROUND, focus_for: v.scope_id().child(key), bg: rgb(0x0f0f12), border_w: 1.0, border: rgb(0x3c3c45), hover_border: rgb(0x6a6a77), pressed_border: rgb(0x8b8b96) })
     v.text_field(key, hint, f, .{ style: st }, { move c => send(move c) })
 }
 
@@ -142,7 +208,7 @@ pub fn graph(mut v: ui.View<Msg>, key: str, history: [u64], bars: u64, height: f
         v.decorative()
         for k in 0..bars {
             let missing = bars - (history.len() - from)
-            let h = if k < missing { 1.0 } else { 1.0 + (height - 1.0) * (history[from + k - missing].to_f64() / top.to_f64()).to_f32() }
+            let h = if k < missing { 0.0 } else { 1.0 + (height - 1.0) * (history[from + k - missing].to_f64() / top.to_f64()).to_f32() }
             v.rect("b$k", ui.Box { w: .Fill, h: .Fixed(h), style: st })
         }
     }
@@ -154,12 +220,9 @@ pub const BAR_H: f32 = 36.0
 pub fn title_bar(mut v: ui.View<Msg>, title: str, accent: u32) {
     // On Linux, the desktop puts its own above the window.
     if !WINDOWS { return }
-    let back = v.style(ui.Style {
-        gradient: .Some(ui.Gradient { from: ui.Color.from_rgb(mix(accent, 0, 62), 1.0), to: ui.Color.from_rgb(0x141417, 1.0) })
-        pad: ui.Insets { left: 12.0, top: 0.0, right: 146.0, bottom: 0.0 }
-    })
+    let back = v.style(ui.Style { bg: rgb(SIDE), pad: ui.Insets { left: 12.0, top: 0.0, right: 146.0, bottom: 0.0 } })
     let logo = v.style(ui.Style { gradient: .Some(ui.Gradient { from: ui.Color.from_rgb(mix(accent, 255, 25), 1.0), to: ui.Color.from_rgb(mix(accent, 0, 15), 1.0), vertical: true }), radius: ROUND })
-    let words = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_SEMIBOLD), color: rgb(0xf4f4f5) })
+    let name = words(mut v, .Small, 0xd4d4d8)
     v.row("titlebar", ui.Box { w: .Fill, h: .Fixed(BAR_H), gap: 9.0, align: .Center, style: back }) { mut v =>
         v.decorative()
         v.row("logo", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: logo }) { mut v =>
@@ -172,7 +235,7 @@ pub fn title_bar(mut v: ui.View<Msg>, title: str, accent: u32) {
                 c.line(ui.canvas.Pt.new(5.5, 15.8), ui.canvas.Pt.new(14.5, 15.8), st)
             }
         }
-        v.text("title", title, words)
+        v.text("title", title, name)
     }
 }
 

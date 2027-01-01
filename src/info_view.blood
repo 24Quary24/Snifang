@@ -3,13 +3,14 @@ namespace dm
 
 /// The whole link with a button to copy it. Very long ones scroll.
 fn link_box(j: Job, copied: bool, mut v: ui.View<Msg>) {
-    let back = v.style(ui.Style { bg: rgb(0x111113), radius: ROUND, border_w: 1.0, border: rgb(0x2b2b31), pad: ui.Insets.xy(10.0, 4.0) })
-    let small = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: rgb(0xc4c4cc) })
-    v.row("link", ui.Box { h: .Fixed(44.0), gap: 8.0, align: .Center }) { mut v =>
-        v.col("box", ui.Box { w: .Fill, h: .Fill, justify: .Center, style: back }) { mut v =>
-            v.scroll("all", ui.Box { h: .Fill }) { mut v => v.text("url", j.url, small) }
+    let back = v.style(ui.Style { bg: rgb(0x0f0f12), radius: ROUND, border_w: 1.0, border: rgb(0x34343c), pad: ui.Insets { left: 11.0, top: 4.0, right: 4.0, bottom: 4.0 } })
+    let small = words(mut v, .Small, 0xc4c4cc)
+    v.row("link", ui.Box { h: .Fixed(44.0), gap: 8.0, align: .Center, style: back }) { mut v =>
+        v.col("box", ui.Box { w: .Fill, h: .Fill, justify: .Center }) { mut v =>
+            if j.url.len() <= 56 { v.text("url", j.url, small) } else { v.scroll("all", ui.Box { h: .Fill }) { mut v => v.text("url", j.url, small) } }
         }
-        press(mut v, "copy", if copied { "Copied" } else { "Copy" }, .Plain, .CopyLink(j.id))
+        // Keeps its room, so the link does not move when this says "Copied".
+        v.row("do", ui.Box { w: .Fixed(72.0), justify: .End }) { mut v => press(mut v, "copy", if copied { "Copied" } else { "Copy" }, .Plain, .CopyLink(j.id)) }
     }
 }
 
@@ -27,8 +28,8 @@ pub fn ratio_text(j: Job) -> str { let tenths = j.sent * 10 / std.num.max(j.tota
 fn or_none(text: str) -> str { if text.is_empty() { "–" } else { text.clone() } }
 
 fn facts_list(j: Job, mut v: ui.View<Msg>) {
-    let muted = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: rgb(0xa1a1aa) })
-    let plain = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
+    let muted = words(mut v, .Small, MUTED)
+    let plain = words(mut v, .Small, TEXT)
     let size = if j.total > 0 { size_text(j.total) } else if j.received > 0 { size_text(j.received) } else { "–" }
     let quality = if j.quality.is_empty() { "From the settings" } else if j.quality == "audio" { "Audio only" } else { "${j.quality}p" }
     let list: Vec<(str, str)> = [
@@ -44,7 +45,7 @@ fn facts_list(j: Job, mut v: ui.View<Msg>) {
         list.push(("Leechers", "${leechers(j)} connected  ·  ${j.all_leechers} known"))
     }
     if j.torrent { list.push(("Uploaded", if j.sent > 0 { "${size_text(j.sent)}${if j.total > 0 { "  ·  ${ratio_text(j)}" } else { "" }}" } else { "Nothing" })) }
-    v.col("facts2", ui.Box { gap: 5.0 }) { mut v =>
+    v.col("facts2", ui.Box { gap: 6.0 }) { mut v =>
         for (name, value) in list {
             v.row(name, ui.Box { gap: 8.0 }) { mut v =>
                 v.row("name", ui.Box { w: .Fixed(104.0) }) { mut v => v.text("t", name, muted) }

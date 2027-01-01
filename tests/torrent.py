@@ -393,8 +393,9 @@ def goes_on(how):
         a.done()
         same(a.folder, t)
         again = seed.last("tick")["sent"] - 6_005_000
-        # After a crash, what came since the last save is fetched again.
-        assert again < (400_000 if how == "quit" else before), f"{again} bytes came twice"
+        # After a crash, what came since the last save, at most 15 seconds ago, is fetched again.
+        # The seed tells how much it sent once a second, so up to a second more had already left.
+        assert again < (400_000 if how == "quit" else before + 1_600_000), f"{again} bytes came twice"
 
 
 def taken_name():
@@ -430,7 +431,7 @@ def removed():
     with sharing(t, up=300), App("removed") as a:
         a.open(t.file)
         wait_for(lambda: list(a.folder.glob(".snifang-*/**/big.bin")), "the first part")
-        a.click("Snifang", 980, (925, 228), (669, 417))
+        a.click("Snifang", 980, (925, 194), (620, 412))
         wait_for(lambda: not a.jobs() and not list(a.folder.iterdir()), "everything to be gone")
         wait_for(lambda: not [f for f in (a.data / "torrents").iterdir() if f.name != "network.dat"], "the helper's own files to go")
 
