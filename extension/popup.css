@@ -3,6 +3,7 @@
 :root { --a: #7c3aed; --ink: #fff; }
 .link { color: #f0a92e; margin: 8px 0; }
 .link.on { color: #34d17b; }
+.link a { color: inherit; }
 h2 { font-size: 14px; margin: 22px 0 8px; }
 ol { margin: 0; padding-left: 20px; line-height: 1.9; }
 .sizes { display: flex; gap: 10px; }

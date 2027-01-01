@@ -7,6 +7,8 @@ test "versions compare as numbers" {
     assert !newer("0.5.9", "0.6.0")
     assert !newer("", "0.6.0")
     assert !newer("9.0", "0.6.0")
+    assert !newer("0.6.0.1", "0.6.0")
+    assert !newer("9.0.0.0.1", "0.6.0")
     assert !newer("9.0.0-beta", "0.6.0")
     assert newer("0.6.0", "0.5.0")
 }
@@ -36,6 +38,8 @@ test "an extension from before the app is called old" {
     assert browser_of("100", 110) == .Old
     assert browser_of("100 $VERSION", 110) == .Here
     assert browser_of("100 99.0.0", 110) == .Here
+    assert browser_of("100 $VERSION.1", 110) == .Here
+    assert browser_of("100 0.5.0.1", 110) == .Old
     assert browser_of("100 $VERSION", 1000) == .Before
     assert browser_of("x", 110) == .Never
 }

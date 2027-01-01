@@ -1,5 +1,7 @@
 // Shared by the extension's own pages: the app's color, and whether the app answers.
 
+const APP = "https://github.com/24Quary24/Snifang/releases/latest";
+
 /** Text that can be read on a color like #7c3aed. */
 export function ink(color) {
   const n = parseInt(color.slice(1), 16);
@@ -10,7 +12,11 @@ export async function dress(status) {
   const paint = (s) => {
     document.documentElement.style.setProperty("--a", s.accent);
     document.documentElement.style.setProperty("--ink", ink(s.accent));
-    status.textContent = s.connected ? "✓ Connected to the app" : "The Snifang app was not found. Start it once.";
+    if (s.connected) status.textContent = "✓ Connected to the app";
+    else {
+      const get = Object.assign(document.createElement("a"), { href: APP, target: "_blank", textContent: "Get it here" });
+      status.replaceChildren("The Snifang app for Windows was not found. ", get, ", or start it once.");
+    }
     status.classList.toggle("on", s.connected);
   };
   const start = { accent: "#7c3aed", connected: false };

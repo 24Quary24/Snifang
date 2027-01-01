@@ -31,7 +31,8 @@ pub struct News {
     pub ready: bool = false
 }
 
-/// "v1.2.3" as numbers, or nothing when it is not a plain version.
+/// "v1.2.3" as numbers, or nothing when it is not a plain version. The extension in Mozilla's
+/// catalog has a fourth number, which does not count when comparing.
 pub fn version_of(text: str) -> Option<Vec<u64>> {
     let t = text.trim().clone()
     if t.starts_with("v") { t = t[1..t.len()].clone() }
@@ -41,7 +42,7 @@ pub fn version_of(text: str) -> Option<Vec<u64>> {
         let .Some(x) = n else { return .None }
         out.push(x)
     }
-    if out.len() == 3 { .Some(out) } else { .None }
+    if out.len() == 3 || out.len() == 4 { .Some(out) } else { .None }
 }
 
 /// Whether `a` is a later version than `b`. Anything unreadable is not.
