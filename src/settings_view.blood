@@ -10,7 +10,7 @@ pub enum Flip { Sort, Unpack, DropArchive, Progress, Done, Updates, AutoUpdate, 
 @derive(Copy, Eq)
 pub enum Pick { Connections, AtOnce, Retries, Quality, Proxy, Closing, Removing }
 
-const CONNECTIONS: [u64; 5] = [1, 4, 8, 16, 32]
+const CONNECTIONS: [u64; 6] = [1, 4, 8, 16, 32, 64]
 const AT_ONCE: [u64; 5] = [1, 2, 3, 5, 10]
 const RETRIES: [u64; 4] = [3, 6, 12, 50]
 

@@ -17,7 +17,7 @@
 ## Features
 
 ### Downloading
-- **Up to 32 connections per file.** Each part is written straight to its final place, so there is no slow joining step at the end.
+- **Up to 64 connections per file.** 16 is the default and suits most sites; some refuse more. Each part is written straight to its final place, so there is no slow joining step at the end.
 - **Keeps going.** Pause a download and go on with it days later. It survives dropped connections, busy servers, crashes and power cuts, and resumes where it stopped. If the app itself crashes, it starts again in the tray. If the file changed on the server, it starts again instead of mixing two versions.
 - **Stays out of the way.** Downloading, video joining and unpacking all run at low priority.
 

@@ -36,6 +36,7 @@ SEEN = {}
 AGENTS = {}
 SENT = {}
 BUSY = {}
+PEAK = {}
 
 
 def hit(path):
@@ -193,6 +194,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path.startswith("/changes") and self.server.changed:
             etag = '"v2"'
         body = DATA if etag == '"v1"' else DATA[::-1]
+        if path.startswith("/many"):
+            body = DATA * 4
         headers = {"ETag": etag}
         if path.startswith("/named"):
             headers["Content-Disposition"] = 'attachment; filename="..\\\\..\\\\evil name.bin"'
@@ -215,6 +218,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(part[: len(part) // 2])
             self.wfile.flush()
             self.close_connection = True
+            return
+        if path.startswith("/many"):
+            with LOCK:
+                BUSY[path] = BUSY.get(path, 0) + 1
+                PEAK[path] = max(PEAK.get(path, 0), BUSY[path])
+            try:
+                for i in range(0, len(part), 65536):
+                    self.wfile.write(part[i:i + 65536])
+                    time.sleep(0.08)
+            finally:
+                with LOCK:
+                    BUSY[path] -= 1
             return
         slow = path.startswith(("/slow", "/changes", "/strict"))
         for i in range(0, len(part), 65536):
@@ -711,6 +726,19 @@ def main():
             wait_for((pathlib.Path(env["LOCALAPPDATA"]) / "Snifang" / "menu.lnk").exists, "Start menu shortcut", 5)
             assert not (pathlib.Path(env["LOCALAPPDATA"]) / "Snifang" / "desktop.lnk").exists()
 
+    def many_connections():
+        # Three files with 64 connections each, so all of them need room at once.
+        with app("many", connections=64, at_once=3) as (send, folder, env):
+            names = [f"/many-{i}.bin" for i in range(3)]
+            for name in names:
+                assert send(name)["ok"]
+            whole = hashlib.sha256(DATA * 4).hexdigest()
+            for name in names:
+                wait_for((folder / name[1:]).exists, "download", 50)
+                assert digest(folder / name[1:]) == whole
+            # The server notices closed connections a little late, and some may end before the last ones start.
+            assert all(40 <= PEAK[name] <= 72 for name in names), PEAK
+
     def secrets_on_disk():
         with app("sealed", limit_kb=2000) as (send, folder, env):
             assert send("/sealed.bin", headers=["Cookie: s=topsecret"]) == {"ok": True, "accent": "#7c3aed"}
@@ -761,6 +789,7 @@ def main():
         "sleeps or shuts down once, after the last download": at_the_end,
         "asks before removing, and deletes the file only if told to": removing,
         "first setup adds it to the Start menu": shortcuts,
+        "64 connections for each of three files": many_connections,
         "installs and updates yt-dlp": own_ytdlp,
         "refused video is asked for again": refused_video,
         "speed test measures right": lambda: speed("/gauge"),

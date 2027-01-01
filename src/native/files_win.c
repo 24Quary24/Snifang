@@ -28,11 +28,11 @@ int snifang_mark_downloaded(const wchar_t *stream) {
 }
 
 /* Runs before anything else. Connections mostly wait, so they need more threads than there are
-   processors. Below-normal priority is passed on to yt-dlp, ffmpeg and tar, which keeps the
+   processors: 64 for each of 10 downloads, and some for the rest. Below-normal priority is passed on to yt-dlp, ffmpeg and tar, which keeps the
    computer responsive while they work. */
 int snifang_prepare(void) {
-    _putenv_s("BLOOD_THREADS", "200");
-    SetEnvironmentVariableW(L"BLOOD_THREADS", L"200");
+    _putenv_s("BLOOD_THREADS", "700");
+    SetEnvironmentVariableW(L"BLOOD_THREADS", L"700");
     return SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS) ? 1 : 0;
 }
 

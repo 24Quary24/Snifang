@@ -64,7 +64,7 @@ pub struct Settings {
 
 pub fn Settings.parse(text: str) -> Settings {
     let s = std.json.decode<Settings>(text) ?? Settings {}
-    s.connections = std.num.clamp(s.connections, 1, 32)
+    s.connections = std.num.clamp(s.connections, 1, MOST_CONNECTIONS)
     s.at_once = std.num.clamp(s.at_once, 1, MOST_AT_ONCE)
     s.accent = std.num.min(s.accent, 0xffffff)
     s.retries = std.num.clamp(s.retries, 1, 50)

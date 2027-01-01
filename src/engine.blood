@@ -405,7 +405,7 @@ pub fn download(session: u64, board: std.sync.Mutex<Board>, req: Request) -> str
     // The first reply is already the start of the file, so a link that works once is enough.
     let use_first = count > 0 && saved.done[0] == 0
     if use_first { holder[0] = 1 } else { first.close() }
-    let crew = std.num.clamp(std.num.min(req.connections, left), 1, 32)
+    let crew = std.num.clamp(std.num.min(req.connections, left), 1, MOST_CONNECTIONS)
     let live = std.sync.Mutex.new(Live { saved: move saved, holder: move holder, sure: Vec.filled(count, false), active: crew })
     std.tasks.for_n_unordered(crew, crew, { n =>
         let opened: Option<Reply> = if n == 0 && use_first { .Some(first.clone()) } else { .None }

@@ -13,9 +13,12 @@ pub struct Saved {
     pub done: Vec<u64>
 }
 
-/// Chunk size giving about 64 chunks, from 1 to 16 MiB. Workers pull chunks as they finish,
+/// The most connections one file can have.
+pub const MOST_CONNECTIONS: u64 = 64
+
+/// Chunk size giving about 256 chunks, from 1 to 16 MiB. Workers pull chunks as they finish,
 /// so one slow connection cannot hold up the end of a file.
-pub fn chunk_size(total: u64) -> u64 { std.num.clamp(total / 64, MIB, 16 * MIB) }
+pub fn chunk_size(total: u64) -> u64 { std.num.clamp(total / 256, MIB, 16 * MIB) }
 
 pub fn chunk_count(total: u64, chunk: u64) -> u64 {
     if total == 0 { 0 } else { (total - 1) / chunk + 1 }
