@@ -23,6 +23,7 @@
 
 ### Videos and hidden media
 - **A button on every player**, including YouTube. It lists the qualities, with codec, bitrate and size when the site gives them. Drag it where you like, and each site remembers its place. It hides in fullscreen.
+- **Keeps yt-dlp up to date.** Snifang has its own copy, checks for a new one every six hours and verifies its checksum. Video sites change often, so this matters.
 - **Finds disguised media.** The extension reads the first bytes of what a page loads, so a video playlist named `.txt` or `.png` is still recognised. It also cleans videos that have pictures glued between their pieces.
 
 <p align="center"><img src="assets/player.png" width="400" alt="The button on a video with its list of qualities"></p>
@@ -44,7 +45,7 @@
 You need:
 - 64-bit Windows 11
 - [Firefox](https://www.firefox.com) or a browser based on it, version 140 or newer. Tested with Firefox 161 and [Zen](https://zen-browser.app)
-- for videos, [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [ffmpeg](https://ffmpeg.org) on your `PATH`
+- for videos, [ffmpeg](https://ffmpeg.org) on your `PATH`, and [Node.js](https://nodejs.org) for YouTube. Snifang installs [yt-dlp](https://github.com/yt-dlp/yt-dlp) by itself
 
 **The app**
 1. Get `snifang.exe` and `snifang.xpi` from the [latest release](https://github.com/24Quary24/Snifang/releases/latest), or [build them](#build).
@@ -76,6 +77,7 @@ If you move the app later, start it once from its new place.
 | **Starting and closing** | Start with Windows; ask, go to the tray or quit when the window closes |
 | **Saving files** | Folder, sorting by type, unpacking archives |
 | **Downloading** | Connections, simultaneous downloads, tries, video quality, speed limit |
+| **Videos** | Install or update yt-dlp, automatically or with a button |
 | **Updates** | Hourly check, automatic installation |
 | **Proxy** | Windows' own, none, HTTP or SOCKS5, with a password |
 | **Site logins** | Names and passwords for sites that ask for them |
@@ -90,7 +92,7 @@ The extension has its own settings for the file endings it takes over, the sites
 - **"Update the extension":** the one in your browser is older than the app. Install the `snifang.xpi` that is next to the app.
 - **"Browser not connected":** the browser is closed, or the extension is turned off.
 - **No button on a video:** reload the page. Tabs that were open before the extension was installed don't have it.
-- **A video site stopped working:** update yt-dlp with `yt-dlp -U`. Sites change often.
+- **A video site stopped working:** open **Settings > Videos** and press **Update now**. Sites change often.
 
 ## Limits
 
@@ -105,7 +107,7 @@ Snifang has no tracking and no server of its own.
 - The extension hands links, page addresses, cookies and request headers to the app, because downloads need them. Firefox lists this as "authentication information", "browsing activity" and "website content" when you install it. Nothing goes to the makers of Snifang.
 - The browser talks to the app directly, without opening a network port.
 - Cookies and passwords are encrypted on disk with your Windows account. Cookies are deleted when a download finishes.
-- The update check asks GitHub for the newest version and sends nothing about you beyond a normal web request. You can turn it off. The browser also checks GitHub for new versions of the extension.
+- The update check asks GitHub for the newest version and sends nothing about you beyond a normal web request. You can turn it off, and the same goes for the yt-dlp check. The browser also checks GitHub for new versions of the extension.
 - The speed test downloads test data from Cloudflare, and only when you start it.
 
 ## Build

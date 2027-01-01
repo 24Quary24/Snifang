@@ -42,10 +42,10 @@ pub fn media_args(job: Job, s: Settings) -> Vec<str> {
 }
 
 /// Asks yt-dlp which versions of a video there are. Gives its JSON list, unchecked beyond its shape.
-pub fn read_formats(url: str, headers: [str], s: Settings) -> Option<str> needs { std.sys.Process, std.sys.Clock } {
+pub fn read_formats(url: str, headers: [str], s: Settings, ytdlp: str) -> Option<str> needs { std.sys.Process, std.sys.Clock } {
     let list = Board {}
     let _ = list.add(url, "", headers, true, "")
-    let cmd = std.sys.command("yt-dlp")
+    let cmd = std.sys.command(ytdlp)
     for a in ["--ignore-config", "--config-locations", "-", "--js-runtimes", "node", "--no-playlist", "--quiet", "--no-warnings", "--encoding", "utf-8", "--skip-download", "--print", "%(formats.:.{height,width,vcodec,tbr,filesize,filesize_approx})j", "--", url.clone()] { std.sys.arg(mut cmd, a) }
     let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: false }
     let started = try std.sys.spawn_io(cmd, options)
@@ -157,12 +157,12 @@ pub fn worth_another_try(why: str) -> bool {
 }
 
 /// Downloads a stream or video page, with a few fresh starts if the site refuses.
-pub fn run_media_patiently(board: std.sync.Mutex<Board>, job: Job, s: Settings) -> Result<str, str>
+pub fn run_media_patiently(board: std.sync.Mutex<Board>, job: Job, s: Settings, tools: str) -> Result<str, str>
     needs { Native, std.sys.Process, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let tries = std.num.min(s.retries, 4)
     let n: u64 = 1
     loop {
-        let r = run_media(board, job, s)
+        let r = run_media(board, job, s, ytdlp_in(tools))
         match r {
             .Err(why) if n < tries && worth_another_try(why) => ()
             _ => return r
@@ -177,7 +177,7 @@ pub fn run_media_patiently(board: std.sync.Mutex<Board>, job: Job, s: Settings) 
     }
 }
 
-pub fn run_media(board: std.sync.Mutex<Board>, asked: Job, s: Settings) -> Result<str, str> needs { Native, std.sys.Process, std.sys.Fs } {
+pub fn run_media(board: std.sync.Mutex<Board>, asked: Job, s: Settings, ytdlp: str) -> Result<str, str> needs { Native, std.sys.Process, std.sys.Fs } {
     let job = asked.clone()
     if !job.name.is_empty() && job.name != url_name(job.url) {
         let files: Vec<str> = []
@@ -191,13 +191,13 @@ pub fn run_media(board: std.sync.Mutex<Board>, asked: Job, s: Settings) -> Resul
     }
     let part = media_part(job)
     board.with { mut b => if b.find(job.id) is .Some(i) { b.jobs[i].part = part.clone() } }
-    let cmd = std.sys.command("yt-dlp")
+    let cmd = std.sys.command(ytdlp)
     for a in media_args(job, s) { std.sys.arg(mut cmd, a) }
     let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: false }
     let started = try std.sys.spawn_io(cmd, options)
     let child = match move started {
         .Ok(c) => move c
-        .Err(_) => return .Err("yt-dlp was not found. Install it to download videos and streams.")
+        .Err(_) => return .Err("yt-dlp is not installed yet. Open Settings and press Install under Videos.")
     }
     child.write_all(std.bytes.of_str(media_secrets(job, s))) ?? ()
     child.close_stdin()

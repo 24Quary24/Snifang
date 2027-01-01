@@ -1,0 +1,14 @@
+namespace dm
+
+fn ytdlp_release(url: str, digest: str) -> str {
+    "{\"tag_name\":\"2026.12.12\",\"assets\":[{\"name\":\"yt-dlp.exe\",\"browser_download_url\":\"$url\",\"digest\":\"$digest\"}]}"
+}
+
+test "only yt-dlp's own checked files are accepted" {
+    let hash = "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    assert read_ytdlp(ytdlp_release("${YTDLP_FILES}2026.12.12/yt-dlp.exe", hash), YTDLP_FILES).is_some()
+    assert read_ytdlp(ytdlp_release("https://evil.test/yt-dlp.exe", hash), YTDLP_FILES).is_none()
+    assert read_ytdlp(ytdlp_release("${YTDLP_FILES}2026.12.12/yt-dlp.exe", ""), YTDLP_FILES).is_none()
+    assert read_ytdlp("{}", YTDLP_FILES).is_none()
+    assert newer("2026.12.12", "2026.08.19")
+}

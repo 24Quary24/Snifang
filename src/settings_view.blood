@@ -5,7 +5,7 @@ namespace dm
 pub enum Box1 { Folder, Limit, Host, Port, User, Pass, Site, SiteUser, SitePass, Hex }
 
 @derive(Copy, Eq)
-pub enum Flip { Sort, Unpack, DropArchive, Progress, Done, Updates, AutoUpdate, Autostart }
+pub enum Flip { Sort, Unpack, DropArchive, Progress, Done, Updates, AutoUpdate, Autostart, Ytdlp }
 
 @derive(Copy, Eq)
 pub enum Pick { Connections, AtOnce, Retries, Quality, Proxy, Closing }
@@ -68,6 +68,7 @@ pub fn Form.flip(mut f: Form, which: Flip) {
         .Done => f.s.done = !f.s.done
         .Updates => f.s.updates = !f.s.updates
         .AutoUpdate => f.s.auto_update = !f.s.auto_update
+        .Ytdlp => f.s.ytdlp_auto = !f.s.ytdlp_auto
         .Autostart => f.s.autostart = !f.s.autostart
     }
 }
@@ -170,7 +171,12 @@ fn box(mut v: ui.View<Msg>, key: str, label: str, f: ui.TextField, which: Box1) 
     }
 }
 
-pub fn draw_settings(f: Form, said: str, mut v: ui.View<Msg>) {
+pub fn tool_text(t: Tool) -> str {
+    let name = if t.version.is_empty() { "yt-dlp is not installed" } else { "yt-dlp ${t.version}" }
+    if t.said.is_empty() { name } else { "$name  ·  ${t.said}" }
+}
+
+pub fn draw_settings(f: Form, said: str, tool: Tool, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(24.0) })
     let title = v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) })
@@ -221,6 +227,15 @@ pub fn draw_settings(f: Form, said: str, mut v: ui.View<Msg>) {
                 let q: u64 = match s.quality { .Best => 0, .P1080 => 1, .P720 => 2, .Audio => 3 }
                 choice(mut v, a, "quality", "Video quality", ["Best", "1080p", "720p", "Audio only"], q, .Quality)
                 box(mut v, "limit", "Speed limit in KB per second (0 = none)", f.limit, .Limit)
+            }
+            v.col("videos", ui.Box { gap: 12.0, style: card }) { mut v =>
+                v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    v.text("t", "Videos", part)
+                    v.text("said", tool_text(tool), muted)
+                    v.space()
+                    if !tool.busy { press(mut v, "get", if tool.version.is_empty() { "Install" } else { "Update now" }, .Plain, .GetYtdlp) }
+                }
+                flip(mut v, a, "auto", "Keep yt-dlp up to date. Video sites stop working with an old one", s.ytdlp_auto, .Ytdlp)
             }
             v.col("updates", ui.Box { gap: 12.0, style: card }) { mut v =>
                 v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>

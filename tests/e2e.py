@@ -125,6 +125,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path.startswith("/login"):
             if self.headers.get("Authorization") != "Basic " + base64.b64encode(b"jo:pw").decode():
                 return self.reply(401, {}, b"no")
+        if "/ytdlp/" in path:
+            # A newer version each time the app starts. The last one is damaged.
+            kind = path.split("/")[1]
+            base = f"http://127.0.0.1:{self.server.server_port}/{kind}/ytdlp/"
+            if kind != "tool":
+                return self.reply(404, {}, b"")
+            if not path.endswith("/latest"):
+                return self.reply(200, {}, path.encode())
+            n = min(n, 3)
+            file = f"/{kind}/ytdlp/{n}/yt-dlp.exe"
+            digest = hashlib.sha256(b"other" if n == 3 else file.encode()).hexdigest()
+            return self.reply(200, {}, json.dumps({"tag_name": f"2026.0{n}.01", "assets": [{"name": "yt-dlp.exe", "browser_download_url": f"{base}{n}/yt-dlp.exe", "digest": "sha256:" + digest}]}).encode())
         if path.endswith("/feed"):
             # The new version is offered once, so the updated app does not update again.
             kind = path.split("/")[1]
@@ -431,6 +443,28 @@ def main():
         got = re.fullmatch(r"([\d.]+) Mbps, (\d+) ms", p.stderr.strip())
         assert got and 110 < float(got[1]) < 140 and int(got[2]) < 200, p.stderr
 
+    def own_ytdlp():
+        tools = root / "tool" / "Snifang" / "tools"
+        env = {**os.environ, "LOCALAPPDATA": str(root / "tool"), "USERPROFILE": str(root / "tool"), "SNIFANG_TEST": f"{base}/tool"}
+        (root / "tool" / "Snifang").mkdir(parents=True)
+
+        def start(check, what):
+            window = subprocess.Popen([exe], env=env, startupinfo=HIDDEN)
+            try:
+                wait_for(check, what)
+                time.sleep(1)
+            finally:
+                window.kill()
+                window.wait()
+
+        version = lambda: (tools / "yt-dlp.version").read_text() if (tools / "yt-dlp.version").exists() else ""
+        start(lambda: version() == "2026.01.01", "first install")
+        assert (tools / "yt-dlp.exe").read_bytes() == b"/tool/ytdlp/1/yt-dlp.exe"
+        start(lambda: version() == "2026.02.01", "update")
+        assert (tools / "yt-dlp.exe").read_bytes() == b"/tool/ytdlp/2/yt-dlp.exe"
+        start(lambda: HITS.get("/tool/ytdlp/3/yt-dlp.exe"), "third download")
+        assert version() == "2026.02.01" and (tools / "yt-dlp.exe").read_bytes() == b"/tool/ytdlp/2/yt-dlp.exe", "used a damaged yt-dlp"
+
     def refused_video():
         with app("refused", retries=3) as (send, folder, env):
             assert send("/refused.mp4", media=True)["ok"]
@@ -516,6 +550,7 @@ def main():
         "updates itself and starts again": lambda: updated("good"),
         "damaged update is refused": lambda: updated("damaged"),
         "closes to the tray, starts with Windows": in_tray,
+        "installs and updates yt-dlp": own_ytdlp,
         "refused video is asked for again": refused_video,
         "speed test measures right": lambda: speed("/gauge"),
         "speed test without a server": lambda: speed("/missing"),

@@ -42,6 +42,8 @@ pub struct Settings {
     /// Look for new versions, and install them without asking when nothing is downloading.
     pub updates: bool = true
     pub auto_update: bool = false
+    /// Install yt-dlp and keep it up to date.
+    pub ytdlp_auto: bool = true
     pub closing: Closing = .Ask
     /// Start with Windows, hidden in the tray.
     pub autostart: bool = false

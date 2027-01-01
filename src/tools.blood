@@ -1,0 +1,93 @@
+/// Snifang's own copy of yt-dlp: installed at the first start and kept up to date. Video sites
+/// change often, so an old yt-dlp soon stops working. A copy the user installed is left alone.
+namespace dm
+
+const YTDLP_FEED: str = "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest"
+const YTDLP_FILES: str = "https://github.com/yt-dlp/yt-dlp/releases/download/"
+const YTDLP_CHECK_S: u64 = 21_600
+const YTDLP_RETRY_S: u64 = 600
+
+/// What the window and the background work tell each other.
+pub struct Tool {
+    /// The user asked to install or update.
+    pub go: bool = false
+    pub busy: bool = false
+    /// The installed version, or "" when Snifang has no copy yet.
+    pub version: str = ""
+    pub said: str = ""
+}
+
+pub fn tools_dir() -> str needs { std.sys.Env } { std.path.join(app_dir(), "tools") }
+
+fn has_file(dir: str, name: str) -> bool needs { std.sys.Fs } {
+    for f in std.sys.Fs.list(dir) ?? [] { if f.name == name { return true } }
+    false
+}
+
+/// The yt-dlp to run: our own, or else whatever is on the `PATH`.
+pub fn ytdlp_in(dir: str) -> str needs { std.sys.Fs } {
+    if has_file(dir, "yt-dlp.exe") { std.path.join(dir, "yt-dlp.exe") } else { "yt-dlp" }
+}
+
+fn ytdlp_version(dir: str) -> str needs { std.sys.Fs } {
+    if !has_file(dir, "yt-dlp.exe") { return "" }
+    (std.sys.Fs.read_text(std.path.join(dir, "yt-dlp.version")) ?? "0.0.0").trim().clone()
+}
+
+/// Reads GitHub's answer. Only a file with a checksum from yt-dlp's own releases is accepted.
+pub fn read_ytdlp(text: str, files: str) -> Option<(str, Asset)> {
+    let r = std.json.decode<Release>(text) ?? return .None
+    if version_of(r.tag_name).is_none() { return .None }
+    for a in r.assets {
+        if a.name == "yt-dlp.exe" && a.browser_download_url.starts_with(files) && checksum(a).is_some() { return .Some((r.tag_name.clone(), a.clone())) }
+    }
+    .None
+}
+
+/// Installs the newest version if it is not there yet. Returns what to tell the user, and whether it worked.
+fn refresh_ytdlp(s: Settings, dir: str, feed: str, files: str) -> (str, bool) needs { WinHttp, Native, std.sys.Fs } {
+    let session = open_session(s) catch { e => return ("Could not check: ${e.text()}", false) }
+    defer { let _ = WinHttp.close(session) }
+    let bytes = fetch(session, feed, 4_000_000) catch { e => return ("Could not check: ${e.text()}", false) }
+    let text: Option<str> = try std.text.from_utf8(bytes)
+    let .Some(found) = read_ytdlp(text ?? "", files) else { return ("Could not read the newest version", false) }
+    let have = ytdlp_version(dir)
+    if !have.is_empty() && !newer(found.0, have) { return ("Up to date", true) }
+    std.sys.Fs.make_dir_all(dir) catch { _ => return ("Could not create its folder", false) }
+    let exe = std.path.join(dir, "yt-dlp.exe")
+    if store(session, found.1, "$exe.new") is .Some(why) { return ("Update failed: $why", false) }
+    if have.is_empty() {
+        std.sys.Fs.rename("$exe.new", exe) catch { _ => return ("Could not put it in place", false) }
+    } else {
+        // A running copy can be renamed, so videos that are downloading carry on.
+        let w = exe.replace("/", "\\")
+        if Native.swap(std.sys.utf8_to_utf16_nul(w), std.sys.utf8_to_utf16_nul("$w.new"), std.sys.utf8_to_utf16_nul("$w.old")) != 1 { return ("It is in use. Trying again later", false) }
+    }
+    std.sys.Fs.write_atomic(std.path.join(dir, "yt-dlp.version"), std.bytes.of_str(found.0)) catch { _ => return ("Could not save its version", false) }
+    (if have.is_empty() { "Installed" } else { "Updated" }, true)
+}
+
+/// Looks at the start and every six hours, and when asked, until the app closes.
+pub fn watch_ytdlp(board: std.sync.Mutex<Board>, tool: std.sync.Mutex<Tool>, dir: str, fake: str)
+    needs { WinHttp, Native, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let feed = if fake.is_empty() { YTDLP_FEED.clone() } else { "$fake/ytdlp/latest" }
+    let files = if fake.is_empty() { YTDLP_FILES.clone() } else { "$fake/ytdlp/" }
+    // Tests must never reach the real server.
+    let off = !fake.is_empty() && !fake.starts_with("http://127.0.0.1:")
+    let have = ytdlp_version(dir)
+    tool.with { mut t => t.version = have }
+    let next: u64 = 0
+    while !board.with({ b => b.quit }) {
+        let s = board.with { b => b.settings.clone() }
+        let asked = tool.with { mut t => let a = t.go; t.go = false; a }
+        if !off && (asked || (s.ytdlp_auto && now_s() >= next)) {
+            tool.with { mut t => t.busy = true; t.said = if t.version.is_empty() { "Installing…" } else { "Checking…" } }
+            std.sys.Fs.remove(std.path.join(dir, "yt-dlp.exe.old")) ?? ()
+            let (said, good) = refresh_ytdlp(s, dir, feed, files)
+            next = now_s() + if good { YTDLP_CHECK_S } else { YTDLP_RETRY_S }
+            let version = ytdlp_version(dir)
+            tool.with { mut t => t.busy = false; t.said = said; t.version = version }
+        }
+        std.tasks.sleep(std.time.millis(200)) ?? ()
+    }
+}

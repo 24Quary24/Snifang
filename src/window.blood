@@ -32,6 +32,7 @@ pub enum Msg {
     Picked(Pick, u64)
     AddLogin
     CheckUpdates
+    GetYtdlp
     SpeedPage
     SpeedGo
     SpeedStop
@@ -79,6 +80,7 @@ pub struct Screen {
     pub updating: bool = false
     pub update_problem: str = ""
     pub update_said: str = ""
+    pub tool: Tool = Tool {}
     pub links: Vec<Link> = []
     pub parts: Vec<Parts> = []
     pub loaded: bool = false
@@ -89,12 +91,12 @@ pub struct Screen {
 }
 
 /// Downloads one job, then unpacks it when asked to.
-fn run_job(board: std.sync.Mutex<Board>, job: Job, s: Settings, tar: str) -> Result<str, str>
+fn run_job(board: std.sync.Mutex<Board>, job: Job, s: Settings, tar: str, tools: str) -> Result<str, str>
     needs { WinHttp, Native, std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
     let path = job.path.clone()
     if !job.unpack_only {
         std.sys.Fs.make_dir_all(job.folder) catch { _ => return .Err("could not create the folder ${job.folder}") }
-        let result: Result<str, str> = if job.media { run_media_patiently(board, job, s) } else {
+        let result: Result<str, str> = if job.media { run_media_patiently(board, job, s, tools) } else {
             let session = open_session(s) catch { e => return .Err(e.text()) }
             defer { let _ = WinHttp.close(session) }
             let req = Request {
@@ -122,7 +124,7 @@ fn run_job(board: std.sync.Mutex<Board>, job: Job, s: Settings, tar: str) -> Res
 }
 
 /// Runs queued downloads until the app closes.
-fn work(board: std.sync.Mutex<Board>, tar: str) needs { WinHttp, Native, std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
+fn work(board: std.sync.Mutex<Board>, tar: str, tools: str) needs { WinHttp, Native, std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
     while !board.with({ b => b.quit }) {
         let next = board.with { mut b => b.claim() }
         let .Some(job) = next else {
@@ -130,7 +132,7 @@ fn work(board: std.sync.Mutex<Board>, tar: str) needs { WinHttp, Native, std.sys
             continue
         }
         let s = board.with { b => b.settings.clone() }
-        match run_job(board, job, s, tar) {
+        match run_job(board, job, s, tar, tools) {
             .Ok(path) => board.with { mut b => b.finished(job.id, path) }
             .Err(why) => board.with { mut b => b.failed(job.id, why) }
         }
@@ -234,15 +236,18 @@ pub fn run_window(exe: str, in_tray: bool) -> Option<bool>
     let board = std.sync.Mutex.new(load_board(file))
     let tar = std.path.join(std.sys.Env.var("SystemRoot") ?? "C:/Windows", "System32/tar.exe")
     let news = std.sync.Mutex.new(News {})
+    let tool = std.sync.Mutex.new(Tool {})
+    let tools = tools_dir()
     // Tests must not touch the real browser link or put windows on the screen.
     let fake = std.sys.Env.var("SNIFANG_TEST") ?? ""
     let hidden = !fake.is_empty()
     let was_hidden = false
     let speed = std.sync.Mutex.new(Speed {})
     scope {
+        let keeper = fork { watch_ytdlp(board, tool, tools, fake) }
         let gauge = fork { watch_speed(board, speed, fake) }
         let scout = fork { watch_updates(board, news, exe, fake) }
-        let crew = fork { std.tasks.for_n_unordered(MOST_AT_ONCE, MOST_AT_ONCE, { _w => work(board, tar) }) }
+        let crew = fork { std.tasks.for_n_unordered(MOST_AT_ONCE, MOST_AT_ONCE, { _w => work(board, tar, tools) }) }
         let s = Screen {}
         let tray = Native.tray_start() == 1
         defer Native.tray_stop()
@@ -305,6 +310,7 @@ pub fn run_window(exe: str, in_tray: bool) -> Option<bool>
                             n.ready
                         }
                         if ready { cmds.quit() }
+                        s.tool = tool.with { t => t.clone() }
                         if s.speed_page { s.speed = speed.with { x => x.clone() } }
                         match Native.tray_asked() {
                             1 => { s.in_tray = false; s.raise = true }
@@ -313,6 +319,7 @@ pub fn run_window(exe: str, in_tray: bool) -> Option<bool>
                         }
                         if s.raise && !hidden { s.raise = Native.raise(std.sys.utf8_to_utf16_nul("Snifang")) != 1 }
                     }
+                    .GetYtdlp => tool.with { mut t => t.go = true }
                     .CheckUpdates => news.with { mut n => n.check = true; n.said = "Checking…" }
                     .InstallUpdate => news.with { mut n => n.go = true }
                     .Link(c) => { let _ = s.link.apply_change(c) }
@@ -435,6 +442,7 @@ pub fn run_window(exe: str, in_tray: bool) -> Option<bool>
         speed.with { mut x => x.quit = true }
         let _ = std.tasks.Task.join(move crew)
         let _ = std.tasks.Task.join(move scout)
+        let _ = std.tasks.Task.join(move keeper)
         let _ = std.tasks.Task.join(move gauge)
     }
     board.with { mut b => b.dirty = true }
@@ -442,5 +450,6 @@ pub fn run_window(exe: str, in_tray: bool) -> Option<bool>
     empty_trash(board)
     let _ = std.sync.Mutex.into_inner(move board)
     let _ = std.sync.Mutex.into_inner(move speed)
+    let _ = std.sync.Mutex.into_inner(move tool)
     if std.sync.Mutex.into_inner(move news).ready { .Some(was_hidden) } else { .None }
 }
