@@ -14,7 +14,6 @@ const recent = new Map(); // address -> time, so one click is not taken twice
 const declined = new Map(); // address -> time, so the browser is then left alone
 const HELLO_MS = 120000;
 const { version } = browser.runtime.getManifest();
-let checkedFor = "";
 const settings = { takeover: true, endings: DEFAULT_ENDINGS, skip: [] };
 
 browser.storage.local.get(settings).then((s) => Object.assign(settings, s));
@@ -28,11 +27,6 @@ function heard(reply) {
     now.accent = reply.accent;
     browser.browserAction.setBadgeBackgroundColor({ color: now.accent });
     browser.browserAction.setBadgeTextColor({ color: ink(now.accent) });
-  }
-  // The app knows a newer version than this one, so look for the matching extension right away.
-  if (reply && reply.version && reply.version !== version && reply.version !== checkedFor) {
-    checkedFor = reply.version;
-    browser.runtime.requestUpdateCheck?.().catch(() => {});
   }
   browser.storage.local.set(now);
   return connected;
@@ -181,7 +175,7 @@ browser.downloads.onCreated.addListener(async (d) => {
   if (!settings.takeover || d.incognito || d.byExtensionId || !/^https?:/i.test(d.url) || skipped(d.url, d.referrer || d.url)) return;
   if (Date.now() - (declined.get(d.url) || 0) < 60000) return;
   const headers = await headersFor(d.url, d.referrer, d.cookieStoreId);
-  // Zen keeps downloading meanwhile. Pausing would make it ask again, which breaks links that work once.
+  // The browser keeps downloading meanwhile. Pausing would make it ask again, which breaks links that work once.
   try {
     await send({ url: d.url, headers });
   } catch {

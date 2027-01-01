@@ -1,6 +1,6 @@
-"""Runs the extension in a real, hidden Zen with a throwaway profile, against a local site.
+"""Runs the extension in a real, hidden Zen or Firefox with a throwaway profile, against a local site.
 
-Usage: python -I tests/zen.py build/snifang.exe [dist/snifang.xpi] [--youtube]
+Usage: python -I tests/zen.py build/snifang.exe [dist/snifang.xpi] [--youtube] [--firefox]
 Needs ffmpeg and yt-dlp. Adds the app's own browser entry to the registry for the test if it is missing.
 """
 import base64
@@ -153,7 +153,7 @@ def main():
     exe = pathlib.Path(sys.argv[1]).resolve()
     # The packed extension is installed for good, the folder only until Zen closes.
     addon = pathlib.Path(sys.argv[2]).resolve() if len(sys.argv) > 2 and sys.argv[2].endswith(".xpi") else pathlib.Path(__file__).resolve().parent.parent / "extension"
-    zen_exe = r"C:\Program Files\Zen Browser\zen.exe"
+    zen_exe = r"C:\Program Files\Mozilla Firefox\firefox.exe" if "--firefox" in sys.argv else r"C:\Program Files\Zen Browser\zen.exe"
     root = pathlib.Path(tempfile.mkdtemp(prefix="snif-zen-"))
     home, profile, media, saved = (root / n for n in ("home", "profile", "media", "browser"))
     for d in (home / "Snifang", profile, media, saved):

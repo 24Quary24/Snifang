@@ -1,6 +1,12 @@
 <p align="center"><img src="assets/icon.png" width="128" alt="Snifang icon"></p>
 <h1 align="center">Snifang</h1>
-<p align="center">A fast, modern download manager for Windows that also finds the video and audio pages try to hide.<br>Written in <a href="https://github.com/anomalyco/blood">Blood</a>, with an extension for <a href="https://zen-browser.app">Zen</a>.</p>
+<p align="center">A fast, modern download manager for Windows that also finds the video and audio pages try to hide.<br>Written in <a href="https://github.com/anomalyco/blood">Blood</a>, with an extension for Firefox browsers.</p>
+
+<p align="center">
+  <a href="https://www.firefox.com"><img src="https://img.shields.io/badge/Firefox-FF7139?style=flat-square&logo=firefoxbrowser&logoColor=white" alt="Works with Firefox"></a>
+  <a href="#install"><img src="https://img.shields.io/badge/Windows_11-64--bit-0078D4?style=flat-square" alt="64-bit Windows 11"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-7C3AED?style=flat-square" alt="MIT license"></a>
+</p>
 
 <p align="center"><img src="assets/downloads.png" width="760" alt="The Snifang window with four downloads"></p>
 
@@ -22,7 +28,7 @@
 <p align="center"><img src="assets/player.png" width="400" alt="The button on a video with its list of qualities"></p>
 
 ### With your browser
-- **Takes over downloads from Zen**, using the same cookies and headers, so file hosts you are signed in to work. It first checks that it can get the file. If it can't, Zen carries on with the download.
+- **Takes over downloads from Firefox** and browsers based on it, such as Zen, using the same cookies and headers, so file hosts you are signed in to work. It first checks that it can get the file. If it can't, the browser carries on with the download.
 - **Connects by itself.** The app shows a green **Browser connected** when the extension is there.
 
 ### The app
@@ -36,7 +42,8 @@
 ## Install
 
 You need:
-- 64-bit Windows 11 and [Zen](https://zen-browser.app)
+- 64-bit Windows 11
+- [Firefox](https://www.firefox.com) or a browser based on it, version 140 or newer. Tested with Firefox 161 and [Zen](https://zen-browser.app)
 - for videos, [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [ffmpeg](https://ffmpeg.org) on your `PATH`
 
 **The app**
@@ -45,9 +52,13 @@ You need:
 
 **The extension**
 
-It is not signed by Mozilla yet, so Zen has to be told to accept it.
-1. Open `about:config` and set `xpinstall.signatures.required` to `false`. This lets Zen install *any* unsigned extension, so only add ones you trust.
+It is not signed by Mozilla yet, and that decides how you can install it.
+
+*Zen, Firefox Developer Edition, Nightly and ESR:*
+1. Open `about:config` and set `xpinstall.signatures.required` to `false`. This lets the browser install *any* unsigned extension, so only add ones you trust.
 2. Open `about:addons`, click the gear, choose **Install Add-on From File** and pick `snifang.xpi`.
+
+*Normal Firefox* accepts only signed extensions. Until Snifang is signed, you can load it for one session: open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on** and pick `snifang.xpi`. It is gone when Firefox closes.
 
 If you move the app later, start it once from its new place.
 
@@ -55,7 +66,7 @@ If you move the app later, start it once from its new place.
 
 | To download | Do this |
 |---|---|
-| A file | Click it in Zen as usual |
+| A file | Click it in your browser as usual |
 | A video | Click the button on the player and pick a quality |
 | Anything else that plays | Click the Snifang icon in the toolbar to see what was found |
 | A link, player or page | Right-click it and send it to Snifang |
@@ -80,8 +91,8 @@ The extension has its own settings for the file endings it takes over, the sites
 ## Problems
 
 - **`VCRUNTIME140.dll` is missing:** install Microsoft's [Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe).
-- **"Update the extension":** the one in Zen is older than the app. Install the `snifang.xpi` that is next to the app.
-- **"Browser not connected":** Zen is closed, or the extension is turned off.
+- **"Update the extension":** the one in your browser is older than the app. Install the `snifang.xpi` that is next to the app.
+- **"Browser not connected":** the browser is closed, or the extension is turned off.
 - **No button on a video:** reload the page. Tabs that were open before the extension was installed don't have it.
 - **A video site stopped working:** update yt-dlp with `yt-dlp -U`. Sites change often.
 
@@ -89,15 +100,16 @@ The extension has its own settings for the file endings it takes over, the sites
 
 - DRM-protected video, such as Netflix or Spotify, can't be downloaded.
 - Hosts that allow one connection or limit speed are downloaded within those limits.
-- Links that work only once stay with Zen, because Zen has already used them.
+- Links that work only once stay with the browser, because it has already used them.
 - Only download what you are allowed to.
 
 ## Privacy
 
 Snifang has no tracking and no server of its own.
-- Zen talks to the app directly, without opening a network port.
+- The extension hands links, page addresses, cookies and request headers to the app, because downloads need them. Firefox lists this as "authentication information", "browsing activity" and "website content" when you install it. Nothing goes to the makers of Snifang.
+- The browser talks to the app directly, without opening a network port.
 - Cookies and passwords are encrypted on disk with your Windows account. Cookies are deleted when a download finishes.
-- The update check asks GitHub for the newest version and sends nothing about you beyond a normal web request. You can turn it off. Zen also checks GitHub for new versions of the extension.
+- The update check asks GitHub for the newest version and sends nothing about you beyond a normal web request. You can turn it off. The browser also checks GitHub for new versions of the extension.
 - The speed test downloads test data from Cloudflare, and only when you start it.
 
 ## Build
@@ -120,12 +132,12 @@ python -I tests/e2e.py build/snifang.exe
 python -I tests/zen.py build/snifang.exe dist/snifang.xpi
 ```
 
-The last one runs a hidden copy of Zen with a temporary profile. Add `--youtube` to try a real YouTube video instead.
+The last one runs a hidden copy of Zen with a temporary profile. Add `--firefox` and pass `extension` instead of the `.xpi` to use Firefox, or add `--youtube` to try a real YouTube video.
 
 **Releasing a version**
 
 1. Put the new number in `src/update.blood`, `package.blood` and `extension/manifest.json`.
-2. Build and pack.
+2. Build and pack. If Mozilla signed the extension, pack again with that file: `python scripts/pack.py build/snifang.exe signed.xpi`.
 3. Create a GitHub release tagged `v` plus the number, such as `v0.6.0`, and attach all three files from `dist`. Apps and extensions find it by themselves.
 
 **Where things are**
@@ -134,9 +146,13 @@ The last one runs a hidden copy of Zen with a temporary profile. Add `--youtube`
 |---|---|
 | `src` | The app, in Blood |
 | `src/native` | Small C parts for Windows features Blood does not cover |
-| `extension` | The Zen extension |
+| `extension` | The Firefox extension |
 | `scripts` | Packing and drawing the icon |
 | `tests` | Tests that run the real app and browser |
+
+## License
+
+[MIT](LICENSE). You can use, change and share Snifang freely, as long as the license text stays with it.
 
 ## Made by
 

@@ -214,7 +214,7 @@ pub fn take_inbox(board: std.sync.Mutex<Board>) -> u64 needs { Native, std.sys.F
     added
 }
 
-/// Tells Firefox browsers, Zen included, where this program is. Only touches the current user.
+/// Tells Firefox and browsers based on it where this program is. Only touches the current user.
 pub fn connect_browsers(exe: str) -> bool needs { Native, std.sys.Fs, std.sys.Env } {
     let file = std.path.join(app_dir(), "$HOST_NAME.json")
     let program = std.json.encode(exe.replace("/", "\\"))

@@ -17,7 +17,7 @@ fn line(mut v: ui.View<Msg>, key: str, icon: str, accent: u32, head: str, body: 
 
 pub fn draw_welcome(s: Screen, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
-    let back = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(40.0) })
+    let back = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.xy(40.0, 24.0) })
     let title = v.style(ui.Style { font: ui.Font.sized(26.0, ui.FACE_SEMIBOLD) })
     let muted = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_REGULAR), color: rgb(0xa1a1aa) })
     let strong = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD) })
@@ -56,7 +56,7 @@ pub fn draw_welcome(s: Screen, mut v: ui.View<Msg>) {
                     line(mut v, "three", "checkmark.circle", a, "3. Done", "The line above turns green by itself. There is nothing to connect.")
                     v.row("file", ui.Box {}) { mut v => press(mut v, "show", "Show the extension file", .Plain, .ShowAddon) }
                 }
-                v.text("why", "Step 1 lets Zen install any unsigned extension, so only add ones you trust.", muted)
+                v.text("why", "Step 1 allows any unsigned extension, so only add ones you trust. It works in Zen and Firefox Developer Edition, but normal Firefox ignores it.", muted)
             } else {
                 v.col("how", ui.Box { gap: 20.0, style: card }) { mut v =>
                     line(mut v, "files", "arrow.down", a, "Download as usual", "Click any download in your browser and Snifang takes it over.")
