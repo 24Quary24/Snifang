@@ -699,7 +699,8 @@ def main():
                 wait_for((folder / "slow-crash.bin").exists, "end of the download")
                 assert digest(folder / "slow-crash.bin") == good
                 assert wait_for(lambda: saved_list(env)["slow-crash.bin"]["ended"] and saved_list(env)["slow-crash.bin"]["spent_ms"], "time taken") < 60_000
-                assert SENT["/slow-crash.bin"] < len(DATA) * 1.5, f"{SENT['/slow-crash.bin']} bytes sent for {len(DATA)}"
+                # Linux keeps several megabytes under way for each connection, which a crash loses.
+                assert SENT["/slow-crash.bin"] < len(DATA) * (1.5 if WIN else 1.8), f"{SENT['/slow-crash.bin']} bytes sent for {len(DATA)}"
                 assert " code " in (pathlib.Path(env["LOCALAPPDATA"]) / OWN / "crashes.txt").read_text()
                 # Ended by Task Manager, it stays closed.
                 end(again[0])
@@ -736,6 +737,8 @@ def main():
         for name in ("snifang-quiet" + EXE, "explorer" + EXE):
             shutil.copy2(exe, place / name)
         env = {**home_env(place), "SNIFANG_TEST": "1", "PATH": f"{place}{os.pathsep}{os.environ['PATH']}"}
+        (place / OWN).mkdir(exist_ok=True)
+        (place / OWN / "settings.json").write_text('{"welcomed":true}')
         raw = json.dumps({"url": base + "/quiet.bin", "headers": [], "media": False, "name": ""}).encode()
         p = subprocess.run([str(place / ("snifang-quiet" + EXE)), "host.json", "snifang@snifang.app"], input=struct.pack("<I", len(raw)) + raw, capture_output=True, env=env, timeout=30)
         assert json.loads(p.stdout[4:])["ok"]

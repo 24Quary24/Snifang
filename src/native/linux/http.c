@@ -8,7 +8,7 @@
 #include <strings.h>
 #include <time.h>
 
-enum { ENOUGH = 1 << 20, MOST_IDLE = 64, MOST_HEADERS = 128, SILENCE_MS = 30000 };
+enum { ENOUGH = 1 << 18, MOST_IDLE = 64, MOST_HEADERS = 128, SILENCE_MS = 30000 };
 enum { IS_SESSION = 0x5e55, IS_PLACE, IS_REQUEST };
 
 /* Loaded at run time, as distributions build libcurl with different version marks. */

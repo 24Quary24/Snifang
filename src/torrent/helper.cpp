@@ -47,8 +47,10 @@ namespace {
 
 #ifdef _WIN32
 constexpr char SLASH = '\\';
+constexpr char SLASHES[] = "\\/";
 #else
-constexpr char SLASH = '/';
+constexpr char SLASH = '/'; // a backslash may be part of a name
+constexpr char SLASHES[] = "/";
 #endif
 constexpr int CELLS = 48;
 constexpr size_t MOST_PEOPLE = 24;
@@ -94,7 +96,7 @@ void save(int id, Torrent& t, bool stopping) {
 }
 
 /// The first part of a path in the torrent: its folder, or its only file.
-std::string top_of(std::string const& path) { return path.substr(0, path.find_first_of("\\/")); }
+std::string top_of(std::string const& path) { return path.substr(0, path.find_first_of(SLASHES)); }
 
 /// The name of its folder or only file, and the largest file that is wanted.
 std::pair<std::string, std::string> describe(Torrent& t) {
@@ -135,7 +137,7 @@ void list_files(int id, Torrent& t, bool asked) {
     for (auto i : fs.file_range()) {
         if (fs.pad_file_at(i)) continue;
         auto path = names.file_path(i);
-        std::replace(path.begin(), path.end(), '\\', '/');
+        std::replace(path.begin(), path.end(), SLASH, '/');
         size_t const at = size_t(int(i));
         Json f;
         f.num("no", int(i)).str("path", path).num("size", fs.file_size(i)).flag("wanted", at >= wanted.size() || wanted[at] != lt::dont_download);

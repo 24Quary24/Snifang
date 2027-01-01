@@ -82,12 +82,14 @@ fn nav(mut v: ui.View<Msg>, accent: u32, key: str, label: str, icon: str, count:
         v.describe_label(label)
         v.row("look", ui.Box { h: .Fill, gap: 11.0, align: .Center, style: inside }) { mut v =>
             v.decorative()
-            if picked { v.rect("edge", ui.Box { w: .Fixed(3.0), h: .Fixed(18.0), style: edge }) }
-            symbol(mut v, icon, 15.0, if picked { mix(accent, 255, 45) } else { 0xa0a0a8 })
+            // All icons take the same room, so the words line up.
+            v.row("icon", ui.Box { w: .Fixed(18.0), align: .Center, justify: .Center }) { mut v => symbol(mut v, icon, 15.0, if picked { mix(accent, 255, 45) } else { 0xa0a0a8 }) }
             v.text("label", label, words)
             v.space()
             if count > 0 { v.text("count", "$count", muted) }
         }
+        // Lies on top, so that nothing moves when this is picked.
+        if picked { v.row("mark", ui.Box { h: .Fill, align: .Center }) { mut v => v.decorative(); v.rect("edge", ui.Box { w: .Fixed(3.0), h: .Fixed(18.0), style: edge }) } }
     }
 }
 

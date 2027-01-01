@@ -2,6 +2,7 @@
 
 Needs Xvfb, openbox, xdotool, wmctrl and xprop.
 """
+import itertools
 import os
 import pathlib
 import re
@@ -13,16 +14,21 @@ QUIET = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
 started = []
 
 
+numbers = itertools.count(100 + os.getpid() % 400 * 50)
+
+
 def screen():
     """Starts a screen with a window manager. Returns its name for DISPLAY."""
-    read, write = os.pipe()
-    started.append(subprocess.Popen(["Xvfb", "-displayfd", str(write), "-screen", "0", "1400x900x24", "-nolisten", "tcp"], pass_fds=[write], **QUIET))
-    os.close(write)
-    with os.fdopen(read) as f:
-        name = ":" + f.readline().strip()
-    started.append(subprocess.Popen(["openbox"], env={**os.environ, "DISPLAY": name}, **QUIET))
+    # Xvfb's own choice would be one that WSL already uses.
+    number = next(n for n in numbers if not os.path.exists(f"/tmp/.X11-unix/X{n}"))
+    started.append(subprocess.Popen(["Xvfb", f":{number}", "-screen", "0", "1400x900x24", "-nolisten", "tcp"], **QUIET))
+    for _ in range(100):
+        if os.path.exists(f"/tmp/.X11-unix/X{number}"):
+            break
+        time.sleep(0.05)
+    started.append(subprocess.Popen(["openbox"], env={**os.environ, "DISPLAY": f":{number}"}, **QUIET))
     time.sleep(0.3)
-    return name
+    return f":{number}"
 
 
 def stop():
@@ -80,6 +86,18 @@ def running(program):
     for p in pathlib.Path("/proc").iterdir():
         try:
             if p.name.isdigit() and os.readlink(p / "exe") == str(program) and b"--watch" not in (p / "cmdline").read_bytes():
+                found.append(int(p.name))
+        except OSError:
+            pass
+    return found
+
+
+def children(pid, name):
+    found = []
+    for p in pathlib.Path("/proc").iterdir():
+        try:
+            # "1234 (name) S 1 ...", with the parent as the second word after the name.
+            if p.name.isdigit() and int((p / "stat").read_text().rpartition(")")[2].split()[1]) == pid and os.readlink(p / "exe").endswith("/" + name):
                 found.append(int(p.name))
         except OSError:
             pass

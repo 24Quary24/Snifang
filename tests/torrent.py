@@ -21,7 +21,12 @@ import threading
 import time
 import urllib.parse
 
-HIDDEN = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=subprocess.SW_HIDE)
+WIN = os.name == "nt"
+if not WIN:
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import linux_desktop
+HIDDEN = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=subprocess.SW_HIDE) if WIN else None
+OWN = "Snifang" if WIN else "snifang"
 PIECE = 65536
 ROOT = pathlib.Path(tempfile.mkdtemp(prefix="snifang-torrents-"))
 HELPER = ROOT / "helper.exe"
@@ -169,6 +174,9 @@ def same(folder, torrent, only=None):
             assert not f.exists(), f"{path} was not wanted"
             continue
         assert f.read_bytes() == data, f"{path or torrent.name} differs"
+        if not WIN:
+            assert not f.stat().st_mode & 0o111, "a download can be run"
+            continue
         assert b"ZoneId=3" in pathlib.Path(str(f) + ":Zone.Identifier").read_bytes(), "not marked as from the internet"
 
 
@@ -177,12 +185,12 @@ class App:
 
     def __init__(self, name, **settings):
         self.home = ROOT / name
-        self.data = self.home / "Snifang"
+        self.data = self.home / OWN
         self.data.mkdir(parents=True, exist_ok=True)
         self.folder = self.home / "Downloads" / "Snifang"
-        self.env = {**os.environ, "LOCALAPPDATA": str(self.home), "USERPROFILE": str(self.home), "SNIFANG_TEST": "1"}
+        self.env = {**(os.environ if WIN else linux_desktop.environment(self.home)), "LOCALAPPDATA": str(self.home), "USERPROFILE": str(self.home), "SNIFANG_TEST": "1"}
         if not (self.data / "settings.json").exists():
-            (self.data / "settings.json").write_text(json.dumps({"welcomed": True, "torrent_ok": True, "torrent_ask": False, "ytdlp_auto": False, "updates": False, **settings}))
+            (self.data / "settings.json").write_text(json.dumps({"welcomed": True, "torrent_ok": True, "torrent_ask": False, "ytdlp_auto": False, "updates": False, **({} if WIN else {"closing": "Quit"}), **settings}))
         self.start()
 
     def start(self, *args):
@@ -210,11 +218,15 @@ class App:
         return wait_for(lambda: len([j for j in self.jobs() if j["state"] == "Done"]) == n and self.jobs(), "the download to finish")
 
     def helpers(self):
+        if not WIN:
+            return linux_desktop.children(self.p.pid, "snifang-torrent")
         out = subprocess.run(["wmic", "process", "where", f"ParentProcessId={self.p.pid}", "get", "ProcessId,Name"], capture_output=True, text=True).stdout if shutil.which("wmic") else \
             subprocess.run(["powershell", "-NoProfile", "-Command", f"Get-CimInstance Win32_Process -Filter 'ParentProcessId={self.p.pid}' | % {{ \"$($_.Name) $($_.ProcessId)\" }}"], capture_output=True, text=True).stdout
         return [int(w) for line in out.splitlines() if "snifang-torrent" in line for w in line.split() if w.isdigit()]
 
     def window(self, title):
+        if not WIN:
+            return next((w for t, w, _ in linux_desktop.windows_of(self.p.pid) if t.startswith(title)), None)
         user = ctypes.windll.user32
         found = []
 
@@ -231,8 +243,16 @@ class App:
 
     def click(self, title, wide, *places):
         """Clicks in a window that is off the screen, in sizes of a window that is `wide` points wide."""
+        w = wait_for(lambda: self.window(title), f"the window {title}")
+        if not WIN:
+            time.sleep(1)
+            for x, y in places:
+                # The desktop's title bar takes the place of ours, which is 36 high.
+                linux_desktop.click(self.p.pid, w, x, y - 36)
+                time.sleep(0.5)
+            return
         user = ctypes.windll.user32
-        w = ctypes.c_void_p(wait_for(lambda: self.window(title), f"the window {title}"))
+        w = ctypes.c_void_p(w)
         user.SetWindowPos(w, None, -6000, 0, 0, 0, 0x1 | 0x4 | 0x10)
         user.ShowWindow(w, 4)
         time.sleep(1)
@@ -246,7 +266,11 @@ class App:
             time.sleep(0.5)
 
     def quit(self):
-        """Quits as the tray menu does."""
+        """Quits as the tray menu does, or on Linux as the window's own button."""
+        if not WIN:
+            linux_desktop.close(self.p.pid, wait_for(lambda: self.window("Snifang"), "the window"))
+            self.p.wait(25)
+            return
         ctypes.windll.user32.PostMessageW(ctypes.c_void_p(wait_for(lambda: self.tray(), "tray icon")), 0x8003, 0, 0)
         self.p.wait(25)
 
@@ -269,7 +293,8 @@ class App:
             self.p.wait()
 
 
-ctypes.windll.user32.FindWindowExW.restype = ctypes.c_void_p
+if WIN:
+    ctypes.windll.user32.FindWindowExW.restype = ctypes.c_void_p
 
 
 def album(seed, size=900_000):
@@ -437,6 +462,8 @@ def no_adapter():
 
 
 def sockets(pid):
+    if not WIN:
+        return [line for line in subprocess.run(["ss", "-tunaHp"], capture_output=True, text=True).stdout.splitlines() if f"pid={pid}," in line]
     lines = subprocess.run(["netstat", "-ano"], capture_output=True, text=True, creationflags=0x08000000).stdout.splitlines()
     found = [line.split() for line in lines if line.split()[-1:] == [str(pid)] and "TIME_WAIT" not in line]
     # It wakes itself up through a connection from itself to itself, which never leaves the computer.
@@ -496,7 +523,7 @@ def hostile():
         path = pathlib.Path(a.done()[0]["path"])
         assert path.parent == a.folder, path
         assert sum(f.stat().st_size for f in path.rglob("*") if f.is_file()) == 100_000
-        assert {p.name for p in a.home.iterdir()} <= {"Snifang", "Downloads", "appdata"}
+        assert {p.name for p in a.home.iterdir()} <= {OWN, "Downloads", "appdata", ".config", ".cache"}
     h.close()
 
 
@@ -563,7 +590,7 @@ TESTS = {
 def main():
     tests = {k: v for k, v in TESTS.items() if all(word in k for word in sys.argv[2:])}
     program = pathlib.Path(EXE).read_bytes()
-    helper = pathlib.Path(__file__).resolve().parent.parent / "build" / "torrent" / "snifang-torrent.exe"
+    helper = pathlib.Path(__file__).resolve().parent.parent / "build" / "torrent" / ("snifang-torrent.exe" if WIN else "snifang-torrent")
     if helper.read_bytes() not in program:
         sys.exit(f"{EXE} does not carry {helper}. Delete .blood and build it again")
     shutil.copy(helper, HELPER)
@@ -576,6 +603,8 @@ def main():
             except Exception as e:  # report every failing test, not just the first
                 bad += 1
                 print(f"FAIL {name}: {type(e).__name__}: {e}", flush=True)
+    if not WIN:
+        linux_desktop.stop()
     print(f"{len(tests) - bad}/{len(tests)} passed" + (f"; files in {ROOT}" if bad else ""))
     if not bad:
         shutil.rmtree(ROOT, ignore_errors=True)

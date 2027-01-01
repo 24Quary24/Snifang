@@ -20,7 +20,7 @@ test "only checked files from the project itself are accepted" {
 
 test "the best file comes first, and short versions count" {
     let text = tool_release("9.1", ["ffmpeg-9.1-full_build.7z", "ffmpeg-9.1-essentials_build.zip", "ffmpeg-9.1-essentials_build.7z"], TOOL_FILES, HASH_TEXT)
-    let found = read_tool(text, TOOL_FILES, kits()[2].gets)
+    let found = read_tool(text, TOOL_FILES, ["-essentials_build.7z", "-essentials_build.zip"])
     assert found.is_some()
     if found is .Some((tag, list)) { assert tag == "9.1" && list.len() == 2 && list[0].name.ends_with(".7z") && list[1].name.ends_with("essentials_build.zip") }
     assert newer(full_version("9.1"), full_version("9.0.1")) && !newer(full_version("9.1"), full_version("9.1")) && newer("v2.10.0", "v2.9.10")

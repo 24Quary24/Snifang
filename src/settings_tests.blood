@@ -62,7 +62,7 @@ test "only so many downloads run, and removed ones leave nothing" {
 }
 
 test "the settings form checks its input" {
-    let f = Form.of(Settings { folder: "C:/d" })
+    let f = Form.of(Settings { folder: if WINDOWS { "C:/d" } else { "/d" } })
     assert f.finish().is_ok()
     f.pick(.Proxy, 3)
     assert f.finish().is_err()

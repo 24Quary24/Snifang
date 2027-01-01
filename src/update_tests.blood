@@ -14,7 +14,7 @@ test "versions compare as numbers" {
 }
 
 fn release(tag: str, url: str, digest: str) -> str {
-    "{\"tag_name\":\"$tag\",\"draft\":false,\"assets\":[{\"name\":\"snifang.exe\",\"size\":3,\"browser_download_url\":\"$url\",\"digest\":$digest}]}"
+    "{\"tag_name\":\"$tag\",\"draft\":false,\"assets\":[{\"name\":\"$APP_FILE\",\"size\":3,\"browser_download_url\":\"$url\",\"digest\":$digest}]}"
 }
 
 test "only checked files from the project's own releases are accepted" {

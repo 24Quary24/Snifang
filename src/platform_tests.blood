@@ -1,0 +1,15 @@
+namespace dm
+
+test "paths are written as the system wants them" {
+    assert os_path("a/b") == (if WINDOWS { "a\\b" } else { "a/b" })
+    assert plain_path("a\\b") == (if WINDOWS { "a/b" } else { "a\\b" })
+    assert is_full_path("/d") != WINDOWS && is_full_path("C:/d") == WINDOWS && !is_full_path("d")
+    assert program("x") == (if WINDOWS { "x.exe" } else { "x" })
+}
+
+test "every program comes from a release with a checksum on both systems" {
+    for list in [kits(), linux_kits()] {
+        assert list.len() == 3 && list[0].name == "yt-dlp" && list[2].name == "ffmpeg"
+        for k in list { assert !k.gets.is_empty() && !k.exes.is_empty() }
+    }
+}
