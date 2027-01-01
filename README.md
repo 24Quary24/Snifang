@@ -1,11 +1,12 @@
 <p align="center"><img src="assets/icon.png" width="128" alt="Snifang icon"></p>
 <h1 align="center">Snifang</h1>
-<p align="center">A fast, modern download manager for Windows.<br>It catches your browser's downloads, finds the videos pages try to hide, and handles torrents.<br>Written in <a href="https://github.com/anomalyco/blood">Blood</a>, with extensions for Firefox and Chromium browsers.</p>
+<p align="center">A fast, modern download manager for Windows, with an early beta for Linux.<br>It catches your browser's downloads, finds the videos pages try to hide, and handles torrents.<br>Written in <a href="https://github.com/anomalyco/blood">Blood</a>, with extensions for Firefox and Chromium browsers.</p>
 
 <p align="center">
   <a href="https://www.firefox.com"><img src="https://img.shields.io/badge/Firefox-FF7139?style=flat-square&logo=firefoxbrowser&logoColor=white" alt="Works with Firefox"></a>
   <a href="#install"><img src="https://img.shields.io/badge/Chrome,_Edge_%26_Brave-4285F4?style=flat-square&logo=googlechrome&logoColor=white" alt="Works with Chrome, Edge and Brave"></a>
   <a href="#install"><img src="https://img.shields.io/badge/Windows_10_%26_11-64--bit-0078D4?style=flat-square" alt="64-bit Windows 10 and 11"></a>
+  <a href="#linux-early-beta"><img src="https://img.shields.io/badge/Linux-early_beta-F59E0B?style=flat-square&logo=linux&logoColor=white" alt="Early beta for Linux"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-7C3AED?style=flat-square" alt="MIT license"></a>
 </p>
 
@@ -20,7 +21,7 @@
 
 **[Features](#features) · [Install](#install) · [Use](#use) · [Settings](#settings) · [Problems](#problems) · [Limits](#limits) · [Privacy](#privacy) · [Build](#build)**
 
-> **Early version.** It passes its tests, but it is new and Blood itself is still pre-alpha. Expect rough edges. A Linux version is being tested and is not released yet.
+> **Early version.** It passes its tests, but it is new and Blood itself is still pre-alpha. Expect rough edges, and more of them on [Linux](#linux-early-beta), where it is an early beta.
 
 ## Features
 
@@ -79,14 +80,14 @@ Snifang uses the same cookies and headers as the browser, so file hosts you are 
 ## Install
 
 You need:
-- 64-bit Windows 10 (version 1803, build 17134 or later) or Windows 11. Older 64-bit processors are fine
+- 64-bit Windows 10 (version 1803, build 17134 or later) or Windows 11, or [Linux](#linux-early-beta). Older 64-bit processors are fine
 - one of these browsers:
   - [Firefox](https://www.firefox.com) 140 or newer, or one based on it. Tested with Firefox 161 and [Zen](https://zen-browser.app)
   - Chrome, Edge, Brave or another Chromium browser, version 120 or newer. Opera and Vivaldi should work too, but are not tested
 
 For videos, Snifang downloads yt-dlp, ffmpeg and Deno at the first start, about 100 MB together. They take up about 330 MB. If you already have ffmpeg, Deno or Node.js on your `PATH`, it uses yours instead of downloading its own.
 
-**The app**
+**The app for Windows**
 
 Get it from the [latest release](https://github.com/24Quary24/Snifang/releases/latest), either way:
 - **Installer:** run `snifang-setup.exe`. It needs no administrator, adds Snifang to the Start menu and can be uninstalled in Windows' settings.
@@ -116,6 +117,17 @@ The app brings it along.
 When the app updates, it updates that folder and the browser loads the new version by itself.
 
 If you move the app later, start it once from its new place.
+
+### Linux (early beta)
+
+> **This version is new and may have errors.** It passes the same automatic tests as the one for Windows, but on Ubuntu 22.04 with a simulated screen. It has hardly been used on real desktops yet. If something goes wrong, please [open an issue](https://github.com/24Quary24/Snifang/issues) and say which Linux and desktop you have, and what the terminal shows.
+
+You need a desktop system for 64-bit Intel or AMD processors with glibc 2.35 or newer, such as Ubuntu 22.04 or Debian 12.
+1. Download [`snifang-linux-x64.tar.gz`](https://github.com/24Quary24/Snifang/releases/latest/download/snifang-linux-x64.tar.gz) and unpack it into a folder where it can stay.
+2. Open a terminal in the `snifang` folder and run `./snifang-linux-x64`.
+3. Add the extension to your browser as described above. `snifang.xpi` is in the same folder.
+
+Browsers installed as a Snap or Flatpak are closed off from other programs, so the connection to the app may not work there. That includes the Firefox that comes with Ubuntu.
 
 ## Use
 
@@ -169,7 +181,7 @@ The extension has its own settings for the sites it leaves alone, the button on 
 Snifang has no tracking and no server of its own.
 - The extension hands links, page addresses, cookies and request headers to the app, because downloads need them. In Chromium browsers it looks at the start of what a page loads, to recognise media, and keeps none of it. Firefox lists this as "authentication information", "browsing activity" and "website content" when you install it. Nothing goes to the makers of Snifang.
 - The browser talks to the app directly, without opening a network port.
-- Cookies and passwords are encrypted on disk with your Windows account. Cookies are deleted when a download finishes.
+- Cookies and passwords are encrypted on disk: on Windows with your account, on Linux with a key in a file that only your user can read. Cookies are deleted when a download finishes.
 - The update check asks GitHub for the newest version and sends nothing about you beyond a normal web request. You can turn it off, and the same goes for yt-dlp, ffmpeg and Deno, which also come from GitHub. The browser also checks GitHub for new versions of the extension.
 - **Torrents are not private.** Everyone in a torrent can see the others' IP addresses, and with "Find people without a tracker" on, your computer also answers questions from strangers' torrent programs. Snifang says so before your first torrent, and connects to nobody until you have one.
 - The speed test downloads test data from Cloudflare, and only when you start it.
@@ -188,6 +200,8 @@ python scripts/pack.py
 The first line makes the app run on older processors too. The second builds the part that downloads torrents. It needs Visual Studio 2022 with C++, CMake and Ninja, and takes about 15 minutes the first time, because it builds libtorrent, Boost and OpenSSL. `pack.py` refuses a build without either.
 
 This puts `snifang.exe`, `snifang.xpi` and `updates.json` in `dist`. [Inno Setup 6](https://jrsoftware.org/isinfo.php) then makes `dist/snifang-setup.exe` from them; the first lines of `scripts/setup.iss` show the command. An extension you packed yourself is not signed, so normal Firefox only loads it from `about:debugging` until it closes.
+
+On Linux, `python3 scripts/linux_helpers.py` takes the place of `torrent.py`; its first lines say what it needs. Then `blood build dm.main -o build/snifang` builds the app.
 
 **Where things are**
 
@@ -225,7 +239,7 @@ The `zen.py` test runs a hidden copy of Zen with a temporary profile. Add `--fir
 1. Put the new number in `src/update.blood` (`VERSION`) and `package.blood`. If the extension changed, raise `ADDON` there and the number in both `manifest.json` files too, and have Mozilla sign it.
 2. Build and pack. If Mozilla signed the extension, pack again with that file: `python scripts/pack.py build/snifang.exe signed.xpi`.
 3. For the Chrome Web Store, upload `dist/catalog/snifang-chrome-store.zip`. It can't download from YouTube, because the store forbids that. The store gives it an ID of its own, which has to be added to `CHROMIUM_IDS` in `src/bridge.blood` before the app listens to it.
-4. Create a GitHub release tagged `v` plus the number, such as `v0.6.0`, and attach all four files from `dist`. Apps and extensions find it by themselves.
+4. Create a GitHub release tagged `v` plus the number, such as `v0.6.0`, and attach all four files from `dist`. For Linux, add the app as `snifang-linux-x64`, which is what it updates itself from, and a `.tar.gz` of it with `snifang.xpi`. Apps and extensions find it by themselves.
 
 </details>
 
