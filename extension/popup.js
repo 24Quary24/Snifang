@@ -1,3 +1,4 @@
+import { dress } from "./look.js";
 const $ = (id) => document.getElementById(id);
 // Tests open this page in a tab and name the tab to inspect.
 const asked = Number(new URLSearchParams(location.search).get("tab"));
@@ -16,12 +17,12 @@ function nameOf(url) {
   try { return decodeURIComponent(last) || new URL(url).hostname; } catch { return last; }
 }
 
-async function send(button, item) {
+async function send(button, message) {
   button.disabled = true;
-  const r = await browser.runtime.sendMessage({ cmd: "send", tabId: tab.id, item });
+  const r = await browser.runtime.sendMessage({ ...message, tabId: tab.id });
   button.textContent = r.ok ? "Sent" : button.textContent;
   button.disabled = r.ok;
-  $("status").textContent = r.ok ? "" : "Could not reach the app: " + r.error;
+  $("status").textContent = r.ok ? "" : "Could not send it: " + r.error;
 }
 
 // Page data is only ever shown as text, never as HTML.
@@ -32,20 +33,25 @@ function row(item) {
   const detail = document.createElement("div");
   const button = document.createElement("button");
   name.className = "name";
-  name.textContent = item.kind === "stream" ? tab.title || nameOf(item.url) : nameOf(item.url);
+  name.textContent = item.kind === "stream" || item.kind === "page" ? tab.title || nameOf(item.url) : nameOf(item.url);
   name.title = item.url;
   detail.className = "detail";
-  detail.textContent = item.kind === "stream" ? "Video stream" : item.kind + " · " + size(item.size);
+  detail.textContent = item.kind === "page" ? "Video on this page" : item.kind === "stream" ? "Video stream" : item.kind + " · " + size(item.size);
   button.textContent = "Download";
-  button.addEventListener("click", () => send(button, { ...item, name: item.kind === "stream" ? tab.title : "" }));
+  const quality = document.createElement("select");
+  quality.setAttribute("aria-label", "Quality");
+  for (const [value, label] of [["", "Best"], ["2160", "4K"], ["1440", "1440p"], ["1080", "1080p"], ["720", "720p"], ["480", "480p"], ["audio", "Audio"]]) quality.append(new Option(label, value));
+  button.addEventListener("click", () => send(button, item.kind === "page" ? { cmd: "page", url: item.url, quality: quality.value } : { cmd: "send", item: { ...item, quality: item.kind === "stream" ? quality.value : "", name: item.kind === "stream" ? tab.title : "" } }));
   text.append(name, detail);
-  li.append(text, button);
+  li.append(text);
+  if (item.kind === "stream" || item.kind === "page") li.append(quality);
+  li.append(button);
   return li;
 }
 
 async function show() {
   const items = await browser.runtime.sendMessage({ cmd: "list", tabId: tab.id });
-  const order = { stream: 0, video: 1, audio: 2, file: 3 };
+  const order = { page: 0, stream: 1, video: 2, audio: 3 };
   items.sort((a, b) => order[a.kind] - order[b.kind] || b.size - a.size);
   $("items").replaceChildren(...items.map(row));
   if (!items.length) $("status").textContent = "Nothing found yet. Press play on the page, then look again.";
@@ -55,7 +61,8 @@ const { takeover = true } = await browser.storage.local.get("takeover");
 $("takeover").checked = takeover;
 $("takeover").addEventListener("change", (e) => browser.storage.local.set({ takeover: e.target.checked }));
 $("page").disabled = !/^https?:/i.test(tab.url || "");
-$("page").addEventListener("click", () => send($("page"), { url: tab.url, media: true, name: "", headers: ["User-Agent: " + navigator.userAgent, "Referer: " + tab.url] }));
+$("page").addEventListener("click", () => send($("page"), { cmd: "page" }));
 await show();
 
 $("options").addEventListener("click", () => browser.runtime.openOptionsPage());
+dress(document.getElementById("link"));

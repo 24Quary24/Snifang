@@ -27,6 +27,23 @@ export function extensionOf(url) {
   }
 }
 
+// yt-dlp knows these sites, so their page beats anything seen on the network.
+const KNOWN_SITES = ["youtube.com", "youtube-nocookie.com", "twitch.tv", "vimeo.com", "tiktok.com", "instagram.com", "facebook.com", "x.com", "twitter.com", "reddit.com", "dailymotion.com", "bilibili.com", "soundcloud.com"];
+const on = (host, sites) => sites.some((s) => host === s || host.endsWith("." + s));
+
+/** What a playing video's page is good for: "known", "maybe", or null for previews that are no video page. */
+export function pageKind(url) {
+  let u;
+  try { u = new URL(url); } catch { return null; }
+  if (!/^https?:$/.test(u.protocol)) return null;
+  if (isYouTube(url)) return /^\/(watch|shorts\/|live\/|embed\/)/.test(u.pathname) ? "known" : null;
+  return on(u.hostname, KNOWN_SITES) ? "known" : "maybe";
+}
+
+export function isYouTube(url) {
+  return on(new URL(url).hostname, ["youtube.com", "youtube-nocookie.com"]);
+}
+
 const typeOf = (headers) => (headers["content-type"] || "").split(";")[0].trim().toLowerCase();
 
 /** The full size, including when only a range was sent. 0 means unknown. */

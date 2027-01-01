@@ -1,0 +1,77 @@
+/// The first-run setup, which also serves as the guide later.
+namespace dm
+
+pub const WELCOME_PAGES: u64 = 3
+
+fn line(mut v: ui.View<Msg>, key: str, icon: str, accent: u32, head: str, body: str) {
+    let strong = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD) })
+    let muted = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: rgb(0xa1a1aa) })
+    v.row(key, ui.Box { gap: 14.0, align: .Center }) { mut v =>
+        v.row("pic", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center }) { mut v => symbol(mut v, icon, 18.0, mix(accent, 255, 40)) }
+        v.col("words", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+            v.text("head", head, strong)
+            v.text("body", body, muted)
+        }
+    }
+}
+
+pub fn draw_welcome(s: Screen, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let back = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(40.0) })
+    let title = v.style(ui.Style { font: ui.Font.sized(26.0, ui.FACE_SEMIBOLD) })
+    let muted = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_REGULAR), color: rgb(0xa1a1aa) })
+    let strong = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD) })
+    let card = v.style(ui.Style { bg: .Some(t.surface), radius: ROUND, border_w: 1.0, border: .Some(t.border), pad: ui.Insets.all(20.0) })
+    let a = s.accent
+    let n = s.welcome
+    v.row("outer", ui.Box { h: .Fill, justify: .Center, style: back }) { mut v =>
+        v.col("page", ui.Box { w: .Fixed(660.0), h: .Fill, gap: 18.0 }) { mut v =>
+            v.text("step", "Step $n of $WELCOME_PAGES", muted)
+            v.text("title", if n == 1 { "Welcome to Snifang" } else if n == 2 { "Add it to your browser" } else { "How to use it" }, title)
+            if n == 1 {
+                v.col("color", ui.Box { gap: 12.0, style: card }) { mut v =>
+                    v.text("t", "Pick a color", strong)
+                    v.row("pick", ui.Box { gap: 16.0, align: .End }) { mut v =>
+                        v.col("ready", ui.Box { w: .Hug }) { mut v => swatches(mut v, "colors", a) }
+                        box(mut v, "hex", "Your own color", s.form.hex, .Hex)
+                    }
+                }
+                v.col("folder", ui.Box { gap: 12.0, style: card }) { mut v =>
+                    v.row("where", ui.Box { gap: 8.0, align: .End }) { mut v =>
+                        box(mut v, "folder", "Save downloads to", s.form.folder, .Folder)
+                        press(mut v, "browse", "Browse", .Plain, .Browse)
+                    }
+                    flip(mut v, a, "sort", "Sort into Videos, Music, Archives and so on", s.form.s.sort, .Sort)
+                }
+                v.col("popups", ui.Box { gap: 4.0, style: card }) { mut v =>
+                    flip(mut v, a, "progress", "Show a small window for each download", s.form.s.progress, .Progress)
+                    flip(mut v, a, "done", "Show a popup when a download finishes", s.form.s.done, .Done)
+                }
+            } else if n == 2 {
+                v.col("state", ui.Box { style: card }) { mut v => browser_row(s.browser, "Waiting for the extension…", mut v) }
+                v.col("how", ui.Box { gap: 18.0, style: card }) { mut v =>
+                    line(mut v, "one", "gearshape", a, "1. Allow the extension", "Open about:config and set xpinstall.signatures.required to false.")
+                    line(mut v, "two", "square.and.arrow.down", a, "2. Install it", "Open about:addons, click the gear, then Install Add-on From File.")
+                    line(mut v, "three", "checkmark.circle", a, "3. Done", "The line above turns green by itself. There is nothing to connect.")
+                    v.row("file", ui.Box {}) { mut v => press(mut v, "show", "Show the extension file", .Plain, .ShowAddon) }
+                }
+                v.text("why", "Step 1 lets Zen install any unsigned extension, so only add ones you trust.", muted)
+            } else {
+                v.col("how", ui.Box { gap: 20.0, style: card }) { mut v =>
+                    line(mut v, "files", "arrow.down", a, "Download as usual", "Click any download in your browser and Snifang takes it over.")
+                    line(mut v, "video", "video.fill", a, "Videos", "Play a video and use the button on it. The arrow next to it picks the quality.")
+                    line(mut v, "sniff", "magnifyingglass", a, "Hidden media", "Click the Snifang icon in the browser to see everything found on the page.")
+                    line(mut v, "link", "link", a, "Links", "Paste a link into the box at the top of this window.")
+                    line(mut v, "details", "list.bullet", a, "Details", "The small download window can show every connection.")
+                }
+            }
+            if !s.form.note.is_empty() { v.text("note", s.form.note, muted) }
+            v.space()
+            v.row("act", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                if n > 1 { press(mut v, "back", "Back", .Bare, .Step(n - 1)) }
+                v.space()
+                press(mut v, "next", if n == WELCOME_PAGES { "Start using Snifang" } else { "Next" }, .Main(a), .Step(n + 1))
+            }
+        }
+    }
+}

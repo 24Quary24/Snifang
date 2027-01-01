@@ -6,7 +6,7 @@ const MARK: str = "snifang:"
 /// yt-dlp arguments. The URL comes last, after `--`, so it can never act as an option.
 pub fn media_args(job: Job, s: Settings) -> Vec<str> {
     let out: Vec<str> = [
-        "--ignore-config", "--config-locations", "-", "--no-playlist", "--newline", "--no-colors", "--encoding", "utf-8", "--windows-filenames",
+        "--ignore-config", "--config-locations", "-", "--js-runtimes", "node", "--no-playlist", "--newline", "--no-colors", "--encoding", "utf-8", "--windows-filenames",
         "--progress", "--quiet",
         "--progress-template", "download:snifang:P %(progress.downloaded_bytes)s %(progress.total_bytes,progress.total_bytes_estimate)s",
         "--print", "after_move:snifang:F %(filepath)s", "--no-simulate", "--paths",
@@ -14,7 +14,9 @@ pub fn media_args(job: Job, s: Settings) -> Vec<str> {
     out.push(job.folder.clone())
     out.push("--output")
     if job.name.is_empty() || job.name == url_name(job.url) {
-        out.push("%(title).150B [%(id).40B].%(ext)s")
+        // A chosen quality goes in the name, or yt-dlp would take the other one for this file.
+        let tag = if job.quality.is_empty() { "" } else if job.quality == "audio" { " audio" } else { " ${job.quality}p" }
+        out.push("%(title).150B [%(id).40B]$tag.%(ext)s")
     } else {
         out.push("${safe_name(job.name).replace("%", "%%")}.%(ext)s")
     }
@@ -25,15 +27,23 @@ pub fn media_args(job: Job, s: Settings) -> Vec<str> {
     // yt-dlp applies its limit to each piece separately.
     out.push(if s.limit_kb > 0 { "1" } else { "${std.num.min(s.connections, 16)}" })
     if s.limit_kb > 0 { out.push("--limit-rate"); out.push("${s.limit_kb}K") }
-    match s.quality {
-        .Best => ()
-        .P1080 => { out.push("--format-sort"); out.push("res:1080") }
-        .P720 => { out.push("--format-sort"); out.push("res:720") }
-        .Audio => { out.push("--format"); out.push("ba/b"); out.push("--extract-audio") }
+    let q = quality_of(job, s)
+    if q == "audio" {
+        out.push("--format")
+        out.push("ba[ext=m4a]/ba/b")
+        out.push("--extract-audio")
+    } else if !q.is_empty() {
+        out.push("--format-sort")
+        out.push("res:$q")
     }
     out.push("--")
     out.push(job.url.clone())
     out
+}
+
+fn quality_of(job: Job, s: Settings) -> str {
+    if !job.quality.is_empty() { return job.quality.clone() }
+    match s.quality { .Best => "", .P1080 => "1080", .P720 => "720", .Audio => "audio" }
 }
 
 pub fn media_part(job: Job) -> str { std.path.join(job.folder, ".snifang-${job.id}") }

@@ -312,7 +312,7 @@ def main():
         home = root / name
         (home / "Snifang").mkdir(parents=True)
         (home / "Snifang" / "settings.json").write_text(json.dumps(settings))
-        env = {**os.environ, "LOCALAPPDATA": str(home), "USERPROFILE": str(home)}
+        env = {**os.environ, "LOCALAPPDATA": str(home), "USERPROFILE": str(home), "SNIFANG_TEST": "1"}
 
         def send(path, caller="snifang@snifang.app", url=None, headers=()):
             raw = json.dumps({"url": url or base + path, "headers": list(headers), "media": False, "name": ""}).encode()
@@ -341,15 +341,23 @@ def main():
             assert send("", url="file:///c:/x")["ok"] is False
             assert send("/missing.bin")["ok"] is False, "took a link it cannot download"
             assert send("/page.zip")["ok"] is False, "took a web page for a file"
-            assert send("/browser.bin", headers=["User-Agent: TestBrowser", "Cookie: s=1"]) == {"ok": True}
+            assert send("/browser.bin", headers=["User-Agent: TestBrowser", "Cookie: s=1"]) == {"ok": True, "accent": "#7c3aed"}
             wait_for((folder / "browser.bin").exists, "download")
             assert digest(folder / "browser.bin") == good
             assert all(a == ["TestBrowser"] for a in AGENTS["/browser.bin"]), AGENTS["/browser.bin"][0]
             assert subprocess.run([exe], env=env, timeout=10).returncode == 0, "second copy did not exit"
 
+    def hello():
+        with app("hello", accent=0x0F766E) as (_send, _folder, env):
+            raw = b'{"hello":true}'
+            p = subprocess.run([exe, "host.json", "snifang@snifang.app"], input=struct.pack("<I", len(raw)) + raw, capture_output=True, env=env, timeout=10)
+            assert json.loads(p.stdout[4:]) == {"ok": True, "accent": "#0f766e"}, p.stdout
+            seen = int((pathlib.Path(env["LOCALAPPDATA"]) / "Snifang" / "browser.seen").read_text())
+            assert abs(seen - time.time()) < 20, seen
+
     def secrets_on_disk():
         with app("sealed", limit_kb=2000) as (send, folder, env):
-            assert send("/sealed.bin", headers=["Cookie: s=topsecret"]) == {"ok": True}
+            assert send("/sealed.bin", headers=["Cookie: s=topsecret"]) == {"ok": True, "accent": "#7c3aed"}
             saved = pathlib.Path(env["LOCALAPPDATA"]) / "Snifang" / "downloads.json"
             wait_for(lambda: saved.exists() and "sealed:" in saved.read_text("utf-8"), "saved list")
             assert "topsecret" not in saved.read_text("utf-8")
@@ -362,7 +370,7 @@ def main():
     def proxied(mode, kind):
         with app("proxy" + kind, proxy=mode, proxy_host="127.0.0.1", proxy_port=proxy.server_address[1], proxy_user="me", proxy_pass="p:w'1") as (send, folder, _):
             # Only the proxy knows this name, so going around it cannot work.
-            assert send("", url=f"http://files.invalid:{server.server_port}/via{kind}.bin") == {"ok": True}
+            assert send("", url=f"http://files.invalid:{server.server_port}/via{kind}.bin") == {"ok": True, "accent": "#7c3aed"}
             wait_for((folder / f"via{kind}.bin").exists, "download")
             assert digest(folder / f"via{kind}.bin") == good
             assert PROXIED.count(kind) >= HITS[f"/via{kind}.bin"], "some requests went around the proxy"
@@ -374,17 +382,18 @@ def main():
 
     def unpacks():
         with app("unpack", sort=True, unpack=True, drop_archive=True, logins=[{"site": "127.0.0.1", "user": "jo", "pass": "pw"}]) as (send, folder, _):
-            assert send("/tools.zip") == {"ok": True}
+            assert send("/tools.zip") == {"ok": True, "accent": "#7c3aed"}
             tool = folder / "Archives" / "tools" / "inner" / "tool.exe"
             wait_for(tool.exists, "unpacked file")
             wait_for(lambda: not (folder / "Archives" / "tools.zip").exists(), "archive removal")
             with open(str(tool) + ":Zone.Identifier") as z:
                 assert "ZoneId=3" in z.read()
-            assert send("/login.mp4") == {"ok": True}
+            assert send("/login.mp4") == {"ok": True, "accent": "#7c3aed"}
             wait_for((folder / "Videos" / "login.mp4").exists, "download with a login")
 
     tests = {
         "browser to window to file": browser,
+        "the browser says hello and gets the color": hello,
         "cookies encrypted, speed limited": secrets_on_disk,
         "SOCKS5 proxy with password": lambda: proxied("Socks", "socks"),
         "HTTP proxy with password": lambda: proxied("Http", "http"),

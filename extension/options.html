@@ -3,8 +3,11 @@
 <title>Snifang settings</title>
 <link rel="stylesheet" href="popup.css">
 <body class="page">
-<h1>Snifang browser settings</h1>
+<h1><img src="icon48.png" width="26" height="26" alt="">Snifang browser settings</h1>
+<p id="link" class="link" role="status"></p>
 <label><input type="checkbox" id="takeover"> Send browser downloads to Snifang</label>
+<label><input type="checkbox" id="button"> Show a download button on videos</label>
+<label><input type="checkbox" id="small"> Make that button a small square</label>
 <label class="block" for="endings">Always download these file endings (R0* matches R00 to R09)</label>
 <textarea id="endings" rows="7"></textarea>
 <button id="reset">Restore default endings</button>

@@ -1,0 +1,225 @@
+/// The main screen: a sidebar, the link box and the list of downloads.
+namespace dm
+
+const SIDE: u32 = 0x141417
+const HOVER: u32 = 0x2e2e36
+const PICKED: u32 = 0x2b2b31
+
+pub fn clip(s: str, most: u64) -> str {
+    if s.len() <= most { return s.clone() }
+    let cut = s.floor_char_boundary(most)
+    "${s[0..cut].clone()}…"
+}
+
+pub fn time_text(seconds: u64) -> str {
+    if seconds < 60 { return "$seconds s" }
+    if seconds < 3600 { return "${seconds / 60} min ${seconds % 60} s" }
+    "${seconds / 3600} h ${seconds % 3600 / 60} min"
+}
+
+fn status_line(r: Shown) -> str {
+    let j = r.job
+    let got = size_text(j.received)
+    let of = if j.total > 0 { "$got of ${size_text(j.total)}" } else { got }
+    match j.state {
+        .Queued => "Waiting"
+        .Active => {
+            if !j.stage.is_empty() { return "${j.stage}…" }
+            if r.speed == 0 { return of }
+            let left = if j.total > j.received { "  ·  ${time_text((j.total - j.received) / r.speed)} left" } else { "" }
+            "$of  ·  ${size_text(r.speed)}/s$left"
+        }
+        .Paused => "Paused  ·  $of"
+        .Done => if j.received > 0 { "Finished  ·  $got" } else { "Finished" }
+        .Failed => "Failed: ${j.error}"
+    }
+}
+
+/// The picture and its color for a kind of file.
+fn kind_look(j: Job) -> (str, u32) {
+    let kind = if j.media && j.quality == "audio" { "Music" } else if j.media { "Videos" } else { kind_folder(j.name) }
+    if kind == "Videos" { ("video.fill", 0xa78bfa) }
+    else if kind == "Music" { ("waveform", 0xf06bb2) }
+    else if kind == "Archives" { ("folder.fill", 0xf0a92e) }
+    else if kind == "Programs" { ("macwindow", 0x3e8bff) }
+    else if kind == "Pictures" { ("photo", 0x2fb872) }
+    else { ("doc.fill", 0x8a8a94) }
+}
+
+fn fits(f: Filter, s: JobState) -> bool {
+    match f {
+        .All => true
+        .Active => s == .Active || s == .Queued || s == .Paused
+        .Done => s == .Done
+        .Failed => s == .Failed
+    }
+}
+
+fn nav(mut v: ui.View<Msg>, accent: u32, key: str, label: str, icon: str, count: u64, picked: bool, move msg: Msg) {
+    let t = ui.Theme.dark()
+    let back = if picked { rgb(PICKED) } else { Option.Some(ui.Color.clear()) }
+    let hit = v.style(ui.Style { bg: back, hover_bg: if picked { rgb(PICKED) } else { rgb(HOVER) }, pressed_bg: rgb(PICKED), radius: ROUND, pad: ui.Insets.zero() })
+    let inside = v.style(ui.Style { pad: ui.Insets.xy(11.0, 0.0) })
+    let words = v.style(ui.Style { font: ui.Font.sized(13.5, ui.FACE_MEDIUM), color: .Some(if picked { t.text } else { t.muted }), hover_color: .Some(t.text), inherit_hover: true })
+    let edge = v.style(ui.Style { bg: rgb(accent) })
+    let muted = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) })
+    v.stack(key, ui.Box { h: .Fixed(38.0) }) { mut v =>
+        v.button_box("press", "", .Fill, .Fill, hit, move msg)
+        v.describe_label(label)
+        v.row("look", ui.Box { h: .Fill, gap: 11.0, align: .Center, style: inside }) { mut v =>
+            v.decorative()
+            if picked { v.rect("edge", ui.Box { w: .Fixed(3.0), h: .Fixed(18.0), style: edge }) }
+            symbol(mut v, icon, 15.0, if picked { mix(accent, 255, 45) } else { 0xa0a0a8 })
+            v.text("label", label, words)
+            v.space()
+            if count > 0 { v.text("count", "$count", muted) }
+        }
+    }
+}
+
+/// Whether the browser extension is in touch. Opens the guide.
+pub fn browser_row(b: Browser, waiting: str, mut v: ui.View<Msg>) {
+    let (text, icon, color): (str, str, u32) = match b {
+        .Here => ("Browser connected", "checkmark.circle.fill", 0x34d17b)
+        .Before => ("Browser is closed", "checkmark.circle", 0x8a8a94)
+        .Never => (waiting.clone(), "link", 0xf0a92e)
+    }
+    let hit = v.style(ui.Style { bg: Option.Some(ui.Color.clear()), hover_bg: rgb(HOVER), pressed_bg: rgb(PICKED), radius: ROUND, pad: ui.Insets.zero() })
+    let inside = v.style(ui.Style { pad: ui.Insets.xy(11.0, 0.0) })
+    let words = v.style(ui.Style { font: ui.Font.sized(13.5, ui.FACE_MEDIUM), color: if b == .Here { rgb(0xe4e4e7) } else { rgb(0xa1a1aa) } })
+    v.stack("browser", ui.Box { h: .Fixed(38.0) }) { mut v =>
+        v.button_box("press", "", .Fill, .Fill, hit, .Guide)
+        v.describe_label(text)
+        v.row("look", ui.Box { h: .Fill, gap: 11.0, align: .Center, style: inside }) { mut v =>
+            v.decorative()
+            symbol(mut v, icon, 15.0, color)
+            v.text("label", text, words)
+        }
+    }
+}
+
+fn total_history(rows: [Shown]) -> Vec<u64> {
+    let out: Vec<u64> = Vec.filled(HISTORY, 0)
+    for r in rows {
+        if r.job.state != .Active { continue }
+        let gap = HISTORY - r.history.len()
+        for i in 0..r.history.len() { out[gap + i] = out[gap + i] + r.history[i] }
+    }
+    out
+}
+
+fn sidebar(s: Screen, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let back = v.style(ui.Style { bg: rgb(SIDE), pad: ui.Insets.xy(12.0, 18.0) })
+    let speed_card = v.style(ui.Style { bg: rgb(0x1d1d22), radius: ROUND, pad: ui.Insets.all(13.0) })
+    let muted = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) })
+    let strong = v.style(ui.Style { font: ui.Font.sized(19.0, ui.FACE_SEMIBOLD) })
+    let speed: u64 = 0
+    let counts: Vec<u64> = [0, 0, 0]
+    for r in s.rows {
+        speed += r.speed
+        if fits(.Active, r.job.state) { counts[0] = counts[0] + 1 }
+        if fits(.Done, r.job.state) { counts[1] = counts[1] + 1 }
+        if fits(.Failed, r.job.state) { counts[2] = counts[2] + 1 }
+    }
+    v.col("side", ui.Box { w: .Fixed(212.0), h: .Fill, gap: 4.0, style: back }) { mut v =>
+        nav(mut v, s.accent, "all", "All downloads", "tray", s.rows.len(), s.filter == .All, .Filter(.All))
+        nav(mut v, s.accent, "active", "In progress", "arrow.down", counts[0], s.filter == .Active, .Filter(.Active))
+        nav(mut v, s.accent, "done", "Finished", "checkmark", counts[1], s.filter == .Done, .Filter(.Done))
+        nav(mut v, s.accent, "failed", "Failed", "exclamationmark.triangle", counts[2], s.filter == .Failed, .Filter(.Failed))
+        v.space()
+        if speed > 0 {
+            v.col("speed", ui.Box { gap: 3.0, style: speed_card }) { mut v =>
+                v.text("label", "Total speed", muted)
+                v.text("value", "${size_text(speed)}/s", strong)
+                graph(mut v, "graph", total_history(s.rows), 40, 34.0, s.accent)
+            }
+        }
+        browser_row(s.browser, "Add to your browser", mut v)
+        nav(mut v, s.accent, "settings", "Settings", "gearshape", 0, false, .Settings)
+    }
+}
+
+fn job_row(r: Shown, accent: u32, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let j = r.job
+    let (icon, color) = kind_look(j)
+    let card = v.style(ui.Style { bg: .Some(t.surface), hover_bg: rgb(0x202026), radius: ROUND, border_w: 1.0, border: .Some(t.border), hover_border: rgb(mix(accent, 0, 25)), pressed_bg: rgb(0x1b1b20), pad: ui.Insets.zero(), fade_enter: true, enter_dy: 8.0 })
+    let inside = v.style(ui.Style { pad: ui.Insets.all(14.0), fade_enter: true, enter_dy: 8.0 })
+    let tile = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(color, 0.16)), radius: ROUND })
+    let strong = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD) })
+    let small = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: if j.state == .Failed { rgb(0xff6b76) } else { .Some(t.muted) } })
+    let moving = j.state == .Active || j.state == .Paused
+    v.stack("job${j.id}", ui.Box {}) { mut v =>
+        v.button_box("open", "", .Fill, .Fill, card, .ShowCard(j.id))
+        v.describe_label("Show the window of ${j.name}")
+        v.row("card", ui.Box { gap: 14.0, align: .Center, style: inside }) { mut v =>
+        v.row("tile", ui.Box { w: .Fixed(44.0), h: .Fixed(44.0), align: .Center, justify: .Center, style: tile }) { mut v => symbol(mut v, icon, 20.0, color) }
+        v.col("text", ui.Box { gap: 6.0 }) { mut v =>
+            v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.text("name", clip(j.name, 58), strong)
+                v.space()
+                if moving && j.total > 0 { v.text("percent", "${std.num.min(j.received * 100 / j.total, 100)}%", strong) }
+            }
+            if moving {
+                let part = if j.total > 0 { (j.received.to_f64() / j.total.to_f64()).to_f32() } else { 0.0 }
+                bar(mut v, "bar", part, if j.state == .Active { accent } else { 0x6b6b76 })
+            }
+            v.text("status", clip(status_line(r), 96), small)
+        }
+        v.row("act", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+            match j.state {
+                .Active | .Queued => press_icon(mut v, "pause", "Pause", "pause.fill", .Bare, .Pause(j.id))
+                .Paused => press_icon(mut v, "resume", "Resume", "play.fill", .Plain, .Resume(j.id))
+                .Failed => press_icon(mut v, "retry", "Try again", "arrow.clockwise", .Plain, .Resume(j.id))
+                .Done => {
+                    if can_unpack(j.path) { press(mut v, "unpack", "Unpack", .Plain, .Unpack(j.id)) }
+                    press(mut v, "open", "Open", .Plain, .Open(j.id))
+                    press_icon(mut v, "show", "Show in folder", "folder", .Bare, .Show(j.id))
+                }
+            }
+            press_icon(mut v, "remove", "Remove from the list", "trash", .Bare, .Remove(j.id))
+        }
+    } }
+}
+
+pub fn draw_main(s: Screen, mut v: ui.View<Msg>) {
+    if s.welcome > 0 { draw_welcome(s, mut v); return }
+    if s.editing { draw_settings(s.form, mut v); return }
+    let t = ui.Theme.dark()
+    let back = v.style(ui.Style { bg: .Some(t.bg) })
+    let inside = v.style(ui.Style { pad: ui.Insets.all(24.0) })
+    let title = v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) })
+    let muted = v.style(ui.Style { color: .Some(t.muted) })
+    let card = v.style(ui.Style { bg: .Some(t.surface), radius: ROUND, border_w: 1.0, border: .Some(t.border), pad: ui.Insets.all(14.0) })
+    let heading = match s.filter { .All => "All downloads", .Active => "In progress", .Done => "Finished", .Failed => "Failed" }
+    v.row("root", ui.Box { h: .Fill, style: back }) { mut v =>
+        sidebar(s, mut v)
+        v.col("main", ui.Box { h: .Fill, gap: 16.0, style: inside }) { mut v =>
+            v.row("head", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+                v.text("title", heading, title)
+                v.space()
+                if !s.note.is_empty() { v.text("note", clip(s.note, 60), muted) }
+                press(mut v, "clear", "Clear finished", .Bare, .ClearDone)
+            }
+            v.row("add", ui.Box { gap: 10.0, align: .Center, style: card }) { mut v =>
+                v.col("link", ui.Box {}) { mut v => text_box(mut v, "field", "Paste a link here", s.link, { move c => Msg.Link(move c) }) }
+                press(mut v, "file", "Download", .Main(s.accent), .Add(false))
+                press(mut v, "video", "Video page", .Plain, .Add(true))
+            }
+            let shown: u64 = 0
+            for r in s.rows { if fits(s.filter, r.job.state) { shown += 1 } }
+            if shown == 0 {
+                let detail = if s.filter == .All { "Paste a link above, or start a download in your browser." } else { "" }
+                ui.kit.empty_state(mut v, "empty", "tray.and.arrow.down", "Nothing here yet", detail, "", .Dark, .None)
+            } else {
+                v.scroll("list", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
+                    for i in 0..s.rows.len() {
+                        let r = s.rows[s.rows.len() - 1 - i]
+                        if fits(s.filter, r.job.state) { job_row(r, s.accent, mut v) }
+                    }
+                }
+            }
+        }
+    }
+}

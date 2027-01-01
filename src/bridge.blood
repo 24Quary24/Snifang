@@ -14,14 +14,22 @@ pub struct Incoming {
     pub headers: Vec<str>
     pub media: bool
     pub name: str
+    /// A height such as "1080", "audio", or "" for what the settings say.
+    pub quality: str = ""
 }
 
 /// Reads and checks a message from the browser.
 pub fn Incoming.parse(text: str) -> Option<Incoming> {
     let m = std.json.decode<Incoming>(text) ?? return .None
     let url: Result<Url, NetError> = try Url.parse(m.url)
-    if url.is_err() || m.headers.len() > 32 || m.name.len() > 2000 { return .None }
+    if url.is_err() || m.headers.len() > 32 || m.name.len() > 2000 || !good_quality(m.quality) { return .None }
     .Some(m)
+}
+
+fn good_quality(q: str) -> bool {
+    if q.len() > 5 { return false }
+    for i in 0..q.len() { if q.byte(i) < '0' || q.byte(i) > '9' { return q == "audio" } }
+    true
 }
 
 pub fn app_dir() -> str needs { std.sys.Env } {
@@ -34,8 +42,48 @@ pub fn download_dir() -> str needs { std.sys.Env } {
     std.path.join(std.sys.Env.var("USERPROFILE") ?? ".", "Downloads/Snifang")
 }
 
-fn reply(ok: bool, error: str) needs { std.sys.Stdio } {
-    let text = if ok { "{\"ok\":true}" } else { "{\"ok\":false,\"error\":${std.json.encode(error.clone())}}" }
+/// The extension saying it is there.
+@derive(std.Json, Eq, Show)
+pub struct Hello { pub hello: bool }
+
+@derive(Copy, Eq)
+pub enum Browser { Never, Before, Here }
+
+fn seen_file() -> str needs { std.sys.Env } { std.path.join(app_dir(), "browser.seen") }
+
+fn now_s() -> u64 needs { std.sys.Clock } { (std.time.wall_ns() / 1_000_000_000).to_u64() }
+
+/// Whether the extension has been in touch. It says hello every two minutes.
+pub fn browser_state() -> Browser needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let text = std.sys.Fs.read_text(seen_file()) ?? return .Never
+    let at: Option<u64> = try std.num.parse_u64(text.trim())
+    let .Some(t) = at else { return .Never }
+    if now_s() <= t + 300 { .Here } else { .Before }
+}
+
+pub fn color_text(c: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_byte('#')
+    for i in 0..6u64 { out.push_byte(std.enc.hex_digit_lower((c >> ((5 - i) * 4)) & 15)) }
+    out.to_str() ?? ""
+}
+
+/// Reads "#7c3aed" or "7c3aed".
+pub fn parse_color(text: str) -> Option<u64> {
+    let t = std.text.ascii_lower_str(text.trim())
+    if t.starts_with("#") { t = t[1..t.len()].clone() }
+    if t.len() != 6 { return .None }
+    let out: u64 = 0
+    for i in 0..6u64 {
+        let c = t.byte(i)
+        let d = if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else { return .None }
+        out = out * 16 + d.to_u64()
+    }
+    .Some(out)
+}
+
+fn reply(ok: bool, error: str) needs { std.sys.Stdio, Native, std.sys.Fs, std.sys.Env } {
+    let text = if ok { "{\"ok\":true,\"accent\":\"${color_text(load_settings().accent)}\"}" } else { "{\"ok\":false,\"error\":${std.json.encode(error.clone())}}" }
     let out = std.bytes.Bytes.new()
     out.push_u32_le(text.len().to_u32())
     out.push_str(text)
@@ -81,6 +129,10 @@ fn refusal(m: Incoming, s: Settings) -> Option<str> needs { WinHttp, Native } {
 /// Answers the browser: stores one download in the inbox and makes sure the window is open.
 pub fn serve_browser(exe: str) -> u8 needs { WinHttp, Native, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
     let text = read_message() ?? { reply(false, "no message"); return 1 }
+    std.sys.Fs.make_dir_all(app_dir()) ?? ()
+    std.sys.Fs.write_atomic(seen_file(), std.bytes.of_str("${now_s()}")) ?? ()
+    let hello: Option<Hello> = try std.json.decode<Hello>(text)
+    if hello is .Some(_) { reply(true, ""); return 0 }
     let m = Incoming.parse(text) ?? { reply(false, "this link cannot be downloaded"); return 1 }
     if refusal(m, load_settings()) is .Some(why) { reply(false, why); return 1 }
     let dir = inbox_dir()
@@ -119,27 +171,21 @@ pub fn take_inbox(board: std.sync.Mutex<Board>) -> u64 needs { Native, std.sys.F
         let text = std.sys.Fs.read_text(path) ?? continue
         std.sys.Fs.remove(path) catch { _ => continue }
         if Incoming.parse(unseal(text)) is .Some(m) {
-            board.with { mut b => let _ = b.add(m.url, b.settings.folder.clone(), m.headers, m.media, m.name) }
+            board.with { mut b =>
+                let id = b.add(m.url, b.settings.folder.clone(), m.headers, m.media, m.name)
+                if b.find(id) is .Some(i) { b.jobs[i].quality = m.quality.clone() }
+            }
             added += 1
         }
     }
     added
 }
 
-/// Tells Zen, and other Firefox browsers, where this program is. Only touches the current user.
-pub fn connect_browsers(exe: str) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+/// Tells Firefox browsers, Zen included, where this program is. Only touches the current user.
+pub fn connect_browsers(exe: str) -> bool needs { Native, std.sys.Fs, std.sys.Env } {
     let file = std.path.join(app_dir(), "$HOST_NAME.json")
     let program = std.json.encode(exe.replace("/", "\\"))
     let text = "{\"name\":\"$HOST_NAME\",\"description\":\"Snifang\",\"path\":$program,\"type\":\"stdio\",\"allowed_extensions\":[\"$EXTENSION\"]}"
     std.sys.Fs.write_atomic(file, std.bytes.of_str(text)) catch { _ => return false }
-    let ok = true
-    for browser in ["Mozilla"] {
-        let cmd = std.sys.command("reg.exe")
-        for a in ["add", "HKCU\\Software\\$browser\\NativeMessagingHosts\\$HOST_NAME", "/ve", "/t", "REG_SZ", "/d", file.replace("/", "\\"), "/f"] {
-            std.sys.arg(mut cmd, a)
-        }
-        let r = try std.sys.Process.run_status(cmd)
-        match r { .Ok(o) => if o.status != (std.sys.Exit.Code { code: 0 }) { ok = false }, .Err(_) => ok = false }
-    }
-    ok
+    Native.register(std.sys.utf8_to_utf16_nul("Software\\Mozilla\\NativeMessagingHosts\\$HOST_NAME"), std.sys.utf8_to_utf16_nul(file.replace("/", "\\"))) == 1
 }

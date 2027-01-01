@@ -11,10 +11,14 @@
 - **Downloads in parts.** Up to 32 connections per file. Each part is written straight to its final place, so there is no joining step at the end.
 - **Keeps going.** It survives dropped connections, busy servers and crashes, and resumes where it stopped. If the file changed on the server, it starts again instead of mixing two versions.
 - **Finds hidden media.** The extension reads the first bytes of what a page loads, so a playlist named `.txt` or `.png` is still recognised. It can also clean videos that have pictures glued between their pieces.
+- **Downloads videos in the quality you pick.** A button appears on players, including YouTube. Its menu lists the qualities, and it can shrink to a small square.
+- **Shows what is going on.** Each download gets a small window with progress, speed and time left. **Details** shows every connection and which parts of the file have arrived.
 - **Takes over downloads from Zen.** It sends the same cookies and headers Zen uses, so file hosts you are logged in to work. Before taking over, it checks that it can get the file. If it can't, Zen carries on with the download.
 - **Stays out of the way.** It runs at low priority, including video joining and unpacking.
 
-Settings include the save folder, sorting by type, automatic unpacking, connections, simultaneous downloads, a speed limit, video quality, HTTP and SOCKS5 proxies, and site logins.
+Settings include the main color, the save folder, sorting by type, automatic unpacking, connections, simultaneous downloads, a speed limit, video quality, HTTP and SOCKS5 proxies, and site logins.
+
+<p align="center"><img src="assets/progress.png" width="480" alt="The download window with every connection"></p>
 
 <p align="center"><img src="assets/settings.png" width="720" alt="The settings screen"></p>
 
@@ -23,14 +27,15 @@ Settings include the save folder, sorting by type, automatic unpacking, connecti
 You need 64-bit Windows 11, [Zen](https://zen-browser.app), and [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [ffmpeg](https://ffmpeg.org) on your `PATH` for videos. If Windows says `VCRUNTIME140.dll` is missing, install Microsoft's [Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe).
 
 1. [Build](#build) Snifang. This creates `dist\snifang.exe` and `dist\snifang.xpi`.
-2. Put `snifang.exe` where you want to keep it, start it and click **Connect Zen**. Click it again if you ever move the file.
+2. Put `snifang.exe` where you want to keep it, and start it. A short setup lets you pick a color and folder. If you move the file later, start it once from the new place.
 3. The extension is not signed by Mozilla yet, so Zen has to be told to accept it. Open `about:config` and set `xpinstall.signatures.required` to `false`. This lets Zen install any unsigned extension, so only install ones you trust.
-4. Open `about:addons`, click the gear, choose **Install Add-on From File** and pick `snifang.xpi`.
+4. Open `about:addons`, click the gear, choose **Install Add-on From File** and pick `snifang.xpi`. The app shows a green **Browser connected** by itself.
 
 ## Use
 
 - Click a download in Zen and it appears in Snifang.
-- For video or audio, press play, then click the Snifang icon to see what was found.
+- On a video, use the button on the player. Its arrow picks the quality.
+- For anything else that plays, click the Snifang icon to see what was found.
 - Right-click a link, a player or a page to send it to Snifang.
 - The extension's settings hold the list of file endings and the sites it should leave alone.
 

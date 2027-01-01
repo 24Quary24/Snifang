@@ -30,12 +30,20 @@ pub struct Settings {
     pub proxy_user: str = ""
     pub proxy_pass: str = ""
     pub logins: Vec<Login> = []
+    /// The main color, as 0xRRGGBB.
+    pub accent: u64 = 0x7c3aed
+    /// Show a small window for each download while it runs, and one when it is done.
+    pub progress: bool = true
+    pub done: bool = true
+    /// The first-run setup was finished.
+    pub welcomed: bool = false
 }
 
 pub fn Settings.parse(text: str) -> Settings {
     let s = std.json.decode<Settings>(text) ?? Settings {}
     s.connections = std.num.clamp(s.connections, 1, 32)
     s.at_once = std.num.clamp(s.at_once, 1, MOST_AT_ONCE)
+    s.accent = std.num.min(s.accent, 0xffffff)
     s.retries = std.num.clamp(s.retries, 1, 50)
     s
 }

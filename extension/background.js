@@ -1,4 +1,5 @@
-import { DEFAULT_ENDINGS, classify, decide, headerMap, isDownload, itemKey, shouldPeek, sizeOf, sniff } from "./classify.js";
+import { ink } from "./look.js";
+import { DEFAULT_ENDINGS, classify, decide, headerMap, isDownload, isYouTube, itemKey, pageKind, shouldPeek, sizeOf, sniff } from "./classify.js";
 
 const HOST = "app.snifang.bridge";
 const WEB = { urls: ["http://*/*", "https://*/*"] };
@@ -11,11 +12,33 @@ const requests = new Map(); // requestId -> { headers, range }
 const tabs = new Map(); // tabId -> Map(key -> item)
 const recent = new Map(); // address -> time, so one click is not taken twice
 const declined = new Map(); // address -> time, so the browser is then left alone
+const HELLO_MS = 120000;
 const settings = { takeover: true, endings: DEFAULT_ENDINGS, skip: [] };
 
 browser.storage.local.get(settings).then((s) => Object.assign(settings, s));
 browser.storage.onChanged.addListener((c) => { for (const k in c) if (k in settings) settings[k] = c[k].newValue ?? settings[k]; });
-browser.browserAction.setBadgeBackgroundColor({ color: "#c81e32" });
+
+/** The app answers with its color, so the button on videos matches it. */
+function heard(reply) {
+  const connected = !!reply;
+  const now = { connected };
+  if (reply && /^#[0-9a-f]{6}$/.test(reply.accent)) {
+    now.accent = reply.accent;
+    browser.browserAction.setBadgeBackgroundColor({ color: now.accent });
+    browser.browserAction.setBadgeTextColor({ color: ink(now.accent) });
+  }
+  browser.storage.local.set(now);
+  return connected;
+}
+
+/** Tells the app that the browser is here. Keeps trying, so nothing ever has to be connected by hand. */
+const hello = () => browser.runtime.sendNativeMessage(HOST, { hello: true }).then(heard, () => heard(null));
+async function greet() {
+  setTimeout(greet, (await hello()) ? HELLO_MS : 10000);
+}
+browser.browserAction.setBadgeBackgroundColor({ color: "#7c3aed" });
+greet();
+browser.runtime.onInstalled.addListener((d) => { if (d.reason === "install") browser.tabs.create({ url: "welcome.html" }); });
 
 function add(tabId, item) {
   if (tabId < 0) return;
@@ -37,8 +60,9 @@ function badge(tabId) {
 
 async function send(item) {
   const reply = await browser.runtime.sendNativeMessage(HOST, {
-    url: item.url, headers: item.headers || [], media: !!item.media || item.kind === "stream", name: item.name || "",
+    url: item.url, headers: item.headers || [], media: !!item.media || item.kind === "stream", name: item.name || "", ...(item.quality ? { quality: item.quality } : {}),
   });
+  heard(reply);
   if (!reply || !reply.ok) throw new Error((reply && reply.error) || "the app did not accept the download");
 }
 
@@ -148,10 +172,7 @@ browser.tabs.onRemoved.addListener((id) => tabs.delete(id));
 browser.downloads.onCreated.addListener(async (d) => {
   if (!settings.takeover || d.incognito || d.byExtensionId || !/^https?:/i.test(d.url) || skipped(d.url, d.referrer || d.url)) return;
   if (Date.now() - (declined.get(d.url) || 0) < 60000) return;
-  const stored = await browser.cookies.getAll({ url: d.url, storeId: d.cookieStoreId, firstPartyDomain: null, partitionKey: {} }).catch(() => []);
-  const headers = ["User-Agent: " + navigator.userAgent];
-  if (stored.length) headers.push("Cookie: " + stored.map((c) => c.name + "=" + c.value).join("; "));
-  if (d.referrer) headers.push("Referer: " + d.referrer);
+  const headers = await headersFor(d.url, d.referrer, d.cookieStoreId);
   // Zen keeps downloading meanwhile. Pausing would make it ask again, which breaks links that work once.
   try {
     await send({ url: d.url, headers });
@@ -163,12 +184,68 @@ browser.downloads.onCreated.addListener(async (d) => {
   await browser.downloads.erase({ id: d.id });
 });
 
+/** Headers for a request the browser has not made itself. */
+async function headersFor(url, referrer, storeId) {
+  const headers = ["User-Agent: " + navigator.userAgent];
+  if (referrer) headers.push("Referer: " + referrer);
+  // YouTube works better signed out, and this keeps your account out of it.
+  if (isYouTube(url)) return headers;
+  const stored = await browser.cookies.getAll({ url, storeId, firstPartyDomain: null, partitionKey: {} }).catch(() => []);
+  if (stored.length) headers.push("Cookie: " + stored.map((c) => c.name + "=" + c.value).join("; "));
+  return headers;
+}
+
+async function sendPage(url, tab, quality) {
+  return send({ url, quality, media: true, headers: await headersFor(url, tab.url, tab.cookieStoreId) });
+}
+
+/** The page a player belongs to. In the main frame the tab knows about moves without a reload. */
+const pageOf = (sender) => (sender.frameId === 0 ? sender.tab.url : sender.url);
+
+/** A player started. Answers whether its quality can be chosen, or null if there is nothing to download. */
+function playerStarted(source, sender) {
+  const url = pageOf(sender);
+  const kind = pageKind(url);
+  if (!kind) return null;
+  const tabId = sender.tab.id;
+  const choices = kind === "known" || !/^https?:/i.test(source);
+  if (choices) {
+    if (!tabs.has(tabId)) tabs.set(tabId, new Map());
+    // One entry per frame, so the next video replaces the last one.
+    tabs.get(tabId).set("page:" + sender.frameId, { url, kind: "page", size: 0, headers: [] });
+    badge(tabId);
+  }
+  return { choices };
+}
+
+/** The button on a player. Takes the best thing known about that video. */
+async function grab(source, sender, quality) {
+  const url = pageOf(sender);
+  const items = [...(tabs.get(sender.tab.id) || new Map()).values()];
+  if (pageKind(url) !== "known") {
+    const direct = /^https?:/i.test(source);
+    const found = direct ? items.find((i) => i.url === source) : items.filter((i) => i.kind === "stream").pop();
+    if (found) return send({ ...found, quality, name: found.kind === "stream" ? sender.tab.title : "" });
+    if (direct) return send({ url: source, headers: await headersFor(source, url, sender.tab.cookieStoreId) });
+  }
+  return sendPage(url, sender.tab, quality);
+}
+
+const answer = (work) => work.then(() => ({ ok: true }), (e) => ({ ok: false, error: e.message }));
+
 browser.runtime.onMessage.addListener((m, sender) => {
+  if (sender.id === browser.runtime.id && sender.tab && /^https?:/i.test(sender.url)) {
+    if (m.cmd === "playing") return Promise.resolve(playerStarted(String(m.source), sender));
+    if (m.cmd === "grab") return answer(grab(String(m.source), sender, String(m.quality || "")));
+    return;
+  }
   if (sender.id !== browser.runtime.id || !sender.url.startsWith(browser.runtime.getURL(""))) return;
+  if (m.cmd === "hello") return hello();
   if (m.cmd === "list") return Promise.resolve([...(tabs.get(m.tabId) || new Map()).values()].map(({ headers, ...rest }) => rest));
+  if (m.cmd === "page") return answer(browser.tabs.get(m.tabId).then((tab) => sendPage(m.url || tab.url, tab, m.quality)));
   if (m.cmd === "send") {
     const known = [...(tabs.get(m.tabId) || new Map()).values()].find((i) => i.url === m.item.url);
-    return send({ ...m.item, headers: known ? known.headers : m.item.headers }).then(() => ({ ok: true }), (e) => ({ ok: false, error: e.message }));
+    return answer(send({ ...m.item, headers: known ? known.headers : m.item.headers }));
   }
 });
 
@@ -180,9 +257,7 @@ browser.menus.onClicked.addListener(async (info, tab) => {
   // A blob: player has no address of its own, so yt-dlp looks at the page.
   const usable = /^https?:/i.test(direct || "");
   const url = usable ? direct : tab.url;
-  const stored = await browser.cookies.getAll({ url, storeId: tab.cookieStoreId, firstPartyDomain: null, partitionKey: {} }).catch(() => []);
-  const headers = ["User-Agent: " + navigator.userAgent, "Referer: " + tab.url];
-  if (stored.length) headers.push("Cookie: " + stored.map((c) => c.name + "=" + c.value).join("; "));
+  const headers = await headersFor(url, tab.url, tab.cookieStoreId);
   send({ url, headers, media: !usable }).catch((e) => {
     browser.browserAction.setBadgeText({ text: "!" });
     browser.browserAction.setTitle({ title: "Snifang: " + e.message });

@@ -12,7 +12,7 @@ test "browser messages are checked" {
 fn media_job(name: str) -> Job {
     Job {
         id: 1, url: "https://a.test/x.m3u8", folder: "C:/d", headers: ["Referer: r", "X: 1\r\nEvil: 2"], media: true
-        name: name.clone(), path: "", state: .Active, received: 0, total: 0, error: "", part: "", unpack_only: false, stage: ""
+        name: name.clone(), path: "", state: .Active, received: 0, total: 0, error: "", part: "", unpack_only: false, stage: "", quality: ""
     }
 }
 
@@ -31,4 +31,23 @@ test "a removed job stops its worker" {
     b.remove(1)
     assert b.stopped(1)
     assert b.jobs.len() == 1
+}
+
+test "a chosen quality wins over the settings" {
+    let j = media_job("")
+    assert !media_args(j, Settings {}).contains("--format-sort")
+    assert media_args(j, Settings { quality: .P720 }).contains("res:720")
+    j.quality = "1440"
+    let a = media_args(j, Settings { quality: .P720 })
+    assert a.contains("res:1440") && a.contains("%(title).150B [%(id).40B] 1440p.%(ext)s")
+    j.quality = "audio"
+    assert media_args(j, Settings {}).contains("--extract-audio")
+    let bad = "{\"url\":\"https://a.test/v\",\"headers\":[],\"media\":true,\"name\":\"\",\"quality\":\"1 --x\"}"
+    assert Incoming.parse(bad).is_none()
+}
+
+test "colors are read and written" {
+    assert parse_color("#7c3aed") == .Some(0x7c3aed) && parse_color(" 0A0b0C ") == .Some(0x0a0b0c)
+    assert parse_color("#12345").is_none() && parse_color("#12345g").is_none() && parse_color("").is_none()
+    assert color_text(0x0a0b0c) == "#0a0b0c"
 }

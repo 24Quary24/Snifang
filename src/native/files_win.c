@@ -1,6 +1,7 @@
 #include <windows.h>
 #include <winioctl.h>
 #include <wincrypt.h>
+#include <shellapi.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -83,3 +84,32 @@ int snifang_unmask(const wchar_t *from, const wchar_t *to) {
     free(b);
     return result;
 }
+
+/* Points a registry key of the current user at a file. Browsers look there for their helpers. */
+int snifang_register(const wchar_t *key, const wchar_t *value) {
+    return RegSetKeyValueW(HKEY_CURRENT_USER, key, NULL, REG_SZ, value, (DWORD)((wcslen(value) + 1) * sizeof *value)) == ERROR_SUCCESS;
+}
+
+/* Opens a file as a double click would. */
+int snifang_open(const wchar_t *path) {
+    return (INT_PTR)ShellExecuteW(NULL, L"open", path, NULL, NULL, SW_SHOWNORMAL) > 32;
+}
+
+/* Resizes this program's window with that title, keeping its place. Sizes are for 100% scaling. */
+int snifang_resize(const wchar_t *title, int w, int h) {
+    for (HWND at = NULL; (at = FindWindowExW(NULL, at, NULL, title)) != NULL;) {
+        DWORD owner = 0;
+        GetWindowThreadProcessId(at, &owner);
+        if (owner != GetCurrentProcessId()) continue;
+        int dpi = (int)GetDpiForWindow(at);
+        RECT outer, inner;
+        if (!GetWindowRect(at, &outer) || !GetClientRect(at, &inner)) return 0;
+        int wide = MulDiv(w, dpi, 96) + (outer.right - outer.left) - inner.right;
+        int tall = MulDiv(h, dpi, 96) + (outer.bottom - outer.top) - inner.bottom;
+        return SetWindowPos(at, NULL, 0, 0, wide, tall, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) ? 1 : 0;
+    }
+    return 0;
+}
+
+/* The program runs at low priority, but its window must still react at once. */
+int snifang_front(void) { return SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) ? 1 : 0; }

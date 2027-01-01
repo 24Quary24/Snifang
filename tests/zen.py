@@ -1,8 +1,9 @@
 """Runs the extension in a real, hidden Zen with a throwaway profile, against a local site.
 
-Usage: python -I tests/zen.py build/snifang.exe [dist/snifang.xpi]
+Usage: python -I tests/zen.py build/snifang.exe [dist/snifang.xpi] [--youtube]
 Needs ffmpeg and yt-dlp. Adds the app's own browser entry to the registry for the test if it is missing.
 """
+import base64
 import hashlib
 import http.server
 import json
@@ -34,6 +35,11 @@ PAGE = b"""<!doctype html><title>Night Drive</title><body>
 fetch("/data/list.txt").then(r => r.text()); fetch("/api/track?id=7"); fetch("/style.json");
 fetch("/hls/seg0.png");</script>"""
 
+# A player that hides its address, as most big sites do.
+PLAYER = b"""<!doctype html><title>Hidden Player</title><meta property="og:video" content="http://HOST/clip.mp4">
+<body style="margin:0"><video id=v muted loop style="width:640px;height:360px"></video>
+<script>fetch("/clip.mp4?x").then(r => r.blob()).then(b => { v.src = URL.createObjectURL(b); v.play(); });</script>"""
+
 
 class Site(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -54,6 +60,8 @@ class Site(http.server.BaseHTTPRequestHandler):
         HITS.append((path, agent, self.headers.get("Cookie"), self.headers.get("Referer")))
         if path == "/":
             return self.reply(200, "text/html", PAGE)
+        if path == "/player":
+            return self.reply(200, "text/html", PLAYER.replace(b"HOST", self.headers["Host"].encode()))
         if path.startswith("/get/"):
             if "pass=ok" not in (self.headers.get("Cookie") or "") or not self.headers.get("Referer"):
                 return self.reply(403, "text/plain", b"no")
@@ -126,6 +134,7 @@ def make_media(folder):
         # The nastier trick: a real picture glued in front of the video.
         FILES[f"/hls2/{f.stem}.jpg"] = ("image/jpeg", logo + f.read_bytes())
     FILES["/clip.dat"] = ("application/octet-stream", (folder / "clip.mp4").read_bytes())
+    FILES["/clip.mp4"] = ("video/mp4", FILES["/clip.dat"][1])
     FILES["/api/track"] = ("application/octet-stream", (folder / "track.mp3").read_bytes())
     FILES["/logo.png"] = ("image/png", logo)
     FILES["/style.json"] = ("application/json", b"{}")
@@ -143,7 +152,7 @@ def wait_for(check, what, seconds=25):
 def main():
     exe = pathlib.Path(sys.argv[1]).resolve()
     # The packed extension is installed for good, the folder only until Zen closes.
-    addon = pathlib.Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else pathlib.Path(__file__).resolve().parent.parent / "extension"
+    addon = pathlib.Path(sys.argv[2]).resolve() if len(sys.argv) > 2 and sys.argv[2].endswith(".xpi") else pathlib.Path(__file__).resolve().parent.parent / "extension"
     zen_exe = r"C:\Program Files\Zen Browser\zen.exe"
     root = pathlib.Path(tempfile.mkdtemp(prefix="snif-zen-"))
     home, profile, media, saved = (root / n for n in ("home", "profile", "media", "browser"))
@@ -158,7 +167,7 @@ def main():
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     prefs = {
-        "marionette.port": port, "xpinstall.signatures.required": False, "browser.download.folderList": 2, "browser.download.dir": str(saved),
+        "marionette.port": port, "media.volume_scale": "0.0", "xpinstall.signatures.required": False, "browser.download.folderList": 2, "browser.download.dir": str(saved),
         "browser.download.useDownloadDir": True, "browser.shell.checkDefaultBrowser": False, "media.autoplay.default": 0,
         "zen.welcome-screen.seen": True, "app.update.enabled": False, "datareporting.policy.dataSubmissionEnabled": False,
         "toolkit.telemetry.enabled": False, "browser.safebrowsing.downloads.enabled": False, "extensions.update.enabled": False,
@@ -170,8 +179,8 @@ def main():
         before = winreg.QueryValue(winreg.HKEY_CURRENT_USER, KEY)
     except OSError:
         before = None
-    env = {**os.environ, "LOCALAPPDATA": str(home), "MOZ_REMOTE_ALLOW_SYSTEM_ACCESS": "1"}
-    (home / "Snifang" / "settings.json").write_text(json.dumps({"folder": str(home / "got").replace("\\", "/")}))
+    env = {**os.environ, "LOCALAPPDATA": str(home), "MOZ_REMOTE_ALLOW_SYSTEM_ACCESS": "1", "SNIFANG_TEST": "1"}
+    (home / "Snifang" / "settings.json").write_text(json.dumps({"folder": str(home / "got").replace("\\", "/"), "accent": 0x2563EB, "welcomed": True}))
     got = home / "got"
     window = zen = None
     bad = 0
@@ -186,7 +195,16 @@ def main():
         uuid = z.chrome(f"return WebExtensionPolicy.getByID('{ID}').mozExtensionHostname")
         time.sleep(1)
         # Zen starts on an empty tab that it hides from extensions, so use a normal one.
-        page = z.do("WebDriver:NewWindow", type="tab")["handle"]
+
+        def new_tab():
+            # While Zen is still starting, its first tab can be replaced under us.
+            try:
+                z.do("WebDriver:SwitchToWindow", handle=z.do("WebDriver:GetWindowHandles")[0])
+                return z.do("WebDriver:NewWindow", type="tab")["handle"]
+            except AssertionError:
+                return None
+
+        page = wait_for(new_tab, "a new tab")
         z.do("WebDriver:SwitchToWindow", handle=page)
         z.do("WebDriver:Navigate", url=f"http://127.0.0.1:{site.server_port}/")
         popup = z.do("WebDriver:NewWindow", type="tab")["handle"]
@@ -200,12 +218,18 @@ def main():
 
         def check(name, test):
             nonlocal bad
+            # YouTube changes without notice and needs the internet, so it is checked on its own.
+            if ("--youtube" in sys.argv) != (test is youtube):
+                return
             try:
                 test()
                 print("PASS", name, flush=True)
             except Exception as e:
                 bad += 1
                 print(f"FAIL {name}: {type(e).__name__}: {e}", flush=True)
+                if isinstance(e, OSError):
+                    time.sleep(1)
+                    print(f"    Zen's exit code: {zen.poll()}", flush=True)
 
         def look():
             # Tabs are numbered from 1; the page is whichever one has finds.
@@ -258,6 +282,118 @@ def main():
                 except PermissionError:
                     time.sleep(0.2)
 
+        def move(x, y, *then):
+            for left in range(20, -1, -1):
+                try:
+                    return z.do("WebDriver:PerformActions", actions=[{"type": "pointer", "id": "mouse", "actions": [{"type": "pointerMove", "x": int(x), "y": int(y)}, *then]}])
+                except AssertionError as e:
+                    # While a page is being rebuilt there is nothing to point at, and nothing was clicked.
+                    if "Failed to dispatch" not in str(e) or not left:
+                        raise
+                    time.sleep(0.25)
+
+        def hit(x, y, again=None):
+            """A real click, made only once the button is really under the mouse. `again` finds it anew when the page moved it."""
+            def there():
+                nonlocal x, y
+                try:
+                    if again:
+                        x, y = again() or (x, y)
+                    move(x, y)
+                except AssertionError:
+                    return False  # the page is being rebuilt right now
+                return z.js("return document.elementFromPoint(arguments[0], arguments[1])?.style.zIndex === '2147483647'", int(x), int(y))
+
+            wait_for(there, "the button under the mouse", 12)
+            move(x, y, {"type": "pointerDown", "button": 0}, {"type": "pointerUp", "button": 0})
+
+        def box():
+            """Where the button is: left, top, width, height."""
+            move(320, 200)
+            move(330, 210)
+            return z.js("const h = document.documentElement.lastElementChild, b = h.getBoundingClientRect(); return h.style.zIndex === '2147483647' && b.width ? [b.left, b.top, b.width, b.height] : null")
+
+        def minimised():
+            """Minimise it, reload, open the square and pick a quality."""
+            url = f"http://127.0.0.1:{site.server_port}/player"
+            old = set(got.glob("*"))
+            z.do("WebDriver:SwitchToWindow", handle=page)
+            z.do("WebDriver:Navigate", url=url)
+            b = wait_for(box, "the button")
+            assert b[2] > 250 and b[3] == 48, b
+            hit(b[0] + b[2] - 63, b[1] + 24)
+            wait_for(lambda: (box() or [0] * 4)[2:] == [48, 48], "the small square")
+            z.do("WebDriver:Navigate", url=url)
+            b = wait_for(box, "the square after a reload")
+            assert b[2:] == [48, 48], b
+            hit(b[0] + 24, b[1] + 24)
+            b = z.js("const b = document.documentElement.lastElementChild.getBoundingClientRect(); return [b.left, b.top, b.width, b.height]")
+            (pathlib.Path(sys.argv[1]).parent / "menu.png").write_bytes(base64.b64decode(z.do("WebDriver:TakeScreenshot", full=False, hash=False)["value"]))
+            # Best, 4K, 1440p, 1080p, 720p, 480p, audio, a line, and two more entries.
+            row = (b[3] - 56 - 12 - 13) / 9
+            hit(b[0] + 50, b[1] + 62 + row * 4.5)
+            f = wait_for(lambda: [f for f in set(got.glob("*")) - old if f.is_file()], "the video", 30)[0]
+            assert " 720p." in f.name, f.name
+
+        def press(url, ready):
+            """Opens a page, waits for the button on its player and clicks it with a real mouse event."""
+            old = set(got.glob("*"))
+            z.do("WebDriver:SwitchToWindow", handle=page)
+            z.do("WebDriver:Navigate", url=url)
+            z.js(ready)
+            find = ("const h = document.documentElement.lastElementChild; const b = h.getBoundingClientRect();"
+                    "return h.style.zIndex === '2147483647' && b.width ? [b.left + 40, b.top + 15] : null")
+
+            def spot():
+                move(320, 200)
+                move(330, 210)
+                # Nobody clicks a button that is still moving.
+                before = z.js(find)
+                time.sleep(0.6)
+                return before if before == z.js(find) else None
+
+            x, y = wait_for(spot, "the button")
+            if "--youtube" in sys.argv:
+                shot = z.do("WebDriver:TakeScreenshot", full=False, hash=False)["value"]
+                (pathlib.Path(sys.argv[1]).parent / "button.png").write_bytes(base64.b64decode(shot))
+            hit(x, y, spot)
+            if "--youtube" in sys.argv:
+                time.sleep(1.5)
+                (pathlib.Path(sys.argv[1]).parent / "after.png").write_bytes(base64.b64decode(z.do("WebDriver:TakeScreenshot", full=False, hash=False)["value"]))
+            return wait_for(lambda: [f for f in set(got.glob("*")) - old if f.is_file()], "the video", 30)[0]
+
+        def connected():
+            """The extension finds the app by itself, takes its color and shows the welcome page."""
+            z.do("WebDriver:SwitchToWindow", handle=popup)
+            z.do("WebDriver:Navigate", url=f"moz-extension://{uuid}/welcome.html")
+            state = lambda: z.js("return [document.getElementById('link').className, getComputedStyle(document.getElementById('done')).backgroundColor]")
+            wait_for(lambda: state() == ["link on", "rgb(37, 99, 235)"], "a connection in the app's color")
+            assert (home / "Snifang" / "browser.seen").exists()
+            opened = []
+            for h in z.do("WebDriver:GetWindowHandles"):
+                z.do("WebDriver:SwitchToWindow", handle=h)
+                opened.append(z.js("return location.pathname"))
+            assert opened.count("/welcome.html") == 2, opened
+
+        def button():
+            f = press(f"http://127.0.0.1:{site.server_port}/player", "")
+            assert f.stat().st_size > 1_000_000, f
+
+        def youtube():
+            z.do("WebDriver:SwitchToWindow", handle=page)
+            z.do("WebDriver:Navigate", url="https://www.youtube.com/robots.txt")
+            z.do("WebDriver:AddCookie", cookie={"name": "SOCS", "value": "CAI", "domain": ".youtube.com", "path": "/", "secure": True})
+            f = press("https://www.youtube.com/watch?v=jNQXAC9IVRw", "document.querySelector('video')?.play()")
+            print("    got", f.name, f.stat().st_size)
+
+            def listed():
+                nonlocal tab
+                tab = tab % 8 + 1
+                return any(d == "Video on this page" for _, d in found())
+
+            wait_for(listed, "the video in the popup", 15)
+
+        check("connects by itself, with a welcome page and the app's color", connected)
         check("finds disguised streams, video and audio, and nothing else", sniffing)
         check("downloads a playlist disguised as .txt", lambda: stream("list.txt"))
         check("downloads a playlist disguised as .png with pictures glued to its pieces", lambda: stream("cover.png"))
@@ -265,6 +401,9 @@ def main():
         check("takes over a link with a download attribute", lambda: taken("named", "notes.txt"))
         check("leaves a link that works once to the browser", lambda: left("once", "ticket.zip"))
         check("leaves a file behind a human check to the browser", lambda: left("human", "locked.zip"))
+        check("button on a player that hides its address", button)
+        check("the button minimises, stays small and offers qualities", minimised)
+        check("button on a real YouTube video", youtube)
         print("all passed" if not bad else f"{bad} failed; files in {root}")
         try:
             z.do("Marionette:Quit", flags=["eForceQuit"])

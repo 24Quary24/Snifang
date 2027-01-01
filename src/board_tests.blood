@@ -59,3 +59,17 @@ test "sizes read well" {
     assert size_text(117224646) == "111.7 MB"
     assert size_text(5368709120) == "5.0 GB"
 }
+
+test "connections are noted per job and go with it" {
+    let b = Board {}
+    b.link(1, 1, "Connecting", 0)
+    b.link(1, 1, "Receiving", 500)
+    b.link(1, 2, "Connecting", 0)
+    b.link(2, 1, "Receiving", 9)
+    b.show_parts(1, [100, 0])
+    b.show_parts(1, [100, 50])
+    assert b.links.len() == 3 && b.links[0].got == 500 && b.links[0].stage == "Receiving"
+    assert b.parts.len() == 1 && b.parts[0].cells[1] == 50
+    b.let_go(1)
+    assert b.links.len() == 1 && b.parts.is_empty()
+}

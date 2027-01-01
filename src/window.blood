@@ -9,7 +9,15 @@ pub enum Msg {
     Resume(u64)
     Remove(u64)
     Show(u64)
-    Connect
+    Guide
+    Step(u64)
+    Color(u32)
+    ShowAddon
+    Open(u64)
+    ShowCard(u64)
+    CloseCard(u64)
+    Details(u64)
+    Quit
     Unpack(u64)
     ClearDone
     Settings
@@ -21,9 +29,23 @@ pub enum Msg {
     Picked(Pick, u64)
     AddLogin
     DropLogin(u64)
+    Filter(Filter)
 }
 
-pub struct Shown { pub job: Job, pub speed: u64 }
+@derive(Copy, Eq)
+pub enum Filter { All, Active, Done, Failed }
+
+/// The main window, or the small one of a download.
+@derive(Copy, Eq)
+pub enum Win { Main, Card(u64) }
+
+@derive(Copy, Eq)
+pub struct Card { pub id: u64, pub details: bool }
+
+/// How many past speeds the graphs remember, four per second.
+pub const HISTORY: u64 = 74
+
+pub struct Shown { pub job: Job, pub speed: u64, pub history: Vec<u64> }
 
 pub struct Screen {
     pub rows: Vec<Shown> = []
@@ -31,87 +53,72 @@ pub struct Screen {
     pub note: str = ""
     pub form: Form = Form {}
     pub editing: bool = false
+    pub filter: Filter = .All
+    pub accent: u32 = 0x7c3aed
+    pub browser: Browser = .Never
+    /// The page of the first-run setup, from 1; 0 when it is done.
+    pub welcome: u64 = 0
+    pub cards: Vec<Card> = []
+    pub links: Vec<Link> = []
+    pub parts: Vec<Parts> = []
+    pub loaded: bool = false
+    pub progress: bool = true
+    pub done: bool = true
+    /// Small windows whose size must change.
+    pub resize: Vec<u64> = []
 }
 
-fn status_line(r: Shown) -> str {
-    let j = r.job
-    let got = size_text(j.received)
-    let of = if j.total > 0 { "$got of ${size_text(j.total)}" } else { got }
-    match j.state {
-        .Queued => "Waiting"
-        .Active => if !j.stage.is_empty() { "${j.stage}…" } else if r.speed > 0 { "$of  ·  ${size_text(r.speed)}/s" } else { of }
-        .Paused => "Paused  ·  $of"
-        .Done => if j.received > 0 { "Finished  ·  $got" } else { "Finished" }
-        .Failed => "Failed: ${j.error}"
+const MOST_CARDS: u64 = 5
+
+pub fn card_title(j: Job) -> str { "Download ${j.id}: ${clip(j.name, 60)}" }
+
+fn card_height(j: Job, details: bool) -> f32 {
+    if j.state == .Done || j.state == .Failed { CARD_DONE } else if details { CARD_TALL } else { CARD_H }
+}
+
+/// Progress first, so the taskbar and title bar say how far it is.
+fn Screen.card_heading(s: Screen, id: u64) -> str {
+    for r in s.rows {
+        let j = r.job
+        if j.id != id { continue }
+        if j.state == .Done { return "Finished" }
+        if j.state == .Failed { return "Failed" }
+        if j.total > 0 { return "${std.num.min(j.received * 100 / j.total, 100)}%  ·  Snifang" }
     }
+    "Snifang"
 }
 
-fn clip(s: str, most: u64) -> str {
-    if s.len() <= most { return s.clone() }
-    let cut = s.floor_char_boundary(most)
-    "${s[0..cut].clone()}…"
+fn Screen.close_card(mut s: Screen, id: u64) {
+    let keep: Vec<Card> = []
+    for c in s.cards { if c.id != id { keep.push(c) } }
+    s.cards = move keep
 }
 
-fn job_row(r: Shown, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
-    let j = r.job
-    let card = v.style(ui.Style { bg: .Some(t.surface), radius: 10.0, border_w: 1.0, border: .Some(t.border), pad: ui.Insets.all(14.0) })
-    let strong = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD) })
-    let muted = v.style(ui.Style { color: .Some(t.muted) })
-    let small = ui.kit.ButtonStyle { size: .Sm }
-    let quiet = ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }
-    v.col("job${j.id}", ui.Box { gap: 8.0, style: card }) { mut v =>
-        v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            v.text("name", clip(j.name, 64), strong)
-            v.space()
-            match j.state {
-                .Active | .Queued => ui.kit.button(mut v, "pause", "Pause", small, .Dark, .Pause(j.id))
-                .Paused => ui.kit.button(mut v, "resume", "Resume", small, .Dark, .Resume(j.id))
-                .Failed => ui.kit.button(mut v, "retry", "Try again", small, .Dark, .Resume(j.id))
-                .Done => ui.kit.button(mut v, "show", "Show in folder", small, .Dark, .Show(j.id))
-            }
-            if j.state == .Done && can_unpack(j.path) { ui.kit.button(mut v, "unpack", "Unpack", small, .Dark, .Unpack(j.id)) }
-            ui.kit.button(mut v, "remove", "Remove", quiet, .Dark, .Remove(j.id))
+fn Screen.show_card(mut s: Screen, id: u64) {
+    for c in s.cards { if c.id == id { return } }
+    if s.cards.len() < MOST_CARDS { s.cards.push(Card { id, details: false }) }
+}
+
+/// Opens small windows for downloads that started or ended since the last look.
+pub fn Screen.update_cards(mut s: Screen, rows: [Shown]) {
+    let first = !s.loaded
+    s.loaded = true
+    for r in rows {
+        let j = r.job
+        let before: Option<JobState> = .None
+        for old in s.rows { if old.job.id == j.id { before = .Some(old.job.state) } }
+        if first || before == .Some(j.state) { continue }
+        if j.state == .Active && s.progress { s.show_card(j.id) }
+        if (j.state == .Done || j.state == .Failed) && s.done { s.show_card(j.id) }
+        for i in 0..s.cards.len() {
+            if s.cards[i].id == j.id && !(j.state == .Paused || j.state == .Queued) { s.cards[i].details = s.cards[i].details && j.state == .Active; s.resize.push(j.id) }
         }
-        if j.state == .Active || j.state == .Paused {
-            let part = if j.total > 0 { (j.received.to_f64() / j.total.to_f64()).to_f32() } else { 0.0 }
-            ui.kit.progress_bar(mut v, "bar", part, 0.0, .Dark)
-        }
-        v.text("status", clip(status_line(r), 110), muted)
+        if j.state == .Done && !s.done { s.close_card(j.id) }
     }
-}
-
-pub fn draw(s: Screen, mut v: ui.View<Msg>) {
-    if s.editing { draw_settings(s.form, mut v); return }
-    let t = ui.Theme.dark()
-    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(24.0) })
-    let title = v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) })
-    let muted = v.style(ui.Style { color: .Some(t.muted) })
-    let speed: u64 = 0
-    for r in s.rows { speed += r.speed }
-    v.col("root", ui.Box { h: .Fill, gap: 16.0, style: root }) { mut v =>
-        v.row("head", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
-            v.text("title", "Snifang", title)
-            v.space()
-            if speed > 0 { v.text("speed", "${size_text(speed)}/s", muted) }
-            ui.kit.button(mut v, "clear", "Clear finished", ui.kit.ButtonStyle { kind: .Ghost }, .Dark, .ClearDone)
-            ui.kit.button(mut v, "connect", "Connect Zen", ui.kit.ButtonStyle { kind: .Ghost }, .Dark, .Connect)
-            ui.kit.button(mut v, "settings", "Settings", ui.kit.ButtonStyle { kind: .Ghost }, .Dark, .Settings)
-        }
-        ui.kit.field(mut v, "link", "Link to download", s.link, .Dark, { move c => Msg.Link(move c) })
-        v.row("actions", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            ui.kit.button(mut v, "add", "Download file", ui.kit.ButtonStyle { kind: .Primary }, .Dark, .Add(false))
-            ui.kit.button(mut v, "video", "Download video from page", ui.kit.ButtonStyle {}, .Dark, .Add(true))
-            v.space()
-            if !s.note.is_empty() { v.text("note", clip(s.note, 70), muted) }
-        }
-        if s.rows.is_empty() {
-            ui.kit.empty_state(mut v, "empty", "", "No downloads yet", "Paste a link above, or send one from the browser extension.", "", .Dark, .None)
-        } else {
-            v.scroll("list", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
-                for i in 0..s.rows.len() { job_row(s.rows[s.rows.len() - 1 - i], mut v) }
-            }
-        }
+    for c in s.cards.clone() {
+        let there = false
+        for r in rows { if r.job.id == c.id { there = true } }
+        if !there { s.close_card(c.id) }
     }
 }
 
@@ -210,19 +217,39 @@ fn load_board(file: str) -> Board needs { Native, std.sys.Fs, std.sys.Env } {
 
 /// Copies the shared list for drawing, and works out speeds from the last copy.
 fn refresh(mut s: Screen, board: std.sync.Mutex<Board>, elapsed_ms: u64) {
-    let jobs = board.with { b => b.jobs.clone() }
+    let (jobs, links, parts) = board.with { b => (b.jobs.clone(), b.links.clone(), b.parts.clone()) }
+    for i in 0..links.len() {
+        for old in s.links {
+            if old.job == links[i].job && old.no == links[i].no && links[i].got >= old.got {
+                links[i].speed = (old.speed * 3 + (links[i].got - old.got) * 1000 / std.num.max(elapsed_ms, 1)) / 4
+            }
+        }
+    }
+    s.links = move links
+    s.parts = move parts
     let rows: Vec<Shown> = []
     for j in jobs {
         let speed: u64 = 0
+        let history: Vec<u64> = []
         for old in s.rows {
             if old.job.id == j.id && j.state == .Active && j.received >= old.job.received {
                 let now = (j.received - old.job.received) * 1000 / std.num.max(elapsed_ms, 1)
                 speed = (old.speed * 3 + now) / 4
+                let from = if old.history.len() >= HISTORY { old.history.len() + 1 - HISTORY } else { 0 }
+                for i in from..old.history.len() { history.push(old.history[i]) }
+                history.push(speed)
             }
         }
-        rows.push(Shown { job: j.clone(), speed })
+        rows.push(Shown { job: j.clone(), speed, history: move history })
     }
+    s.update_cards(rows)
     s.rows = move rows
+}
+
+fn Screen.use_settings(mut s: Screen, now: Settings) {
+    s.accent = now.accent.to_u32()
+    s.progress = now.progress
+    s.done = now.done
 }
 
 pub fn run_window(exe: str) -> u8
@@ -233,20 +260,46 @@ pub fn run_window(exe: str) -> u8
     scope {
         let crew = fork { std.tasks.for_n_unordered(MOST_AT_ONCE, MOST_AT_ONCE, { _w => work(board, tar) }) }
         let s = Screen {}
+        // Tests must not touch the real browser link or put windows on the screen.
+        let hidden = !(std.sys.Env.var("SNIFANG_TEST") ?? "").is_empty()
+        if !hidden { let _ = connect_browsers(exe) }
+        let start = board.with { b => b.settings.clone() }
+        s.use_settings(start)
+        if !start.welcomed { s.welcome = 1; s.form = Form.of(start) }
+        let ticks: u64 = 0
+        let _ = Native.front()
         let last = std.time.Timer.start()
-        let r = ui.app.Runner.open<ui.app.Main, Msg>()
+        let r = ui.app.Runner.open<Win, Msg>()
         defer r.close()
         while r.next(mut s,
-            { _s, mut sh =>
-                sh.window(ui.app.MAIN, "Snifang", 820.0, 600.0)
+            { s, mut sh =>
+                sh.window_with(.Main, "Snifang", ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: 980.0, h: 690.0 }, min: .Some(ui.Size { w: 760.0, h: 480.0 }), toolbar: .Unified {} } })
+                sh.on_close(.Quit)
+                for c in s.cards {
+                    for r in s.rows {
+                        if r.job.id == c.id {
+                            sh.window_with(.Card(c.id), card_title(r.job), ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: CARD_W, h: card_height(r.job, false) }, visible: !hidden, toolbar: .Unified {} } })
+                            sh.on_close(.CloseCard(c.id))
+                        }
+                    }
+                }
                 sh.every("tick", std.time.millis(250), .Tick)
             },
-            { _id, s, mut v => draw(s, mut v) },
-            { mut s, move msg, mut _cmds =>
+            { id, s, mut v =>
+                v.col("window", ui.Box { h: .Fill }) { mut v =>
+                    match id {
+                        .Main => { title_bar(mut v, "Snifang", s.accent); draw_main(s, mut v) }
+                        .Card(n) => { title_bar(mut v, s.card_heading(n), s.accent); draw_card(s, n, mut v) }
+                    }
+                }
+            },
+            { mut s, move msg, mut cmds =>
                 match move msg {
                     .Tick => {
                         let n = take_inbox(board)
                         if n > 0 { s.note = "Added from the browser" }
+                        if ticks % 4 == 0 { s.browser = browser_state() }
+                        ticks += 1
                         refresh(mut s, board, last.elapsed_ms())
                         last = std.time.Timer.start()
                         save_if_changed(board, file)
@@ -273,8 +326,9 @@ pub fn run_window(exe: str) -> u8
                     .Unpack(id) => board.with { mut b => b.ask_unpack(id) }
                     .ClearDone => board.with { mut b => b.clear_done() }
                     .Settings => { s.form = Form.of(board.with { b => b.settings.clone() }); s.editing = true }
-                    .Back => s.editing = false
-                    .Typed(which, c) => s.form.edit(which, c)
+                    .Filter(f) => s.filter = f
+                    .Back => { s.editing = false; s.use_settings(board.with { b => b.settings.clone() }) }
+                    .Typed(which, c) => { s.form.edit(which, c); if which == .Hex { s.accent = s.form.s.accent.to_u32() } }
                     .Flipped(which) => s.form.flip(which)
                     .Picked(which, i) => s.form.pick(which, i)
                     .AddLogin => s.form.add_login()
@@ -288,6 +342,7 @@ pub fn run_window(exe: str) -> u8
                             .Ok(new) => {
                                 if save_settings(new) {
                                     board.with { mut b => b.settings = new.clone() }
+                                    s.use_settings(new)
                                     s.editing = false
                                     s.note = "Settings saved"
                                 } else { s.form.note = "Could not save the settings" }
@@ -295,12 +350,56 @@ pub fn run_window(exe: str) -> u8
                             .Err(why) => s.form.note = why
                         }
                     }
-                    .Connect => {
-                        s.note = if connect_browsers(exe) { "Zen connected. Now load the extension." } else { "Could not connect the browser" }
+                    .Guide => { s.form = Form.of(board.with { b => b.settings.clone() }); s.welcome = 2 }
+                    .Color(c) => { s.form.color(c); s.accent = c }
+                    .Step(n) => {
+                        if n <= WELCOME_PAGES { s.welcome = n } else {
+                            s.form.s.welcomed = true
+                            match s.form.finish() {
+                                .Ok(new) => {
+                                    if save_settings(new) {
+                                        board.with { mut b => b.settings = new.clone() }
+                                        s.use_settings(new)
+                                        s.welcome = 0
+                                    } else { s.form.note = "Could not save the settings" }
+                                }
+                                .Err(why) => { s.form.note = why; s.welcome = 1 }
+                            }
+                        }
                     }
+                    .ShowAddon => {
+                        let file = std.path.join(std.path.parent(exe.replace("\\", "/")) ?? ".", "snifang.xpi")
+                        ui.desktop.reveal_file(file.replace("/", "\\")) catch { _ => s.form.note = "snifang.xpi is not next to the app. Download it from the Snifang page." }
+                    }
+                    .Open(id) => {
+                        for row in s.rows {
+                            if row.job.id == id && Native.open_file(std.sys.utf8_to_utf16_nul(row.job.path.replace("/", "\\"))) != 1 { s.note = "That file could not be opened" }
+                        }
+                        s.close_card(id)
+                    }
+                    .ShowCard(id) => s.show_card(id)
+                    .CloseCard(id) => s.close_card(id)
+                    .Details(id) => {
+                        for i in 0..s.cards.len() {
+                            if s.cards[i].id == id { s.cards[i].details = !s.cards[i].details; s.resize.push(id) }
+                        }
+                    }
+                    .Quit => cmds.quit()
                 }
             },
-        ) {}
+        ) {
+            let later: Vec<u64> = []
+            for id in s.resize {
+                for c in s.cards {
+                    if c.id != id { continue }
+                    for r in s.rows {
+                        // The window may still be opening or have its old title. Then try again next time.
+                        if r.job.id == id && Native.resize(std.sys.utf8_to_utf16_nul(card_title(r.job)), CARD_W.to_i32(), card_height(r.job, c.details).to_i32()) != 1 { later.push(id) }
+                    }
+                }
+            }
+            s.resize = move later
+        }
         board.with { mut b => b.quit = true }
         let _ = std.tasks.Task.join(move crew)
     }

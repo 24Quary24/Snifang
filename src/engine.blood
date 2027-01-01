@@ -21,6 +21,10 @@ pub shareable extern service Native {
     fn unmask(@ptr from: [u16], @ptr to: [u16]) -> i32 = "snifang_unmask"
     fn prepare() -> i32 = "snifang_prepare"
     fn seal(@ptr text: [u8], len: u32, @ptr mut out: [u8], cap: u32, open: i32) -> u32 = "snifang_seal"
+    fn register(@ptr key: [u16], @ptr value: [u16]) -> i32 = "snifang_register"
+    fn open_file(@ptr path: [u16]) -> i32 = "snifang_open"
+    fn front() -> i32 = "snifang_front"
+    fn resize(@ptr title: [u16], w: i32, h: i32) -> i32 = "snifang_resize"
     fn relay(mode: i32, @ptr host: [u8], port: u32, @ptr user: [u8], @ptr pass: [u8]) -> u32 = "snifang_relay"
 }
 
@@ -104,10 +108,11 @@ fn url_tag(url: str) -> str {
 
 /// Adds `n` received bytes to the job and keeps to the speed limit. Fails `Stopped` when the job
 /// was paused or removed.
-fn report(board: std.sync.Mutex<Board>, id: u64, n: u64) needs { std.sys.Clock, std.tasks.Tasks } fails { NetError } {
+fn report(board: std.sync.Mutex<Board>, id: u64, me: u64, n: u64) needs { std.sys.Clock, std.tasks.Tasks } fails { NetError } {
     let now = (std.time.wall_ns() / 1_000_000).to_u64()
     let (stop, wait) = board.with { mut b =>
         if b.find(id) is .Some(i) { b.jobs[i].received = b.jobs[i].received + n }
+        b.link(id, me, "Receiving", n)
         (b.stopped(id), b.pace(n, now))
     }
     if stop { fail .Stopped }
@@ -203,7 +208,7 @@ fn run_from(session: u64, board: std.sync.Mutex<Board>, req: Request, live: std.
                 if got == 0 { fail .Short }
                 write_all(fd, at, buf[0..got])?
                 at += got
-                live.with { mut l =>
+                let shown: Option<Vec<u64>> = live.with { mut l =>
                     l.saved.done[i] = l.saved.done[i] + got
                     let now = clock.elapsed_ms()
                     if now >= l.last_save_ms + SAVE_EVERY_MS {
@@ -211,9 +216,11 @@ fn run_from(session: u64, board: std.sync.Mutex<Board>, req: Request, live: std.
                         let text = std.json.encode(l.saved)
                         // A missed save only costs some repeated downloading after a crash.
                         std.sys.Fs.write_atomic(state_path, std.bytes.of_str(text)) ?? ()
-                    }
+                        Option.Some(l.saved.cells())
+                    } else { Option.None }
                 }
-                report(board, req.id, got)?
+                report(board, req.id, me, got)?
+                if shown is .Some(c) { board.with { mut b => b.show_parts(req.id, c.clone()) } }
             }
             if at >= limit { return }
             if !live.with({ mut l => l.go_on(i + 1, me) }) { return }
@@ -239,19 +246,20 @@ fn connection(session: u64, board: std.sync.Mutex<Board>, req: Request, live: st
         match move r {
             .Ok(_) => {
                 tries = 0
-                if live.with({ mut l => l.claim(me) }) is .Some(c) { i = c } else { return }
+                if live.with({ mut l => l.claim(me) }) is .Some(c) { i = c } else { board.with { mut b => b.link(req.id, me, "Finished", 0) }; return }
             }
             .Err(e) => {
                 let moved = i != started || live.with({ l => l.saved.done[i] }) > before
                 tries = if moved { 0 } else { tries + 1 }
                 let refused = e is .Status { .. }
                 if (refused || tries >= 3) && e.can_drop() {
-                    if live.with({ mut l => l.give_up(i, me) }) { return }
+                    if live.with({ mut l => l.give_up(i, me) }) { board.with { mut b => b.link(req.id, me, "Refused by the site", 0) }; return }
                 }
                 if !e.transient() || tries >= req.retries {
                     live.with { mut l => if l.error.is_none() { l.error = .Some(move e) } }
                     return
                 }
+                board.with { mut b => b.link(req.id, me, "Trying again", 0) }
                 pause(board, req.id, tries, e)
             }
         }
@@ -278,7 +286,7 @@ fn stream_whole(board: std.sync.Mutex<Board>, id: u64, r: Reply, part: str) need
         if got == 0 { break }
         write_all(fd, at, buf[0..got])?
         at += got
-        report(board, id, got)?
+        report(board, id, 1, got)?
     }
     if r.length is .Some(n) { if n != at { fail .Short } }
 }
@@ -352,6 +360,7 @@ pub fn download(session: u64, board: std.sync.Mutex<Board>, req: Request) -> str
     let count = saved.done.len()
     let have: u64 = 0
     for n in saved.done { have += n }
+    board.with { mut b => b.show_parts(req.id, saved.cells()) }
     describe(board, req.id, name, part, have, size)
     let clock = std.time.Timer.start()
     let fd = open_part(part, !resumed) catch { x => { first.close(); fail move x } }
@@ -371,6 +380,7 @@ pub fn download(session: u64, board: std.sync.Mutex<Board>, req: Request) -> str
     let live = std.sync.Mutex.new(Live { saved: move saved, holder: move holder, sure: Vec.filled(count, false), active: crew })
     std.tasks.for_n_unordered(crew, crew, { n =>
         let opened: Option<Reply> = if n == 0 && use_first { .Some(first.clone()) } else { .None }
+        board.with { mut b => b.link(req.id, n + 1, "Connecting", 0) }
         connection(session, board, req, live, fd, state_path, clock, n + 1, opened)
     })
     let end = std.sync.Mutex.into_inner(move live)

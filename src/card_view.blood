@@ -1,0 +1,112 @@
+/// The small window of one download: progress, then the result.
+namespace dm
+
+pub const CARD_W: f32 = 480.0
+pub const CARD_H: f32 = 314.0
+pub const CARD_DONE: f32 = 224.0
+pub const CARD_TALL: f32 = 624.0
+
+fn fact(mut v: ui.View<Msg>, width: f32, key: str, label: str, value: str) {
+    let small = v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_REGULAR), color: rgb(0xa1a1aa) })
+    let strong = v.style(ui.Style { font: ui.Font.sized(13.5, ui.FACE_SEMIBOLD) })
+    v.col(key, ui.Box { w: .Fixed(width), gap: 2.0 }) { mut v =>
+        v.text("label", label, small)
+        v.text("value", value, strong)
+    }
+}
+
+/// The file from start to end: filled where it has arrived.
+fn parts_map(mut v: ui.View<Msg>, cells: [u64], accent: u32) {
+    v.row("map", ui.Box { h: .Fixed(18.0), gap: 1.0 }) { mut v =>
+        for i in 0..cells.len() {
+            let c = if cells[i] >= 100 { accent } else if cells[i] > 0 { mix(accent, 0, 45) } else { 0x2b2b31 }
+            let st = v.style(ui.Style { bg: rgb(c) })
+            v.rect("c$i", ui.Box { w: .Fill, h: .Fill, style: st })
+        }
+    }
+}
+
+fn details(s: Screen, j: Job, mut v: ui.View<Msg>) {
+    let muted = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: rgb(0xa1a1aa) })
+    let plain = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
+    for p in s.parts { if p.job == j.id { parts_map(mut v, p.cells, s.accent) } }
+    let any = false
+    for l in s.links { if l.job == j.id { any = true } }
+    if !any {
+        v.text("none", if j.media { "This video comes in many small pieces, so there are no fixed connections to show." } else { "No open connections." }, muted)
+        v.space()
+        return
+    }
+    v.scroll("links", ui.Box { h: .Fill, gap: 0.0 }) { mut v =>
+        for l in s.links {
+            if l.job != j.id { continue }
+            v.row("l${l.no}", ui.Box { h: .Fixed(26.0), align: .Center, gap: 8.0 }) { mut v =>
+                v.row("no", ui.Box { w: .Fixed(28.0) }) { mut v => v.text("t", "${l.no}", muted) }
+                v.row("stage", ui.Box { w: .Fixed(150.0) }) { mut v => v.text("t", l.stage, plain) }
+                v.row("got", ui.Box { w: .Fill }) { mut v => v.text("t", size_text(l.got), plain) }
+                v.row("speed", ui.Box { w: .Fixed(96.0) }) { mut v => v.text("t", if l.speed > 0 && l.stage == "Receiving" { "${size_text(l.speed)}/s" } else { "" }, muted) }
+            }
+        }
+    }
+}
+
+pub fn draw_card(s: Screen, id: u64, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(18.0) })
+    let title = v.style(ui.Style { font: ui.Font.sized(14.5, ui.FACE_SEMIBOLD) })
+    let big = v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_SEMIBOLD) })
+    let muted = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: rgb(0xa1a1aa) })
+    let wide = false
+    for c in s.cards { if c.id == id { wide = c.details } }
+    for r in s.rows {
+        if r.job.id != id { continue }
+        let j = r.job
+        let (icon, color) = kind_look(j)
+        let ended = j.state == .Done || j.state == .Failed
+        let tile = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(if j.state == .Done { 0x34d17b } else if ended { 0xff6b76 } else { color }, 0.16)), radius: ROUND })
+        v.col("card", ui.Box { h: .Fill, gap: 14.0, style: root }) { mut v =>
+            v.row("top", ui.Box { gap: 13.0, align: .Center }) { mut v =>
+                v.row("tile", ui.Box { w: .Fixed(42.0), h: .Fixed(42.0), align: .Center, justify: .Center, style: tile }) { mut v =>
+                    if j.state == .Done { symbol(mut v, "checkmark", 20.0, 0x34d17b) }
+                    else if ended { symbol(mut v, "exclamationmark.triangle", 20.0, 0xff6b76) }
+                    else { symbol(mut v, icon, 20.0, color) }
+                }
+                v.col("names", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                    v.text("name", clip(j.name, 42), title)
+                    v.text("state", if j.state == .Done { "Download finished" } else if ended { clip(j.error, 54) } else if !j.stage.is_empty() { "${j.stage}…" } else if j.state == .Paused { "Paused" } else if j.state == .Queued { "Waiting" } else { "Downloading" }, muted)
+                }
+                if !ended && j.total > 0 { v.text("percent", "${std.num.min(j.received * 100 / j.total, 100)}%", big) }
+            }
+            if ended {
+                v.text("where", clip(if j.state == .Done { j.path.replace("/", "\\") } else { j.url.clone() }, 66), muted)
+                v.space()
+                v.row("act", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    if j.state == .Done {
+                        press(mut v, "open", "Open", .Main(s.accent), .Open(id))
+                        press(mut v, "show", "Show in folder", .Plain, .Show(id))
+                    } else { press(mut v, "again", "Try again", .Main(s.accent), .Resume(id)) }
+                    v.space()
+                    press(mut v, "close", "Close", .Bare, .CloseCard(id))
+                }
+            } else {
+                bar(mut v, "bar", if j.total > 0 { (j.received.to_f64() / j.total.to_f64()).to_f32() } else { 0.0 }, if j.state == .Active { s.accent } else { 0x6b6b76 })
+                let open: u64 = 0
+                for l in s.links { if l.job == id && l.stage == "Receiving" { open += 1 } }
+                v.row("facts", ui.Box { gap: 10.0 }) { mut v =>
+                    fact(mut v, 156.0, "got", "Downloaded", if j.total > 0 { "${size_text(j.received)} of ${size_text(j.total)}" } else { size_text(j.received) })
+                    fact(mut v, 88.0, "speed", "Speed", if r.speed > 0 { "${size_text(r.speed)}/s" } else { "–" })
+                    fact(mut v, 88.0, "left", "Time left", if r.speed > 0 && j.total > j.received { time_text((j.total - j.received) / r.speed) } else { "–" })
+                    fact(mut v, 78.0, "open", "Connections", if open > 0 { "$open" } else { "–" })
+                }
+                graph(mut v, "graph", r.history, HISTORY, 34.0, s.accent)
+                if wide { details(s, j, mut v) } else { v.space() }
+                v.row("act", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    press(mut v, "details", if wide { "Hide details" } else { "Details" }, .Plain, .Details(id))
+                    v.space()
+                    press(mut v, "cancel", "Cancel", .Bare, .Remove(id))
+                    if j.state == .Paused { press(mut v, "go", "Resume", .Main(s.accent), .Resume(id)) } else { press(mut v, "pause", "Pause", .Main(s.accent), .Pause(id)) }
+                }
+            }
+        }
+    }
+}

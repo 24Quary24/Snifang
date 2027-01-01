@@ -2,10 +2,10 @@
 namespace dm
 
 @derive(Copy, Eq)
-pub enum Box1 { Folder, Limit, Host, Port, User, Pass, Site, SiteUser, SitePass }
+pub enum Box1 { Folder, Limit, Host, Port, User, Pass, Site, SiteUser, SitePass, Hex }
 
 @derive(Copy, Eq)
-pub enum Flip { Sort, Unpack, DropArchive }
+pub enum Flip { Sort, Unpack, DropArchive, Progress, Done }
 
 @derive(Copy, Eq)
 pub enum Pick { Connections, AtOnce, Retries, Quality, Proxy }
@@ -26,6 +26,7 @@ pub struct Form {
     pub site: ui.TextField = ui.TextField {}
     pub site_user: ui.TextField = ui.TextField {}
     pub site_pass: ui.TextField = ui.TextField {}
+    pub hex: ui.TextField = ui.TextField {}
     pub note: str = ""
 }
 
@@ -36,6 +37,7 @@ pub fn Form.of(s: Settings) -> Form {
     f.host.set(s.proxy_host)
     f.port.set(if s.proxy_port == 0 { "" } else { "${s.proxy_port}" })
     f.user.set(s.proxy_user)
+    f.hex.set(color_text(s.accent))
     f
 }
 
@@ -50,6 +52,10 @@ pub fn Form.edit(mut f: Form, which: Box1, c: ui.FieldChange) {
         .Site => { let _ = f.site.apply_change(c) }
         .SiteUser => { let _ = f.site_user.apply_change(c) }
         .SitePass => { let _ = f.site_pass.apply_change(c) }
+        .Hex => {
+            let _ = f.hex.apply_change(c)
+            if parse_color(f.hex.value) is .Some(n) { f.s.accent = n }
+        }
     }
 }
 
@@ -58,7 +64,14 @@ pub fn Form.flip(mut f: Form, which: Flip) {
         .Sort => f.s.sort = !f.s.sort
         .Unpack => f.s.unpack = !f.s.unpack
         .DropArchive => f.s.drop_archive = !f.s.drop_archive
+        .Progress => f.s.progress = !f.s.progress
+        .Done => f.s.done = !f.s.done
     }
+}
+
+pub fn Form.color(mut f: Form, c: u32) {
+    f.s.accent = c.to_u64()
+    f.hex.set(color_text(f.s.accent))
 }
 
 pub fn Form.pick(mut f: Form, which: Pick, i: u64) {
@@ -107,6 +120,7 @@ pub fn Form.finish(f: Form) -> Result<Settings, str> {
     let .Some(kb) = limit else { return .Err("The speed limit must be a whole number; 0 means no limit") }
     if kb > 100_000_000 { return .Err("That speed limit is too large") }
     s.limit_kb = kb
+    if parse_color(f.hex.value).is_none() { return .Err("The color must look like #7c3aed") }
     s.proxy_host = f.host.value.trim().clone()
     s.proxy_user = f.user.value.clone()
     if !f.pass.value.is_empty() { s.proxy_pass = f.pass.value.clone() }
@@ -131,16 +145,16 @@ fn names(list: [u64]) -> Vec<str> {
     out
 }
 
-fn choice(mut v: ui.View<Msg>, key: str, label: str, labels: [str], at: u64, which: Pick) {
+fn choice(mut v: ui.View<Msg>, a: u32, key: str, label: str, labels: [str], at: u64, which: Pick) {
     v.row(key, ui.Box { gap: 12.0, align: .Center }) { mut v =>
         v.text("label", label, v.style(ui.Style {}))
         v.space()
-        ui.kit.segments(mut v, "pick", labels, at, 380.0, .Dark, { i => Msg.Picked(which, i) })
+        options(mut v, a, "pick", labels, at, 380.0, { i => Msg.Picked(which, i) })
     }
 }
 
-fn flip(mut v: ui.View<Msg>, key: str, label: str, on: bool, which: Flip) {
-    v.col(key, ui.Box { w: .Fill }) { mut v => ui.kit.switch(mut v, "switch", label, on, .Flipped(which), .Dark) }
+fn flip(mut v: ui.View<Msg>, a: u32, key: str, label: str, on: bool, which: Flip) {
+    v.col(key, ui.Box { w: .Fill }) { mut v => toggle(mut v, a, "switch", label, on, .Flipped(which)) }
 }
 
 /// A text box with its label above, so the label stays when the box is filled.
@@ -148,7 +162,7 @@ fn box(mut v: ui.View<Msg>, key: str, label: str, f: ui.TextField, which: Box1) 
     let small = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(ui.Theme.dark().muted) })
     v.col(key, ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
         v.text("label", label, small)
-        ui.kit.field(mut v, "field", "", f, .Dark, { move c => Msg.Typed(which, move c) })
+        text_box(mut v, "field", "", f, { move c => Msg.Typed(which, move c) })
     }
 }
 
@@ -158,40 +172,50 @@ pub fn draw_settings(f: Form, mut v: ui.View<Msg>) {
     let title = v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) })
     let part = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD) })
     let muted = v.style(ui.Style { color: .Some(t.muted) })
-    let card = v.style(ui.Style { bg: .Some(t.surface), radius: 10.0, border_w: 1.0, border: .Some(t.border), pad: ui.Insets.all(16.0) })
+    let card = v.style(ui.Style { bg: .Some(t.surface), radius: ROUND, border_w: 1.0, border: .Some(t.border), pad: ui.Insets.all(16.0) })
     let s = f.s
+    let a = s.accent.to_u32()
     v.col("settings", ui.Box { h: .Fill, gap: 14.0, style: root }) { mut v =>
         v.row("head", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
             v.text("title", "Settings", title)
             v.space()
-            ui.kit.button(mut v, "back", "Cancel", ui.kit.ButtonStyle { kind: .Ghost }, .Dark, .Back)
-            ui.kit.button(mut v, "save", "Save", ui.kit.ButtonStyle { kind: .Primary }, .Dark, .Save)
+            press(mut v, "back", "Cancel", .Bare, .Back)
+            press(mut v, "save", "Save", .Main(a), .Save)
         }
         if !f.note.is_empty() { v.text("note", f.note, muted) }
         v.scroll("parts", ui.Box { h: .Fill, gap: 14.0 }) { mut v =>
+            v.col("look", ui.Box { gap: 12.0, style: card }) { mut v =>
+                v.text("t", "Look", part)
+                v.row("color", ui.Box { gap: 16.0, align: .End }) { mut v =>
+                    v.col("ready", ui.Box { w: .Hug }) { mut v => swatches(mut v, "colors", a) }
+                    box(mut v, "hex", "Your own color", f.hex, .Hex)
+                }
+                flip(mut v, a, "progress", "Show a small window for each download", s.progress, .Progress)
+                flip(mut v, a, "done", "Show a popup when a download finishes", s.done, .Done)
+            }
             v.col("files", ui.Box { gap: 12.0, style: card }) { mut v =>
                 v.text("t", "Saving files", part)
                 v.row("where", ui.Box { gap: 8.0, align: .End }) { mut v =>
                     box(mut v, "folder", "Save to", f.folder, .Folder)
-                    ui.kit.button(mut v, "browse", "Browse", ui.kit.ButtonStyle {}, .Dark, .Browse)
+                    press(mut v, "browse", "Browse", .Plain, .Browse)
                 }
-                flip(mut v, "sort", "Sort into Videos, Music, Archives and so on", s.sort, .Sort)
-                flip(mut v, "unpack", "Unpack archives when they finish", s.unpack, .Unpack)
-                flip(mut v, "drop", "Delete the archive after unpacking", s.drop_archive, .DropArchive)
+                flip(mut v, a, "sort", "Sort into Videos, Music, Archives and so on", s.sort, .Sort)
+                flip(mut v, a, "unpack", "Unpack archives when they finish", s.unpack, .Unpack)
+                flip(mut v, a, "drop", "Delete the archive after unpacking", s.drop_archive, .DropArchive)
             }
             v.col("speed", ui.Box { gap: 12.0, style: card }) { mut v =>
                 v.text("t", "Downloading", part)
-                choice(mut v, "conns", "Connections per file", names(CONNECTIONS), index_of(CONNECTIONS, s.connections), .Connections)
-                choice(mut v, "once", "Downloads at the same time", names(AT_ONCE), index_of(AT_ONCE, s.at_once), .AtOnce)
-                choice(mut v, "tries", "Tries before giving up", names(RETRIES), index_of(RETRIES, s.retries), .Retries)
+                choice(mut v, a, "conns", "Connections per file", names(CONNECTIONS), index_of(CONNECTIONS, s.connections), .Connections)
+                choice(mut v, a, "once", "Downloads at the same time", names(AT_ONCE), index_of(AT_ONCE, s.at_once), .AtOnce)
+                choice(mut v, a, "tries", "Tries before giving up", names(RETRIES), index_of(RETRIES, s.retries), .Retries)
                 let q: u64 = match s.quality { .Best => 0, .P1080 => 1, .P720 => 2, .Audio => 3 }
-                choice(mut v, "quality", "Video quality", ["Best", "1080p", "720p", "Audio only"], q, .Quality)
+                choice(mut v, a, "quality", "Video quality", ["Best", "1080p", "720p", "Audio only"], q, .Quality)
                 box(mut v, "limit", "Speed limit in KB per second (0 = none)", f.limit, .Limit)
             }
             v.col("proxy", ui.Box { gap: 12.0, style: card }) { mut v =>
                 v.text("t", "Proxy", part)
                 let p: u64 = match s.proxy { .System => 0, .Direct => 1, .Http => 2, .Socks => 3 }
-                choice(mut v, "mode", "Connect through", ["Windows", "None", "HTTP", "SOCKS5"], p, .Proxy)
+                choice(mut v, a, "mode", "Connect through", ["Windows", "None", "HTTP", "SOCKS5"], p, .Proxy)
                 if p >= 2 {
                     v.row("where", ui.Box { gap: 8.0 }) { mut v =>
                         box(mut v, "host", "Address", f.host, .Host)
@@ -205,19 +229,19 @@ pub fn draw_settings(f: Form, mut v: ui.View<Msg>) {
             }
             v.col("logins", ui.Box { gap: 12.0, style: card }) { mut v =>
                 v.text("t", "Site logins", part)
-                v.text("why", "For sites that ask for a name and password. Sites you use in Zen already work.", muted)
+                v.text("why", "For sites that ask for a name and password. Sites you are signed in to in your browser already work.", muted)
                 for i in 0..s.logins.len() {
                     v.row("login$i", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                         v.text("site", clip("${s.logins[i].site}  ·  ${s.logins[i].user}", 70), v.style(ui.Style {}))
                         v.space()
-                        ui.kit.button(mut v, "drop", "Remove", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, .Dark, .DropLogin(i))
+                        press(mut v, "drop", "Remove", .Bare, .DropLogin(i))
                     }
                 }
                 v.row("new", ui.Box { gap: 8.0, align: .End }) { mut v =>
                     box(mut v, "site", "Site", f.site, .Site)
                     box(mut v, "user", "User", f.site_user, .SiteUser)
                     box(mut v, "pass", "Password", f.site_pass, .SitePass)
-                    ui.kit.button(mut v, "add", "Add", ui.kit.ButtonStyle {}, .Dark, .AddLogin)
+                    press(mut v, "add", "Add", .Plain, .AddLogin)
                 }
             }
         }

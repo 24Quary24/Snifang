@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_ENDINGS, classify, decide, isDownload, itemKey, listed, shouldPeek, sizeOf, sniff } from "../extension/classify.js";
+import { DEFAULT_ENDINGS, classify, decide, isDownload, itemKey, listed, pageKind, shouldPeek, sizeOf, sniff } from "../extension/classify.js";
 
 const bytes = (...parts) => Uint8Array.from(parts.flatMap((p) => typeof p === "string" ? [...p].map((c) => c.charCodeAt(0)) : p));
 const ts = () => { const b = new Uint8Array(600); b[0] = b[188] = b[376] = b[564] = 0x47; return [...b]; };
@@ -66,4 +66,12 @@ test("endings, sizes and duplicates", () => {
   assert.equal(sizeOf({ "content-length": "100", "content-encoding": "gzip" }), 0);
   assert.equal(itemKey("https://a.test/v?id=1&range=0-9"), itemKey("https://a.test/v?id=1&range=10-19"));
   assert.notEqual(itemKey("https://a.test/v?id=1"), itemKey("https://a.test/v?id=2"));
+});
+
+test("only pages that hold a video are offered", () => {
+  assert.equal(pageKind("https://www.youtube.com/watch?v=abc"), "known");
+  assert.equal(pageKind("https://m.youtube.com/shorts/abc"), "known");
+  assert.equal(pageKind("https://www.youtube.com/"), null);
+  assert.equal(pageKind("https://notyoutube.com/watch?v=abc"), "maybe");
+  assert.equal(pageKind("about:blank"), null);
 });

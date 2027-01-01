@@ -133,3 +133,23 @@ pub fn url_name(url: str) -> str {
     if parts.len() < 4 { return "download" }
     percent_decode(parts[parts.len() - 1])
 }
+
+/// How full each of `CELLS` equal stretches of the file is, in percent.
+pub fn Saved.cells(s: Saved) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if s.total == 0 || s.chunk == 0 { return out }
+    for k in 0..CELLS {
+        let a = s.total / CELLS * k
+        let b = if k + 1 == CELLS { s.total } else { s.total / CELLS * (k + 1) }
+        if b <= a { out.push(0); continue }
+        let have: u64 = 0
+        for i in a / s.chunk..(b - 1) / s.chunk + 1 {
+            if i >= s.done.len() { break }
+            let from = std.num.max(i * s.chunk, a)
+            let to = std.num.min(i * s.chunk + s.done[i], b)
+            if to > from { have += to - from }
+        }
+        out.push(have * 100 / (b - a))
+    }
+    out
+}
