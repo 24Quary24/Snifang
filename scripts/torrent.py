@@ -36,6 +36,9 @@ def compiler():
 
 
 os.environ["VCPKG_DISABLE_METRICS"] = "1"
+# The compiler puts the names of source files into the program. This cuts off the folder of the project, which can
+# contain the name of whoever builds it. Given this way, because OpenSSL also writes its ordinary options down.
+os.environ["_CL_"] = f'"/d1trimfile:{ROOT}"'
 WORK.mkdir(parents=True, exist_ok=True)
 if not (VCPKG / ".git").exists():
     VCPKG.mkdir(exist_ok=True)
@@ -51,6 +54,8 @@ run("cmake", "-S", SOURCE, "-B", WORK / "out", "-G", "Ninja", "-DCMAKE_BUILD_TYP
     f"-DVCPKG_TARGET_TRIPLET={TRIPLET}", f"-DVCPKG_OVERLAY_TRIPLETS={SOURCE}", env=env)
 run("cmake", "--build", WORK / "out", env=env)
 made = WORK / "out" / "snifang-torrent.exe"
+if any(str(folder).encode() in made.read_bytes() for folder in (ROOT, pathlib.Path.home())):
+    sys.exit(f"{made} contains the name of a folder on this computer. Delete {VCPKG / 'installed'} and run this again")
 target = WORK / "snifang-torrent.exe"
 if not target.exists() or target.read_bytes() != made.read_bytes():
     target.write_bytes(made.read_bytes())
