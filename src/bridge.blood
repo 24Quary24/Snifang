@@ -10,8 +10,8 @@ pub const CHROMIUM: str = "chrome-extension://"
 /// The extensions for Chromium browsers that may use the app. The first is the one the app carries.
 /// The Chrome Web Store gives its edition another name, which belongs here too.
 const CHROMIUM_IDS: [str; 1] = ["ojnlkbkeikdkkhncknngmkohplmlgaca"]
-/// Where these browsers look for the app. Opera and Vivaldi use Chrome's place.
-const CHROMIUM_KEYS: [str; 4] = ["Google\\Chrome", "Microsoft\\Edge", "BraveSoftware\\Brave-Browser", "Chromium"]
+/// Where these browsers look for the app. Brave uses Chrome's place, as Opera and Vivaldi are said to.
+const CHROMIUM_KEYS: [str; 3] = ["Google\\Chrome", "Microsoft\\Edge", "Chromium"]
 const MAX_MESSAGE: u64 = 1_048_576
 
 @derive(std.Json, Eq, Show)

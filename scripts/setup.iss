@@ -140,7 +140,6 @@ begin
     if TakeBack(Data + '\app.snifang.bridge.chromium.json') then begin
       RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Google\Chrome' + HostKey);
       RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Microsoft\Edge' + HostKey);
-      RegDeleteKeyIncludingSubkeys(HKCU, 'Software\BraveSoftware\Brave-Browser' + HostKey);
       RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Chromium' + HostKey);
       DelTree(Data + '\chrome-extension', True, True, True);
     end;

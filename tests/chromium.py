@@ -25,8 +25,8 @@ sys.path.insert(0, str(ROOT / "tests"))
 from zen import FILES, HIDDEN, HITS, PAGE, REPORT, Site, make_media, wait_for  # noqa: E402
 
 BROWSER = next((a for a in sys.argv[2:] if a.lower().endswith(".exe")), r"C:\Program Files\Google\Chrome\Application\chrome.exe")
-# Each browser only gets its own entry, so several can be tested at once.
-PLACE = {"msedge.exe": r"Microsoft\Edge", "brave.exe": r"BraveSoftware\Brave-Browser"}.get(pathlib.Path(BROWSER).name.lower(), r"Google\Chrome" if "google" in BROWSER.lower() else "Chromium")
+# Each browser only gets the entry it reads. Brave reads Chrome's, so don't test those two at once.
+PLACE = {"msedge.exe": r"Microsoft\Edge", "chrome.exe": r"Google\Chrome", "brave.exe": r"Google\Chrome"}.get(pathlib.Path(BROWSER).name.lower(), "Chromium")
 KEYS = [rf"Software\{PLACE}\NativeMessagingHosts\app.snifang.bridge"]
 YOUTUBE = "--youtube" in sys.argv
 STORE = "--store" in sys.argv
