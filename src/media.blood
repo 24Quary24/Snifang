@@ -55,6 +55,11 @@ pub fn post_item(url: str) -> str {
 
 /// Asks yt-dlp which versions of a video there are. Gives its JSON list, unchecked beyond its shape.
 pub fn read_formats(url: str, headers: [str], s: Settings, tools: str) -> Option<str> needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    for way in guises(url, headers) { if read_formats_as(url, way, s, tools) is .Some(list) { return .Some(list) } }
+    .None
+}
+
+fn read_formats_as(url: str, headers: [str], s: Settings, tools: str) -> Option<str> needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
     let list = Board {}
     let _ = list.add(url, "", headers, true, "")
     let cmd = std.sys.command(tool_in(tools, "yt-dlp"))
@@ -97,6 +102,25 @@ pub fn media_secrets(job: Job, s: Settings) -> str {
     let who = if s.proxy_user.is_empty() { "" } else { "${percent_encode(s.proxy_user)}:${percent_encode(s.proxy_pass)}@" }
     out.push(config_line("--proxy", "$scheme://$who${s.proxy_host}:${s.proxy_port}"))
     out
+}
+
+/// The headers to ask with, best first. Instagram refuses a browser's sign-in from other programs, but
+/// shows public posts to anyone. So there the sign-in comes second, for posts that need one. The
+/// browser's own name also gets fewer qualities there than yt-dlp does by itself.
+pub fn guises(url: str, headers: [str]) -> Vec<Vec<str>> {
+    let all: Vec<str> = []
+    let named: Vec<str> = []
+    let plain: Vec<str> = []
+    let signed = false
+    for h in headers {
+        all.push(h.clone())
+        if h.starts_with("User-Agent:") || h.starts_with("user-agent:") { continue }
+        named.push(h.clone())
+        if h.starts_with("Cookie:") || h.starts_with("cookie:") { if h.contains("sessionid=") { signed = true }; continue }
+        plain.push(h.clone())
+    }
+    if !url.starts_with("https://www.instagram.com/") { return [all] }
+    if signed { [plain, named] } else { [plain] }
 }
 
 /// One option with its value quoted the way a shell would.
@@ -181,10 +205,16 @@ pub fn run_media_patiently(board: std.sync.Mutex<Board>, job: Job, s: Settings, 
     board.with { mut b => if b.find(job.id) is .Some(i) { b.jobs[i].stage = "" } }
     let tries = std.num.min(s.retries, 4)
     let n: u64 = 1
+    let ways = guises(job.url, job.headers)
+    let way: u64 = 0
     loop {
-        let r = run_media(board, job, s, tools)
+        let now = job.clone()
+        now.headers = ways[way].clone()
+        let r = run_media(board, now, s, tools)
         match r {
             .Err(why) if why == NEW_LIMIT => continue
+            .Err(why) if way + 1 < ways.len() && why != "stopped" => { way += 1; continue }
+            .Err(why) if ways.len() > 1 && why.contains("HTTP Error 401") => return .Err("Instagram shows this post only to people who are signed in, and it refused Snifang")
             .Err(why) if n < tries && worth_another_try(why) => ()
             _ => return r
         }

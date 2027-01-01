@@ -251,8 +251,10 @@ async function grab(m, sender) {
 
 /** What "the video on this page" means: in a feed, the one that played last. */
 function pageAddress(tab) {
-  if (pageKind(tab.url) !== "feed") return tab.url;
   const played = [...(tabs.get(tab.id) || new Map()).values()].find((i) => i.kind === "page");
+  // While swiping through reels the address of the page can be that of an earlier one.
+  if (played && /^https:\/\/(www\.)?instagram\.com\/reels?\//.test(tab.url)) return played.url;
+  if (pageKind(tab.url) !== "feed") return tab.url;
   if (!played) throw new Error(NO_POST);
   return played.url;
 }

@@ -4,11 +4,37 @@
   const WATCHED = /^\/(reel\/\d+|watch\/?$|watch\/live|share\/[vr]\/|permalink\.php|story\.php|plugins\/video\.php|groups\/[^/]+\/(permalink|posts)\/\d+|[^/]+\/(videos|posts)\/.)/;
   const id = (pattern, make) => (u) => { const m = pattern.exec(u.pathname); return m && make(...m.slice(1)); };
 
+  /** The code of an Instagram post as the page itself keeps it. Reels have no link, and the page's address may still name the one before. */
+  function kept(video) {
+    try {
+      if (video.wrappedJSObject) return walk(video.wrappedJSObject);
+    } catch { return null; }
+    // Chromium: peek.js, which runs as part of the page, answers at once.
+    let code = null;
+    const hear = (e) => { if (typeof e.detail === "string" && /^[\w-]{5,40}$/.test(e.detail)) code = e.detail; };
+    video.addEventListener("snifang-code", hear);
+    video.dispatchEvent(new CustomEvent("snifang-ask", { bubbles: true }));
+    video.removeEventListener("snifang-code", hear);
+    return code;
+  }
+
+  function walk(video) { // the same as in peek.js
+    // The player is a piece of its own, so the post is found further up. Past a second video it may be another one's.
+    for (let e = video; e && e.querySelectorAll("video").length < 2; e = e.parentElement) {
+      const key = Object.keys(e).find((k) => k.startsWith("__reactFiber$"));
+      for (let f = key && e[key], n = 0; f && n < 200; f = f.return, n++) {
+        for (const p of Object.values(f.memoizedProps || {})) if (p && typeof p === "object" && typeof p.code === "string" && /^[\w-]{5,40}$/.test(p.code)) return p.code;
+      }
+    }
+    return null;
+  }
+
   // For each site: how to read a post's address, and what an element around a video may tell.
   const SITES = {
     "instagram.com": {
       post: (u) => id(/^\/stories\/([^/]+)\/(\d+)/, (who, n) => `https://www.instagram.com/stories/${who}/${n}/`)(u)
         || id(/^\/(?:[^/]+\/)?(?:p|tv|reels?)\/(?!audio(?:\/|$))([\w-]{5,})/, (code) => `https://www.instagram.com/p/${code}/`)(u),
+      inside(video) { const code = kept(video); return code && `https://www.instagram.com/p/${code}/`; },
     },
     "facebook.com": {
       post(u) {
@@ -88,8 +114,10 @@
   }
 
   function around(video, page) {
-    const { tells } = SITES[siteOf(page)];
-    const own = postIn(page);
+    const { tells, inside } = SITES[siteOf(page)];
+    const address = postIn(page);
+    const known = inside && !/\/stories\//.test(address) ? inside(video) : null;
+    const own = known || address;
     for (let e = video; e; e = above(e)) {
       const told = (tells && tells(e)) || (e.localName === "a" && postIn(e.href));
       if (told) return told;

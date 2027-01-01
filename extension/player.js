@@ -179,6 +179,8 @@
         left = Math.max(left, f.left); right = Math.min(right, f.right);
         top = Math.max(top, f.top); bottom = Math.min(bottom, f.bottom);
       }
+      // Of videos so tall that one fills the window, like reels, only the one on show counts.
+      if (r.height > innerHeight * 0.6 && Math.min(bottom, innerHeight) - Math.max(top, 0) < Math.min(r.height, innerHeight) * 0.5) return true;
       return behind || Math.max(0, right - left) * Math.max(0, bottom - top) < r.width * r.height * 0.3;
     }
 
@@ -316,7 +318,8 @@
     if (!has || m.duration < 3 || asked.get(m) === key || (m instanceof HTMLVideoElement && !fits(m.getBoundingClientRect()))) return;
     if (!(m instanceof HTMLVideoElement) && m.paused) return;
     asked.set(m, key);
-    const answer = await browser.runtime.sendMessage({ cmd: "playing", source, post: postOf(m), playing: !m.paused }).catch(() => null);
+    const answer = await browser.runtime.sendMessage({ cmd: "playing", source, post: postOf(m), playing: !m.paused }).catch(() => undefined);
+    if (answer === undefined) { asked.delete(m); return; } // nobody heard it, so ask again
     if (!(m instanceof HTMLVideoElement)) return;
     const w = widgets.get(m);
     if (!answer) {

@@ -41,6 +41,26 @@
     },
   });
 
+  /** Tells posts.js which Instagram post a video belongs to, which only the page's own scripts can see. */
+  function walk(video) {
+    // The player is a piece of its own, so the post is found further up. Past a second video it may be another one's.
+    for (let e = video; e && e.querySelectorAll("video").length < 2; e = e.parentElement) {
+      const key = Object.keys(e).find((k) => k.startsWith("__reactFiber$"));
+      for (let f = key && e[key], n = 0; f && n < 200; f = f.return, n++) {
+        for (const p of Object.values(f.memoizedProps || {})) if (p && typeof p === "object" && typeof p.code === "string" && /^[\w-]{5,40}$/.test(p.code)) return p.code;
+      }
+    }
+    return null;
+  }
+  if (/(^|\.)instagram\.com$/.test(location.hostname)) {
+    document.addEventListener("snifang-ask", (e) => {
+      try {
+        const code = walk(e.target);
+        if (code) e.target.dispatchEvent(new CustomEvent("snifang-code", { detail: code }));
+      } catch { /* the page must never notice */ }
+    });
+  }
+
   const watched = new WeakSet();
   function loaded() {
     try {

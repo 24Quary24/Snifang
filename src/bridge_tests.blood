@@ -25,6 +25,17 @@ test "yt-dlp gets the link last and no injected headers" {
     assert media_secrets(media_job("x"), Settings {}) == "--add-headers 'Referer: r'\n"
 }
 
+test "Instagram is asked without the browser's sign-in first" {
+    let sent = ["User-Agent: F", "Referer: r", "Cookie: csrftoken=1; sessionid=2"]
+    let ways = guises("https://www.instagram.com/p/BQ0eAlwhDrw/", sent)
+    assert ways.len() == 2
+    assert ways[0].len() == 1 && ways[0][0] == "Referer: r"
+    assert ways[1].len() == 2 && ways[1][1] == "Cookie: csrftoken=1; sessionid=2"
+    assert guises("https://www.instagram.com/p/BQ0eAlwhDrw/", ["User-Agent: F", "Cookie: csrftoken=1"]).len() == 1
+    let other = guises("https://a.test/?https://www.instagram.com/", sent)
+    assert other.len() == 1 && other[0].len() == 3
+}
+
 test "only refusals that may pass are tried again" {
     assert worth_another_try("unable to download video data: HTTP Error 403: Forbidden")
     assert worth_another_try("HTTP Error 503: Service Unavailable")

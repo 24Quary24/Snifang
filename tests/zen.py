@@ -59,6 +59,12 @@ slides.scrollLeft = 400;
 const clip = (left) => fetch("/clip.mp4?x").then(r => r.blob()).catch(e => { if (!left) throw e; return clip(left - 1); });
 clip(3).then(b => { for (const v of document.querySelectorAll("video")) { v.src = URL.createObjectURL(b); } document.querySelector("video").play(); });
 for (let n = 0; n < 3; n++) fetch("/clip.mp4?part=" + n + "&bytestart=0&byteend=200000");</script>""").encode()
+# Reels: one under the other, no links to them, and an address that stays at the first. Only the page's own data tells them apart.
+REELS = ("""<!doctype html><title>Reels</title><style>body{margin:0}#s{height:100vh;overflow-y:scroll;scroll-snap-type:y mandatory}#s>div{height:100vh;scroll-snap-align:start}video{display:block;width:360px;height:90vh}</style><div id=s>"""
+         + "".join(f'<div data-code="{c}"><a href="/some.one/reels/">some.one</a><div><video muted loop></video></div></div>' for c in ("Reel1111", "Reel2222", "Reel3333"))
+         + """</div><script>for (const d of document.querySelectorAll("[data-code]")) { d.querySelector("video")["__reactFiber$x"] = { memoizedProps: { b: 1 }, return: null };
+d.querySelector("video").parentElement["__reactFiber$x"] = { memoizedProps: { a: 1 }, return: { memoizedProps: { queryReference: { code: d.dataset.code } }, return: null } }; }
+fetch("/clip.mp4?x").then(r => r.blob()).then(b => { for (const v of document.querySelectorAll("video")) { v.src = URL.createObjectURL(b); v.play(); } });</script>""").encode()
 # Where the icons are, top to bottom, including those that are hidden.
 ICONS = "[...document.documentElement.children].filter(e => e.style.zIndex === '2147483647').map(h => h.getBoundingClientRect()).filter(r => r.width).map(r => [r.left, r.top, r.width, r.height]).sort((a, b) => a[1] - b[1])"
 
@@ -157,6 +163,8 @@ class Site(http.server.BaseHTTPRequestHandler):
             return self.reply(200, "text/html", PAGE)
         if path == "/feed":
             return self.reply(200, "text/html; charset=utf-8", FEED if "instagram" in self.headers["Host"] else FEED_X)
+        if path.startswith("/reels/"):
+            return self.reply(200, "text/html; charset=utf-8", REELS)
         if path in ("/outer", "/nest"):
             return self.reply(200, "text/html", (OUTER if path == "/outer" else NEST).replace(b"PORT", str(self.server.server_port).encode()))
         if path == "/player":
@@ -541,6 +549,24 @@ def main():
             feed(lambda code: z.js("return " + code), drag, hit, lambda: [j["url"] for j in json.loads((home / "Snifang" / "downloads.json").read_text("utf-8"))] if (home / "Snifang" / "downloads.json").exists() else [], listed,
                  "https://www.instagram.com/p/First11/", "https://www.instagram.com/p/Third33/?img_index=2")
 
+        def reels():
+            z.do("WebDriver:SwitchToWindow", handle=page)
+            z.do("WebDriver:Navigate", url=f"http://test.instagram.com:{site.server_port}/reels/Reel1111/")
+            jobs = lambda: [j["url"] for j in json.loads((home / "Snifang" / "downloads.json").read_text("utf-8"))]
+            for n, code in ((0, "Reel1111"), (1, "Reel2222"), (2, "Reel3333"), (1, "Reel2222")):
+                z.js("document.getElementById('s').scrollTo({ top: innerHeight * arguments[0], behavior: 'instant' })", n)
+                at = lambda: z.js("const v = document.querySelectorAll('video')[arguments[0]].getBoundingClientRect(); return [v.right - 44, v.top + 12]", n)
+                b = wait_for(lambda: (i := z.js("return " + ICONS)) and len(i) == 1 and abs(i[0][0] - at()[0]) < 2 and abs(i[0][1] - at()[1]) < 30 and i[0], f"one button, on reel {n + 1}")
+                if any(code in j for j in jobs()):
+                    continue  # back at one it has already
+                before = len(jobs())
+                hit(b[0] + 16, b[1] + 16)
+                menu = wait_for(lambda: next((i for i in z.js("return " + ICONS) if i[2] > 200), None), "the menu")
+                hit(menu[0] + 60, menu[1] + 32 + 8 + 6 + 50 + 18)
+                wait_for(lambda: len(jobs()) > before, "the download", 10)
+                assert jobs()[-1] == f"https://www.instagram.com/p/{code}/", (code, jobs()[-1])
+                wait_for(lambda: [i[2] for i in z.js("return " + ICONS)] == [32], "the small button again", 10)
+
         def connected():
             """The extension finds the app by itself, takes its color and shows the welcome page."""
             z.do("WebDriver:SwitchToWindow", handle=popup)
@@ -586,6 +612,7 @@ def main():
         check("the icon shows by itself, hides in fullscreen and stays where it is dragged", movable)
         check("a quality picked from the list", qualities)
         check("a player in a frame: its button leaves the player, hides and downloads", in_frames)
+        check("reels: one button, for the reel on show", reels)
         check("a feed: each video's own post, and quick pulls", feeds)
         check("button on a real YouTube video", youtube)
         print("all passed" if not bad else f"{bad} failed; files in {root}")
