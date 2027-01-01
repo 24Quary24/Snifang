@@ -33,7 +33,7 @@ pub enum Msg {
     Picked(Pick, u64)
     AddLogin
     CheckUpdates
-    GetYtdlp
+    GetTool(u64)
     SpeedPage
     SpeedGo
     SpeedStop
@@ -77,17 +77,20 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
     let board = std.sync.Mutex.new(load_board(file))
     let tar = std.path.join(std.sys.Env.var("SystemRoot") ?? "C:/Windows", "System32/tar.exe")
     let news = std.sync.Mutex.new(News {})
-    let tool = std.sync.Mutex.new(Tool {})
     let tools = tools_dir()
+    let found = find_tools(tools, std.sys.Env.var("PATH") ?? "")
+    let missing = tools_missing(found)
+    let tool = std.sync.Mutex.new(move found)
     let torrents = torrents_dir()
     sweep_torrents(board, torrents)
     // Tests must not touch the real browser link or put windows on the screen.
     let fake = std.sys.Env.var("SNIFANG_TEST") ?? ""
     let hidden = !fake.is_empty()
     let was_hidden = false
+    board.with { mut b => b.tools_coming = missing && b.settings.ytdlp_auto && may_fetch(fake) }
     let speed = std.sync.Mutex.new(Speed {})
     scope {
-        let keeper = fork { watch_ytdlp(board, tool, tools, fake) }
+        let keeper = fork { watch_tools(board, tool, tools, tar, fake) }
         let gauge = fork { watch_speed(board, speed, fake) }
         let scout = fork { watch_updates(board, news, exe, fake) }
         let sharer = fork { watch_torrents(board, tools, torrents, hidden) }
@@ -190,7 +193,7 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
                             n.ready
                         }
                         if ready { cmds.quit() }
-                        s.tool = tool.with { t => t.clone() }
+                        s.tools = tool.with { t => t.clone() }
                         if s.speed_page { s.speed = speed.with { x => x.clone() } }
                         match Native.tray_asked() {
                             1 => { s.in_tray = false; s.raise = true }
@@ -199,7 +202,7 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
                         }
                         if s.raise && !hidden { s.raise = Native.raise(std.sys.utf8_to_utf16_nul("Snifang")) != 1 }
                     }
-                    .GetYtdlp => tool.with { mut t => t.go = true }
+                    .GetTool(i) => tool.with { mut t => if i < t.len() { t[i].go = true } }
                     .CheckUpdates => news.with { mut n => n.check = true; n.said = "Checking…" }
                     .InstallUpdate => news.with { mut n => n.go = true }
                     .Link(c) => { let _ = s.link.apply_change(c) }

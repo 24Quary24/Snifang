@@ -6,7 +6,7 @@ const MARK: str = "snifang:"
 /// yt-dlp arguments. The URL comes last, after `--`, so it can never act as an option.
 pub fn media_args(job: Job, s: Settings) -> Vec<str> {
     let out: Vec<str> = [
-        "--ignore-config", "--config-locations", "-", "--js-runtimes", "node", "--no-playlist", "--newline", "--no-colors", "--encoding", "utf-8", "--windows-filenames",
+        "--ignore-config", "--config-locations", "-", "--no-playlist", "--newline", "--no-colors", "--encoding", "utf-8", "--windows-filenames",
         "--progress", "--quiet",
         "--progress-template", "download:snifang:P %(progress.downloaded_bytes)s %(progress.total_bytes,progress.total_bytes_estimate)s",
         "--print", "after_move:snifang:F %(filepath)s", "--no-simulate", "--paths",
@@ -42,11 +42,12 @@ pub fn media_args(job: Job, s: Settings) -> Vec<str> {
 }
 
 /// Asks yt-dlp which versions of a video there are. Gives its JSON list, unchecked beyond its shape.
-pub fn read_formats(url: str, headers: [str], s: Settings, ytdlp: str) -> Option<str> needs { std.sys.Process, std.sys.Clock } {
+pub fn read_formats(url: str, headers: [str], s: Settings, tools: str) -> Option<str> needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
     let list = Board {}
     let _ = list.add(url, "", headers, true, "")
-    let cmd = std.sys.command(ytdlp)
-    for a in ["--ignore-config", "--config-locations", "-", "--js-runtimes", "node", "--no-playlist", "--quiet", "--no-warnings", "--encoding", "utf-8", "--skip-download", "--print", "%(formats.:.{height,width,vcodec,tbr,filesize,filesize_approx})j", "--", url.clone()] { std.sys.arg(mut cmd, a) }
+    let cmd = std.sys.command(tool_in(tools, "yt-dlp"))
+    for a in helper_args(tools) { std.sys.arg(mut cmd, a) }
+    for a in ["--ignore-config", "--config-locations", "-", "--no-playlist", "--quiet", "--no-warnings", "--encoding", "utf-8", "--skip-download", "--print", "%(formats.:.{height,width,vcodec,tbr,filesize,filesize_approx})j", "--", url.clone()] { std.sys.arg(mut cmd, a) }
     let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: false }
     let started = try std.sys.spawn_io(cmd, options)
     let child = match move started { .Ok(c) => move c, .Err(_) => return .None }
@@ -159,10 +160,17 @@ pub fn worth_another_try(why: str) -> bool {
 /// Downloads a stream or video page, with a few fresh starts if the site refuses.
 pub fn run_media_patiently(board: std.sync.Mutex<Board>, job: Job, s: Settings, tools: str) -> Result<str, str>
     needs { Native, std.sys.Process, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    // At the first start the programs for videos may still be on their way.
+    while board.with({ b => b.tools_coming }) {
+        if board.with({ b => b.stopped(job.id) }) { return .Err("stopped") }
+        board.with { mut b => if b.find(job.id) is .Some(i) { b.jobs[i].stage = "Installing what videos need" } }
+        std.tasks.sleep(std.time.millis(200)) ?? ()
+    }
+    board.with { mut b => if b.find(job.id) is .Some(i) { b.jobs[i].stage = "" } }
     let tries = std.num.min(s.retries, 4)
     let n: u64 = 1
     loop {
-        let r = run_media(board, job, s, ytdlp_in(tools))
+        let r = run_media(board, job, s, tools)
         match r {
             .Err(why) if n < tries && worth_another_try(why) => ()
             _ => return r
@@ -177,7 +185,7 @@ pub fn run_media_patiently(board: std.sync.Mutex<Board>, job: Job, s: Settings, 
     }
 }
 
-pub fn run_media(board: std.sync.Mutex<Board>, asked: Job, s: Settings, ytdlp: str) -> Result<str, str> needs { Native, std.sys.Process, std.sys.Fs } {
+pub fn run_media(board: std.sync.Mutex<Board>, asked: Job, s: Settings, tools: str) -> Result<str, str> needs { Native, std.sys.Process, std.sys.Fs } {
     let job = asked.clone()
     if !job.name.is_empty() && job.name != url_name(job.url) {
         let files: Vec<str> = []
@@ -191,7 +199,8 @@ pub fn run_media(board: std.sync.Mutex<Board>, asked: Job, s: Settings, ytdlp: s
     }
     let part = media_part(job)
     board.with { mut b => if b.find(job.id) is .Some(i) { b.jobs[i].part = part.clone() } }
-    let cmd = std.sys.command(ytdlp)
+    let cmd = std.sys.command(tool_in(tools, "yt-dlp"))
+    for a in helper_args(tools) { std.sys.arg(mut cmd, a) }
     for a in media_args(job, s) { std.sys.arg(mut cmd, a) }
     let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: false }
     let started = try std.sys.spawn_io(cmd, options)
@@ -226,7 +235,7 @@ pub fn run_media(board: std.sync.Mutex<Board>, asked: Job, s: Settings, ytdlp: s
     match move closed {
         .Ok(o) => {
             if o.status != (std.sys.Exit.Code { code: 0 }) || path.is_empty() { return .Err(last_error(o.stderr)) }
-            repair(path, part)
+            repair(path, part, tool_in(tools, "ffmpeg"))
             std.sys.Fs.remove_tree(part) ?? ()
             .Ok(path)
         }
@@ -235,12 +244,12 @@ pub fn run_media(board: std.sync.Mutex<Board>, asked: Job, s: Settings, ytdlp: s
 }
 
 /// Takes glued-in pictures out of a finished video. Leaves any other file alone.
-fn repair(path: str, part: str) needs { Native, std.sys.Process, std.sys.Fs } {
+fn repair(path: str, part: str, ffmpeg: str) needs { Native, std.sys.Process, std.sys.Fs } {
     std.sys.Fs.make_dir_all(part) catch { _ => return }
     let clean = std.path.join(part, "clean.ts")
     let whole = std.path.join(part, "whole.mp4")
     if Native.unmask(std.sys.utf8_to_utf16_nul(path), std.sys.utf8_to_utf16_nul(clean)) != 1 { return }
-    let cmd = std.sys.command("ffmpeg")
+    let cmd = std.sys.command(ffmpeg)
     for a in ["-nostdin", "-v", "error", "-y", "-i", clean.clone(), "-c", "copy", "-movflags", "+faststart", whole.clone()] { std.sys.arg(mut cmd, a) }
     let r = try std.sys.Process.run_status(cmd)
     match r {

@@ -1,19 +1,52 @@
-/// Snifang's own copy of yt-dlp: installed at the first start and kept up to date. Video sites
-/// change often, so an old yt-dlp soon stops working. A copy the user installed is left alone.
+/// The programs Snifang needs for videos: yt-dlp, ffmpeg and Deno. It has its own copies, installs
+/// them by itself and keeps them up to date. Copies the user installed are left alone.
 namespace dm
 
-const YTDLP_FEED: str = "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest"
-const YTDLP_FILES: str = "https://github.com/yt-dlp/yt-dlp/releases/download/"
-const YTDLP_CHECK_S: u64 = 21_600
-const YTDLP_RETRY_S: u64 = 600
+const TOOL_RETRY_S: u64 = 600
+const MOST_TOOL_BYTES: u64 = 400_000_000
 
-/// What the window and the background work tell each other.
+/// Where one of the programs comes from and what belongs to it.
+@derive(Eq, Show)
+pub struct Kit {
+    pub name: str
+    /// What it is for, in the settings.
+    pub about: str
+    /// Its project on GitHub, and its name on the server of the tests.
+    pub repo: str
+    pub slug: str
+    /// The endings of the files to get, the best one first. Old versions of Windows cannot unpack 7z.
+    pub gets: Vec<str>
+    /// The programs in it, and where they are in the archive. Without that it is not an archive.
+    pub exes: Vec<str>
+    pub inside: str
+    pub strip: u64
+    /// Programs on the user's `PATH` that do the same.
+    pub others: Vec<str>
+    pub check_s: u64
+    /// How old a copy gets before a new version is worth a large download.
+    pub rest_s: u64
+}
+
+/// yt-dlp is first, as nothing works without it, and ffmpeg is the largest.
+pub fn kits() -> Vec<Kit> {
+    [
+        // Video sites change often, so an old yt-dlp soon stops working.
+        Kit { name: "yt-dlp", about: "Finds the videos", repo: "yt-dlp/yt-dlp", slug: "ytdlp", gets: ["yt-dlp.exe"], exes: ["yt-dlp.exe"], inside: "", strip: 0, others: [], check_s: 21_600, rest_s: 0 }
+        Kit { name: "Deno", about: "Needed for YouTube", repo: "denoland/deno", slug: "deno", gets: ["deno-x86_64-pc-windows-msvc.zip"], exes: ["deno.exe"], inside: "deno.exe", strip: 0, others: ["deno.exe", "node.exe"], check_s: 86_400, rest_s: 1_209_600 }
+        Kit { name: "ffmpeg", about: "Joins picture and sound", repo: "GyanD/codexffmpeg", slug: "ffmpeg", gets: ["-essentials_build.7z", "-essentials_build.zip"], exes: ["ffmpeg.exe", "ffprobe.exe"], inside: "*/bin/", strip: 2, others: ["ffmpeg.exe"], check_s: 86_400, rest_s: 1_209_600 }
+    ]
+}
+
+/// What the window and the background work tell each other about one program.
+@derive(Eq, Show)
 pub struct Tool {
     /// The user asked to install or update.
     pub go: bool = false
     pub busy: bool = false
     /// The installed version, or "" when Snifang has no copy yet.
     pub version: str = ""
+    /// The user has a copy of their own, which is used until Snifang has one.
+    pub other: bool = false
     pub said: str = ""
 }
 
@@ -24,70 +57,177 @@ fn has_file(dir: str, name: str) -> bool needs { std.sys.Fs } {
     false
 }
 
-/// The yt-dlp to run: our own, or else whatever is on the `PATH`.
-pub fn ytdlp_in(dir: str) -> str needs { std.sys.Fs } {
-    if has_file(dir, "yt-dlp.exe") { std.path.join(dir, "yt-dlp.exe") } else { "yt-dlp" }
+/// The program to run: our own, or else whatever is on the `PATH`.
+pub fn tool_in(dir: str, name: str) -> str needs { std.sys.Fs } {
+    if has_file(dir, "$name.exe") { std.path.join(dir, "$name.exe") } else { name.clone() }
 }
 
-fn ytdlp_version(dir: str) -> str needs { std.sys.Fs } {
-    if !has_file(dir, "yt-dlp.exe") { return "" }
-    (std.sys.Fs.read_text(std.path.join(dir, "yt-dlp.version")) ?? "0.0.0").trim().clone()
+/// Tells yt-dlp about our own copies of the others. It prefers Deno over Node.js.
+pub fn helper_args(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = ["--js-runtimes", "node"]
+    if has_file(dir, "deno.exe") { out.push("--js-runtimes"); out.push("deno:${windows_path(std.path.join(dir, "deno.exe"))}") }
+    if has_file(dir, "ffmpeg.exe") { out.push("--ffmpeg-location"); out.push(windows_path(dir)) }
+    out
 }
 
-/// Reads GitHub's answer. Only a file with a checksum from yt-dlp's own releases is accepted.
-pub fn read_ytdlp(text: str, files: str) -> Option<(str, Asset)> {
-    let r = std.json.decode<Release>(text) ?? return .None
-    if version_of(r.tag_name).is_none() { return .None }
-    for a in r.assets {
-        if a.name == "yt-dlp.exe" && a.browser_download_url.starts_with(files) && checksum(a).is_some() { return .Some((r.tag_name.clone(), a.clone())) }
+/// The installed version and when it was installed.
+fn tool_version(dir: str, k: Kit) -> (str, u64) needs { std.sys.Fs } {
+    for e in k.exes { if !has_file(dir, e) { return ("", 0) } }
+    let words = (std.sys.Fs.read_text(std.path.join(dir, "${std.text.ascii_lower_str(k.name)}.version")) ?? "0.0.0").trim().split(" ")
+    let at: Option<u64> = if words.len() > 1 { try std.num.parse_u64(words[1]) } else { .None }
+    (words[0].clone(), at ?? 0)
+}
+
+/// Whether one of these programs is in a folder of the `PATH`.
+pub fn on_path(paths: str, names: [str]) -> bool needs { std.sys.Fs } {
+    for p in paths.split(";") {
+        if p.trim().is_empty() { continue }
+        for n in names { if std.sys.Fs.exists(std.path.join(p.trim().clone(), n)) ?? false { return true } }
     }
-    .None
+    false
+}
+
+/// "9.1" is a version too.
+pub fn full_version(tag: str) -> str { if tag.split(".").len() == 2 { "$tag.0" } else { tag.clone() } }
+
+/// Reads GitHub's answer. Only files with a checksum from the project's own releases are accepted.
+pub fn read_tool(text: str, files: str, gets: [str]) -> Option<(str, Vec<Asset>)> {
+    let r = std.json.decode<Release>(text) ?? return .None
+    if version_of(full_version(r.tag_name)).is_none() { return .None }
+    let out: Vec<Asset> = []
+    for end in gets {
+        for a in r.assets {
+            if a.name.ends_with(end) && a.browser_download_url.starts_with(files) && checksum(a).is_some() { out.push(a.clone()) }
+        }
+    }
+    if out.is_empty() { .None } else { .Some((r.tag_name.clone(), out)) }
+}
+
+/// Downloads a file, telling how far it is, until the app closes.
+fn fetch_tool(board: std.sync.Mutex<Board>, tools: std.sync.Mutex<Vec<Tool>>, at: u64, session: u64, a: Asset) -> Vec<u8> needs { WinHttp } fails { NetError } {
+    let r = get(session, a.browser_download_url, [], "", "")?
+    defer r.close()
+    let want = r.length ?? 0
+    if want > MOST_TOOL_BYTES { fail .Short }
+    let out: Vec<u8> = []
+    let buf: Vec<u8> = Vec.filled(65536, 0)
+    let shown: u64 = 0
+    loop {
+        if board.with({ b => b.quit }) { fail .Stopped }
+        let n = r.read_up_to(mut buf, 65536)?
+        if n == 0 { break }
+        if out.len() + n > MOST_TOOL_BYTES { fail .Short }
+        for i in 0..n { out.push(buf[i]) }
+        if want > 0 && out.len() * 100 / want > shown {
+            shown = out.len() * 100 / want
+            tools.with { mut t => t[at].said = "Downloading ${size_text(want)}: $shown%" }
+        }
+    }
+    if want > 0 && want != out.len() { fail .Short }
+    out
+}
+
+/// Takes the programs out of an archive into `fresh`, and sees whether they start at all.
+fn open_kit(k: Kit, pack: str, fresh: str, tar: str) -> bool needs { std.sys.Fs, std.sys.Process } {
+    std.sys.Fs.remove_tree(fresh) ?? ()
+    std.sys.Fs.make_dir_all(fresh) catch { _ => return false }
+    let cmd = std.sys.command(tar)
+    for a in ["-xf", windows_path(pack), "-C", windows_path(fresh), "--strip-components=${k.strip}"] { std.sys.arg(mut cmd, a) }
+    for e in k.exes { std.sys.arg(mut cmd, if k.inside.ends_with("/") { "${k.inside}$e" } else { k.inside.clone() }) }
+    let r = try std.sys.Process.run_status(cmd)
+    match r { .Ok(o) => if o.status != (std.sys.Exit.Code { code: 0 }) { return false }, .Err(_) => return false }
+    for e in k.exes {
+        let start = std.sys.command(std.path.join(fresh, e))
+        std.sys.arg(mut start, if k.name == "ffmpeg" { "-version" } else { "--version" })
+        let ran = try std.sys.Process.run_status(start)
+        // A program that this processor or Windows cannot run ends with a very large number.
+        match ran { .Ok(o) => match o.status { .Code { code } => if code < 0 || code > 255 { return false }, _ => return false }, .Err(_) => return false }
+    }
+    true
+}
+
+/// Puts one program in place. A running copy can be renamed, so videos that are downloading carry on.
+fn place(from: str, to: str) -> bool needs { Native, std.sys.Fs } {
+    if !(std.sys.Fs.exists(to) ?? true) { std.sys.Fs.rename(from, to) catch { _ => return false }; return true }
+    let w = windows_path(to)
+    Native.swap(std.sys.utf8_to_utf16_nul(w), std.sys.utf8_to_utf16_nul(windows_path(from)), std.sys.utf8_to_utf16_nul("$w.old")) == 1
 }
 
 /// Installs the newest version if it is not there yet. Returns what to tell the user, and whether it worked.
-fn refresh_ytdlp(s: Settings, dir: str, feed: str, files: str) -> (str, bool) needs { WinHttp, Native, std.sys.Fs } {
-    let session = open_session(s) catch { e => return ("Could not check: ${e.text()}", false) }
+fn refresh_tool(board: std.sync.Mutex<Board>, tools: std.sync.Mutex<Vec<Tool>>, at: u64, k: Kit, dir: str, fake: str, tar: str, asked: bool) -> (str, bool)
+    needs { WinHttp, Native, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    let (have, since) = tool_version(dir, k)
+    if !asked && !have.is_empty() && k.rest_s > 0 && now_s() < since + k.rest_s { return ("", true) }
+    let session = open_session(board.with({ b => b.settings.clone() })) catch { e => return ("Could not check: ${e.text()}", false) }
     defer { let _ = WinHttp.close(session) }
+    let feed = if fake.is_empty() { "https://api.github.com/repos/${k.repo}/releases/latest" } else { "$fake/${k.slug}/latest" }
+    let files = if fake.is_empty() { "https://github.com/${k.repo}/releases/download/" } else { "$fake/${k.slug}/" }
     let bytes = fetch(session, feed, 4_000_000) catch { e => return ("Could not check: ${e.text()}", false) }
     let text: Option<str> = try std.text.from_utf8(bytes)
-    let .Some(found) = read_ytdlp(text ?? "", files) else { return ("Could not read the newest version", false) }
-    let have = ytdlp_version(dir)
-    if !have.is_empty() && !newer(found.0, have) { return ("Up to date", true) }
+    let .Some((tag, assets)) = read_tool(text ?? "", files, k.gets) else { return ("Could not read the newest version", false) }
+    if !have.is_empty() && !newer(full_version(tag), full_version(have)) { return ("Up to date", true) }
     std.sys.Fs.make_dir_all(dir) catch { _ => return ("Could not create its folder", false) }
-    let exe = std.path.join(dir, "yt-dlp.exe")
-    if store(session, found.1, "$exe.new") is .Some(why) { return ("Update failed: $why", false) }
-    if have.is_empty() {
-        std.sys.Fs.rename("$exe.new", exe) catch { _ => return ("Could not put it in place", false) }
-    } else {
-        // A running copy can be renamed, so videos that are downloading carry on.
-        let w = exe.replace("/", "\\")
-        if Native.swap(std.sys.utf8_to_utf16_nul(w), std.sys.utf8_to_utf16_nul("$w.new"), std.sys.utf8_to_utf16_nul("$w.old")) != 1 { return ("It is in use. Trying again later", false) }
+    let pack = std.path.join(dir, "${k.slug}.pack")
+    let fresh = std.path.join(dir, "${k.slug}.fresh")
+    defer { std.sys.Fs.remove(pack) ?? (); std.sys.Fs.remove_tree(fresh) ?? () }
+    let ready = false
+    for a in assets {
+        let got = fetch_tool(board, tools, at, session, a) catch { e => return ("Download failed: ${e.text()}", false) }
+        tools.with { mut t => t[at].said = "Installing…" }
+        if hex_sha256(got) != (checksum(a) ?? "") { return ("Download failed: the file is damaged", false) }
+        if k.inside.is_empty() {
+            std.sys.Fs.make_dir_all(fresh) catch { _ => return ("Could not create its folder", false) }
+            std.sys.Fs.write_atomic(std.path.join(fresh, k.exes[0]), got) catch { _ => return ("Could not save it", false) }
+            ready = true
+        } else {
+            std.sys.Fs.write_atomic(pack, got) catch { _ => return ("Could not save it", false) }
+            ready = open_kit(k, pack, fresh, tar)
+        }
+        if ready { break }
     }
-    std.sys.Fs.write_atomic(std.path.join(dir, "yt-dlp.version"), std.bytes.of_str(found.0)) catch { _ => return ("Could not save its version", false) }
+    if !ready { return ("It does not run on this computer", false) }
+    for e in k.exes { if !place(std.path.join(fresh, e), std.path.join(dir, e)) { return ("It is in use. Trying again later", false) } }
+    let note = if k.rest_s > 0 { "$tag ${now_s()}" } else { tag.clone() }
+    std.sys.Fs.write_atomic(std.path.join(dir, "${std.text.ascii_lower_str(k.name)}.version"), std.bytes.of_str(note)) catch { _ => return ("Could not save its version", false) }
     (if have.is_empty() { "Installed" } else { "Updated" }, true)
 }
 
-/// Looks at the start and every six hours, and when asked, until the app closes.
-pub fn watch_ytdlp(board: std.sync.Mutex<Board>, tool: std.sync.Mutex<Tool>, dir: str, fake: str)
-    needs { WinHttp, Native, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
-    let feed = if fake.is_empty() { YTDLP_FEED.clone() } else { "$fake/ytdlp/latest" }
-    let files = if fake.is_empty() { YTDLP_FILES.clone() } else { "$fake/ytdlp/" }
-    // Tests must never reach the real server.
-    let off = !fake.is_empty() && !fake.starts_with("http://127.0.0.1:")
-    let have = ytdlp_version(dir)
-    tool.with { mut t => t.version = have }
-    let next: u64 = 0
+/// How each program is now, before anything is downloaded.
+pub fn find_tools(dir: str, paths: str) -> Vec<Tool> needs { std.sys.Fs } {
+    let out: Vec<Tool> = []
+    for k in kits() { out.push(Tool { version: tool_version(dir, k).0, other: on_path(paths, k.others) }) }
+    out
+}
+
+pub fn tools_missing(tools: [Tool]) -> bool {
+    for t in tools { if t.version.is_empty() && !t.other { return true } }
+    false
+}
+
+/// Tests must never reach the real servers.
+pub fn may_fetch(fake: str) -> bool { fake.is_empty() || fake.starts_with("http://127.0.0.1:") }
+
+/// Looks at the start, then every few hours, and when asked, until the app closes.
+pub fn watch_tools(board: std.sync.Mutex<Board>, tools: std.sync.Mutex<Vec<Tool>>, dir: str, tar: str, fake: str)
+    needs { WinHttp, Native, std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
+    let all = kits()
+    let next: Vec<u64> = Vec.filled(all.len(), 0)
     while !board.with({ b => b.quit }) {
-        let s = board.with { b => b.settings.clone() }
-        let asked = tool.with { mut t => let a = t.go; t.go = false; a }
-        if !off && (asked || (s.ytdlp_auto && now_s() >= next)) {
-            tool.with { mut t => t.busy = true; t.said = if t.version.is_empty() { "Installing…" } else { "Checking…" } }
-            std.sys.Fs.remove(std.path.join(dir, "yt-dlp.exe.old")) ?? ()
-            let (said, good) = refresh_ytdlp(s, dir, feed, files)
-            next = now_s() + if good { YTDLP_CHECK_S } else { YTDLP_RETRY_S }
-            let version = ytdlp_version(dir)
-            tool.with { mut t => t.busy = false; t.said = said; t.version = version }
+        for i in 0..all.len() {
+            let auto = board.with { b => b.settings.ytdlp_auto }
+            let (asked, now) = tools.with { mut t => let a = t[i].go; t[i].go = false; (a, t[i].clone()) }
+            // A copy of the user's own is enough, until they ask for ours.
+            let wanted = auto && now_s() >= next[i] && !(now.version.is_empty() && now.other)
+            if !may_fetch(fake) || !(asked || wanted) || board.with({ b => b.quit }) { continue }
+            tools.with { mut t => t[i].busy = true; t[i].said = if now.version.is_empty() { "Installing…" } else { "Checking…" } }
+            for e in all[i].exes { std.sys.Fs.remove(std.path.join(dir, "$e.old")) ?? () }
+            let (said, good) = refresh_tool(board, tools, i, all[i], dir, fake, tar, asked)
+            next[i] = now_s() + if good { all[i].check_s } else { TOOL_RETRY_S }
+            let version = tool_version(dir, all[i]).0
+            tools.with { mut t => t[i].busy = false; t[i].said = said; t[i].version = version }
         }
+        // Videos that waited for the first installation can start, even if it did not work.
+        board.with { mut b => b.tools_coming = false }
         std.tasks.sleep(std.time.millis(200)) ?? ()
     }
 }

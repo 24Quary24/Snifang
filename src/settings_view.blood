@@ -33,9 +33,18 @@ fn box(mut v: ui.View<Msg>, key: str, label: str, f: ui.TextField, which: Box1) 
     }
 }
 
+/// The version of one of the programs for videos, and what is happening to it.
 pub fn tool_text(t: Tool) -> str {
-    let name = if t.version.is_empty() { "yt-dlp is not installed" } else { "yt-dlp ${t.version}" }
-    if t.said.is_empty() { name } else { "$name  ·  ${t.said}" }
+    let v = t.version
+    let have = if !v.is_empty() { if v.starts_with("v") { v[1..v.len()].clone() } else { v.clone() } } else if t.other { "Using the one on your computer" } else { "Not installed" }
+    if t.said.is_empty() { have } else if t.version.is_empty() && t.busy { t.said.clone() } else { "$have  ·  ${t.said}" }
+}
+
+/// The same for all of them together, for the guide.
+pub fn tools_text(tools: [Tool]) -> str {
+    let all = kits()
+    for i in 0..tools.len() { if tools[i].busy { return "${all[i].name}: ${tool_text(tools[i])}" } }
+    if tools_missing(tools) { "Something is missing. See Settings, under Videos." } else { "Everything that videos need is there." }
 }
 
 /// A shortcut that can be made or removed at once, without saving the settings.
@@ -53,7 +62,7 @@ const PAGES: [(Page, str, str, str); 8] = [
     (.Look, "Look", "paintpalette", "Colors and the sidebar")
     (.Files, "Files", "folder", "Where downloads go and what happens to them")
     (.Downloads, "Downloads", "arrow.down", "Speed and connections")
-    (.Videos, "Videos", "video.fill", "Video quality and yt-dlp")
+    (.Videos, "Videos", "video.fill", "Quality, and the programs that videos need")
     (.Torrents, "Torrents", "person.2.wave.2", "Magnet links, sharing and privacy")
     (.Network, "Network", "globe", "Proxy and site logins")
     (.Updates, "Updates", "arrow.clockwise", "New versions of Snifang")
@@ -138,7 +147,7 @@ fn downloads_page(f: Form, mut v: ui.View<Msg>) {
     }
 }
 
-fn videos_page(f: Form, tool: Tool, mut v: ui.View<Msg>) {
+fn videos_page(f: Form, tools: [Tool], mut v: ui.View<Msg>) {
     let s = f.s
     let a = s.accent.to_u32()
     group(mut v, "quality", "Quality") { mut v =>
@@ -146,13 +155,22 @@ fn videos_page(f: Form, tool: Tool, mut v: ui.View<Msg>) {
         choice(mut v, a, "quality", "Video quality", ["Best", "1080p", "720p", "Audio only"], q, .Quality)
         hint(mut v, "button", "The button on a video in your browser can pick another one for that video.")
     }
-    group(mut v, "videos", "Video downloader") { mut v =>
-        v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            v.text("said", tool_text(tool), v.style(ui.Style {}))
-            v.space()
-            if !tool.busy { press(mut v, "get", if tool.version.is_empty() { "Install" } else { "Update now" }, .Plain, .GetYtdlp) }
+    group(mut v, "videos", "Programs for videos") { mut v =>
+        let muted = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(ui.Theme.dark().muted) })
+        let all = kits()
+        for i in 0..tools.len() {
+            let t = tools[i]
+            v.row(all[i].slug, ui.Box { gap: 12.0, align: .Center }) { mut v =>
+                v.col("text", ui.Box { gap: 2.0 }) { mut v =>
+                    v.text("name", "${all[i].name}  ·  ${all[i].about}", v.style(ui.Style {}))
+                    v.text("said", tool_text(t), muted)
+                }
+                v.space()
+                if !t.busy { press(mut v, "get", if !t.version.is_empty() { "Update now" } else if t.other { "Get Snifang's own" } else { "Install" }, .Plain, .GetTool(i)) }
+            }
         }
-        flip(mut v, a, "auto", "Keep yt-dlp up to date. Video sites stop working with an old one", s.ytdlp_auto, .Ytdlp)
+        flip(mut v, a, "auto", "Install these and keep them up to date. Video sites stop working with an old yt-dlp", s.ytdlp_auto, .Ytdlp)
+        hint(mut v, "own", "Only Snifang uses its own copies. They come from each program's official releases on GitHub.")
     }
 }
 
@@ -265,7 +283,7 @@ fn updates_page(f: Form, said: str, mut v: ui.View<Msg>) {
     }
 }
 
-pub fn draw_settings(f: Form, said: str, tool: Tool, in_menu: bool, on_desktop: bool, mut v: ui.View<Msg>) {
+pub fn draw_settings(f: Form, said: str, tools: [Tool], in_menu: bool, on_desktop: bool, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let back = v.style(ui.Style { bg: .Some(t.bg) })
     let side = v.style(ui.Style { bg: rgb(SIDE), pad: ui.Insets.xy(12.0, 18.0) })
@@ -296,7 +314,7 @@ pub fn draw_settings(f: Form, said: str, tool: Tool, in_menu: bool, on_desktop: 
                         .Look => look_page(f, mut v)
                         .Files => files_page(f, mut v)
                         .Downloads => downloads_page(f, mut v)
-                        .Videos => videos_page(f, tool, mut v)
+                        .Videos => videos_page(f, tools, mut v)
                         .Torrents => torrents_page(f, mut v)
                         .Network => network_page(f, mut v)
                         .Updates => updates_page(f, said, mut v)

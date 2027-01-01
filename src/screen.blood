@@ -40,7 +40,7 @@ pub struct Screen {
     pub updating: bool = false
     pub update_problem: str = ""
     pub update_said: str = ""
-    pub tool: Tool = Tool {}
+    pub tools: Vec<Tool> = []
     pub links: Vec<Link> = []
     pub parts: Vec<Parts> = []
     pub loaded: bool = false

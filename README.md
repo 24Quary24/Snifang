@@ -29,7 +29,7 @@
 
 ### Videos and hidden media
 - **A button on every player**, including YouTube. It lists the qualities, with codec, bitrate and size when the site gives them. Drag it where you like, and each site remembers its place. Two sliders set its size and how round it is. It hides in fullscreen.
-- **Keeps yt-dlp up to date.** Snifang has its own copy, checks for a new one every six hours and verifies its checksum. Video sites change often, so this matters.
+- **Brings what videos need.** Snifang installs [yt-dlp](https://github.com/yt-dlp/yt-dlp), [ffmpeg](https://ffmpeg.org) and [Deno](https://deno.com) by itself, verifies their checksums and keeps its copies up to date. Video sites change often, so it looks for a new yt-dlp every six hours.
 - **Finds disguised media.** The extension reads the first bytes of what a page loads, so a video playlist named `.txt` or `.png` is still recognised. It also cleans videos that have pictures glued between their pieces.
 
 <p align="center"><img src="assets/player.png" width="400" alt="The button on a video with its list of qualities"></p>
@@ -64,7 +64,8 @@ You need:
 - one of these browsers:
   - [Firefox](https://www.firefox.com) 140 or newer, or one based on it. Tested with Firefox 161 and [Zen](https://zen-browser.app)
   - Chrome, Edge, Brave or another Chromium browser, version 120 or newer. Opera and Vivaldi should work too, but are not tested
-- for videos, [ffmpeg](https://ffmpeg.org) on your `PATH`, and [Node.js](https://nodejs.org) for YouTube. Snifang installs [yt-dlp](https://github.com/yt-dlp/yt-dlp) by itself
+
+For videos, Snifang downloads yt-dlp, ffmpeg and Deno at the first start, about 100 MB together. They take up about 330 MB. If you already have ffmpeg, Deno or Node.js on your `PATH`, it uses yours instead of downloading its own.
 
 **The app**
 
@@ -116,7 +117,7 @@ If you move the app later, start it once from its new place.
 | **Look** | Main color, the Ko-fi button |
 | **Files** | Folder, sorting by type, unpacking archives, what removing a download does |
 | **Downloads** | Connections, simultaneous downloads, speed limit, tries |
-| **Videos** | Quality; install or update yt-dlp, automatically or with a button |
+| **Videos** | Quality; install or update yt-dlp, ffmpeg and Deno, automatically or with a button |
 | **Torrents** | Magnet links, choosing files, how long to share, upload limit, number of people, port, ways to find people, encryption, network adapter |
 | **Network** | Proxy: Windows' own, none, HTTP or SOCKS5, with a password. Names and passwords for sites that ask for them |
 | **Updates** | Hourly check, automatic installation |
@@ -132,7 +133,7 @@ The extension has its own settings for the sites it leaves alone, the button on 
 - **"Update the extension":** the one in your browser is older than the app. In Firefox, install the `snifang.xpi` that is next to the app. In Chromium browsers, press the reload arrow on Snifang at `chrome://extensions`.
 - **"Browser not connected":** the browser is closed, or the extension is turned off.
 - **No button on a video:** reload the page. Tabs that were open before the extension was installed don't have it.
-- **A video site stopped working:** open **Settings > Videos** and press **Update now**. Sites change often.
+- **A video site stopped working:** open **Settings > Videos** and press **Update now** next to yt-dlp. Sites change often.
 
 - **Windows asks about `snifang-torrent.exe`:** that is the part of Snifang that downloads torrents. Allowing it lets others connect to you, which can be faster. Torrents work without it too.
 - **A torrent finds nobody:** it may have no one left who shares it. Under **Settings > Torrents**, check that **Find people without a tracker** is on. An HTTP proxy can't carry that part; SOCKS5 can.
@@ -152,7 +153,7 @@ Snifang has no tracking and no server of its own.
 - The extension hands links, page addresses, cookies and request headers to the app, because downloads need them. In Chromium browsers it looks at the start of what a page loads, to recognise media, and keeps none of it. Firefox lists this as "authentication information", "browsing activity" and "website content" when you install it. Nothing goes to the makers of Snifang.
 - The browser talks to the app directly, without opening a network port.
 - Cookies and passwords are encrypted on disk with your Windows account. Cookies are deleted when a download finishes.
-- The update check asks GitHub for the newest version and sends nothing about you beyond a normal web request. You can turn it off, and the same goes for the yt-dlp check. The browser also checks GitHub for new versions of the extension.
+- The update check asks GitHub for the newest version and sends nothing about you beyond a normal web request. You can turn it off, and the same goes for yt-dlp, ffmpeg and Deno, which also come from GitHub. The browser also checks GitHub for new versions of the extension.
 - **Torrents are not private.** Everyone in a torrent can see the others' IP addresses, and with "Find people without a tracker" on, your computer also answers questions from strangers' torrent programs. Snifang says so before your first torrent, and connects to nobody until you have one.
 - The speed test downloads test data from Cloudflare, and only when you start it.
 

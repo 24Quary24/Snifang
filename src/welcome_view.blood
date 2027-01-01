@@ -67,7 +67,7 @@ pub fn draw_welcome(s: Screen, mut v: ui.View<Msg>) {
                     line(mut v, "files", "arrow.down", a, "Download as usual", "Click any download in your browser and Snifang takes it over.")
                     line(mut v, "video", "video.fill", a, "Videos", "Use the button on any video to pick its quality. You can drag it anywhere.")
                     line(mut v, "sniff", "magnifyingglass", a, "Hidden media", "Click the Snifang icon in the browser to see everything found on the page.")
-                    line(mut v, "tool", "square.and.arrow.down", a, "Video downloader", tool_text(s.tool))
+                    line(mut v, "tool", "square.and.arrow.down", a, "Video downloader", tools_text(s.tools))
                     line(mut v, "link", "link", a, "Links", "Paste a link into the box at the top of this window.")
                     line(mut v, "details", "list.bullet", a, "Details", "The small download window can show every connection.")
                 }

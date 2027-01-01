@@ -89,6 +89,8 @@ pub struct Board {
     pub recycle: Vec<Trash> = []
     /// The network adapter that torrents must use is not there.
     pub no_adapter: bool = false
+    /// The programs for videos are being installed for the first time.
+    pub tools_coming: bool = false
 }
 
 pub const MOST_AT_ONCE: u64 = 10

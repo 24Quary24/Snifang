@@ -138,6 +138,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
             file = f"/{kind}/ytdlp/{n}/yt-dlp.exe"
             digest = hashlib.sha256(b"other" if n == 3 else file.encode()).hexdigest()
             return self.reply(200, {}, json.dumps({"tag_name": f"2026.0{n}.01", "assets": [{"name": "yt-dlp.exe", "browser_download_url": f"{base}{n}/yt-dlp.exe", "digest": "sha256:" + digest}]}).encode())
+        if "/deno/" in path or "/ffmpeg/" in path:
+            # Real archives with a small program in them. The 7z is broken, so the zip has to do.
+            _, kind, slug, rest = path.split("/", 3)
+            if kind != "kits":
+                return self.reply(404, {}, b"")
+            if rest != "latest":
+                return self.reply(200, {}, self.server.kits[rest])
+            names = {"deno": ["deno-x86_64-pc-windows-msvc.zip"], "ffmpeg": ["ffmpeg-essentials_build.7z", "ffmpeg-essentials_build.zip"]}[slug]
+            tag = {"deno": "v2.0.1", "ffmpeg": "9.1"}[slug] if n == 1 else {"deno": "v2.1.0", "ffmpeg": "9.2"}[slug]
+            base = f"http://127.0.0.1:{self.server.server_port}/kits/{slug}/"
+            sums = {x: hashlib.sha256(b"other" if n > 1 and slug == "deno" else self.server.kits[x]).hexdigest() for x in names}
+            return self.reply(200, {}, json.dumps({"tag_name": tag, "assets": [{"name": x, "browser_download_url": base + x, "digest": "sha256:" + sums[x]} for x in names]}).encode())
         if path.endswith("/feed"):
             # The new version is offered once, so the updated app does not update again.
             kind = path.split("/")[1]
@@ -484,6 +496,48 @@ def main():
         start(lambda: HITS.get("/tool/ytdlp/3/yt-dlp.exe"), "third download")
         assert version() == "2026.02.01" and (tools / "yt-dlp.exe").read_bytes() == b"/tool/ytdlp/2/yt-dlp.exe", "used a damaged yt-dlp"
 
+    def own_kits():
+        windows = os.environ["SystemRoot"] + "\\System32"
+        small = (pathlib.Path(windows) / "where.exe").read_bytes()
+
+        def packed(*names):
+            out = io.BytesIO()
+            with zipfile.ZipFile(out, "w") as z:
+                for x in names:
+                    z.writestr(x, small)
+            return out.getvalue()
+        server.kits = {"deno-x86_64-pc-windows-msvc.zip": packed("deno.exe"), "ffmpeg-essentials_build.7z": b"not an archive",
+                       "ffmpeg-essentials_build.zip": packed("ffmpeg-9/bin/ffmpeg.exe", "ffmpeg-9/bin/ffplay.exe", "ffmpeg-9/bin/ffprobe.exe")}
+        home = root / "kits"
+        tools = home / "Snifang" / "tools"
+        tools.mkdir(parents=True)
+        env = {**os.environ, "LOCALAPPDATA": str(home), "USERPROFILE": str(home), "SNIFANG_TEST": f"{base}/kits"}
+        version = lambda name: (tools / f"{name}.version").read_text().split()[0] if (tools / f"{name}.version").exists() else ""
+
+        def start(path, check, what):
+            window = subprocess.Popen([exe], env={**env, "PATH": path}, startupinfo=HIDDEN)
+            try:
+                check() if what is None else wait_for(check, what)
+                time.sleep(1)
+            finally:
+                window.kill()
+                window.wait()
+
+        own = home / "own"
+        own.mkdir()
+        for x in ("ffmpeg.exe", "node.exe"):
+            (own / x).write_bytes(small)
+        start(f"{windows};{own}", lambda: time.sleep(3), None)
+        assert not HITS.get("/kits/ffmpeg/latest") and not HITS.get("/kits/deno/latest"), "ignored the copies on the computer"
+        start(windows, lambda: version("ffmpeg") == "9.1" and version("deno") == "v2.0.1", "installation")
+        assert sorted(x.name for x in tools.iterdir()) == ["deno.exe", "deno.version", "ffmpeg.exe", "ffmpeg.version", "ffprobe.exe"], list(tools.iterdir())
+        start(windows, lambda: time.sleep(3), None)
+        assert HITS["/kits/ffmpeg/latest"] == 1, "looked for a new one too soon"
+        for name in ("deno", "ffmpeg"):
+            (tools / f"{name}.version").write_text(version(name) + " 1000")
+        start(windows, lambda: version("ffmpeg") == "9.2" and HITS.get("/kits/deno/deno-x86_64-pc-windows-msvc.zip") == 2, "update")
+        assert version("deno") == "v2.0.1" and (tools / "deno.exe").read_bytes() == small, "used a damaged download"
+
     def refused_video():
         with app("refused", retries=3) as (send, folder, env):
             assert send("/refused.mp4", media=True)["ok"]
@@ -808,6 +862,7 @@ def main():
         "the Ko-fi button opens the page and can be hidden": donating,
         "64 connections for each of three files": many_connections,
         "installs and updates yt-dlp": own_ytdlp,
+        "installs and updates ffmpeg and Deno": own_kits,
         "refused video is asked for again": refused_video,
         "speed test measures right": lambda: speed("/gauge"),
         "speed test without a server": lambda: speed("/missing"),

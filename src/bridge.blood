@@ -177,7 +177,7 @@ pub fn serve_browser(exe: str) -> u8 needs { WinHttp, Native, std.sys.Stdio, std
     if ask is .Some(a) {
         let url: Result<Url, NetError> = try Url.parse(a.url)
         if url.is_err() || a.headers.len() > 32 { reply(false, "this link cannot be read"); return 1 }
-        if read_formats(a.url, a.headers, load_settings(), ytdlp_in(tools_dir())) is .Some(list) { write_reply("{\"ok\":true,\"formats\":$list}"); return 0 }
+        if read_formats(a.url, a.headers, load_settings(), tools_dir()) is .Some(list) { write_reply("{\"ok\":true,\"formats\":$list}"); return 0 }
         reply(false, "the qualities are not known")
         return 1
     }
