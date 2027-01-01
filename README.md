@@ -238,7 +238,7 @@ The `zen.py` test runs a hidden copy of Zen with a temporary profile. Add `--fir
 
 1. Put the new number in `src/update.blood` (`VERSION`) and `package.blood`. If the extension changed, raise `ADDON` there and the number in both `manifest.json` files too, and have Mozilla sign it.
 2. Build and pack. If Mozilla signed the extension, pack again with that file: `python scripts/pack.py build/snifang.exe signed.xpi`.
-3. For the Chrome Web Store, upload `dist/catalog/snifang-chrome-store.zip`. It can't download from YouTube, because the store forbids that. The store gives it an ID of its own, which has to be added to `CHROMIUM_IDS` in `src/bridge.blood` before the app listens to it.
+3. For the Chrome Web Store, upload `dist/catalog/snifang-chrome-store.zip`. It can't download from YouTube, because the store forbids that. The store gives it an ID of its own, which is in `CHROMIUM_IDS` in `src/bridge.blood` so that the app listens to it.
 4. Create a GitHub release tagged `v` plus the number, such as `v0.6.0`, and attach all four files from `dist`. For Linux, add the app as `snifang-linux-x64`, which is what it updates itself from, and a `.tar.gz` of it with `snifang.xpi`. Apps and extensions find it by themselves.
 
 </details>
