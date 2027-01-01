@@ -489,10 +489,8 @@ def main():
             assert send("/refused.mp4", media=True)["ok"]
             f = wait_for(lambda: list(folder.glob("*.mp4")), "video after a refusal", 40)[0]
             assert f.stat().st_size == 300_000, f.stat().st_size
-            saved = pathlib.Path(env["LOCALAPPDATA"]) / "Snifang" / "downloads.json"
             assert send("/refused-always.mp4", media=True)["ok"]
-            wait_for(lambda: '"Failed"' in saved.read_text("utf-8"), "giving up", 40)
-            assert "403" in saved.read_text("utf-8")
+            wait_for(lambda: any(j["state"] == "Failed" and "403" in j["error"] for j in saved_list(env).values()), "giving up", 40)
 
     def in_tray():
         run_key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_ALL_ACCESS)
@@ -823,10 +821,14 @@ def main():
     tests = {k: v for k, v in tests.items() if all(word in k for word in sys.argv[2:])}
     bad = 0
     with concurrent.futures.ThreadPoolExecutor(9) as pool:
-        # The one with 192 connections goes last and alone, or it would starve the others of the server.
-        jobs = {name: pool.submit(fn) for name, fn in tests.items() if fn is not many_connections}
+        # These measure how much was saved by a certain moment, which a busy disk delays. The one with
+        # 192 connections would starve the others of the server. So they go last, one at a time.
+        alone = [name for name, fn in tests.items() if fn is many_connections or "after closing the app" in name]
+        jobs = {name: pool.submit(fn) for name, fn in tests.items() if name not in alone}
         concurrent.futures.wait(jobs.values())
-        jobs |= {name: pool.submit(fn) for name, fn in tests.items() if fn is many_connections}
+        for name in alone:
+            jobs[name] = pool.submit(tests[name])
+            concurrent.futures.wait([jobs[name]])
         for name, job in jobs.items():
             try:
                 job.result()
