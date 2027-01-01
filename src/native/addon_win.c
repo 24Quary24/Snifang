@@ -32,6 +32,9 @@ static const unsigned char shared_look_js[] = {
 static const unsigned char classify_js[] = {
 #embed "../../extension/classify.js"
 };
+static const unsigned char posts_js[] = {
+#embed "../../extension/posts.js"
+};
 static const unsigned char player_js[] = {
 #embed "../../extension/player.js"
 };
@@ -79,6 +82,7 @@ static const struct { const wchar_t *name; const unsigned char *data; DWORD size
     { L"background.js", background_js, sizeof background_js },
     { L"shared-look.js", shared_look_js, sizeof shared_look_js },
     { L"classify.js", classify_js, sizeof classify_js },
+    { L"posts.js", posts_js, sizeof posts_js },
     { L"player.js", player_js, sizeof player_js },
     { L"options.js", options_js, sizeof options_js },
     { L"popup.js", popup_js, sizeof popup_js },

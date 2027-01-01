@@ -22,7 +22,7 @@ import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tests"))
-from zen import FILES, HIDDEN, HITS, PAGE, REPORT, Site, make_media, wait_for  # noqa: E402
+from zen import FILES, HIDDEN, HITS, PAGE, REPORT, Site, feed, make_media, wait_for  # noqa: E402
 
 BROWSER = next((a for a in sys.argv[2:] if a.lower().endswith(".exe")), r"C:\Program Files\Google\Chrome\Application\chrome.exe")
 # Each browser only gets the entry it reads. Brave reads Chrome's, so don't test those two at once.
@@ -140,6 +140,8 @@ def main():
     threading.Thread(target=site.serve_forever, daemon=True).start()
     address = f"http://127.0.0.1:{site.server_port}"
     env = {**os.environ, "LOCALAPPDATA": str(home), "SNIFANG_TEST": "1"}
+    if not YOUTUBE:
+        env["HTTPS_PROXY"] = "http://127.0.0.1:1"  # what yt-dlp asks real sites for must not get out
     (home / "Snifang" / "settings.json").write_text(json.dumps({"folder": str(home / "got").replace("\\", "/"), "accent": 0x2563EB, "welcomed": True}))
     got = home / "got"
     if STORE:
@@ -163,7 +165,7 @@ def main():
     bad = 0
     try:
         window = subprocess.Popen([exe], env=env, startupinfo=HIDDEN)
-        b = Browser(BROWSER, profile, env)
+        b = Browser(BROWSER, profile, env, "--host-resolver-rules=MAP test.x.com 127.0.0.1", "--no-proxy-server")
         host = home / "host.json"
         host.write_text(json.dumps({"name": "app.snifang.bridge", "description": "Snifang", "path": str(exe), "type": "stdio", "allowed_origins": ["chrome-extension://ojnlkbkeikdkkhncknngmkohplmlgaca/"]}))
         for key in KEYS:
@@ -343,6 +345,19 @@ def main():
             f = choose(5, 8)  # best, audio, 4K, 1440p, 1080p, 720p, 480p, all
             assert " 720p." in f.name, f.name
 
+        def feeds():
+            go(page, f"http://test.x.com:{site.server_port}/feed")
+
+            def drag(x, y, to_x, to_y):
+                mouse("mouseMoved", x, y)
+                mouse("mousePressed", x, y, 1)
+                mouse("mouseMoved", to_x, to_y, 1)
+                mouse("mouseReleased", to_x, to_y)
+
+            kept = home / "Snifang" / "downloads.json"
+            feed(lambda code: js(b, page, code), drag, hit, lambda: [j["url"] for j in json.loads(kept.read_text("utf-8"))] if kept.exists() else [], found,
+                 "https://x.com/one/status/1111", "https://x.com/three/status/3333")
+
         def video_page():
             b.do("Network.setCookie", page, name="SOCS", value="CAI", domain=".youtube.com", path="/", secure=True)
             go(page, "https://www.youtube.com/watch?v=jNQXAC9IVRw")
@@ -377,6 +392,7 @@ def main():
         check("the icon shows by itself, hides in fullscreen and stays where it is dragged", movable)
         check("button on a player that hides its address", best)
         check("a quality picked from the list", quality)
+        check("a feed: each video's own post, and quick pulls", feeds)
         if STORE:
             check("leaves YouTube alone", no_youtube, online=True)
         else:

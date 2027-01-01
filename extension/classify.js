@@ -1,6 +1,9 @@
 // Decides what a response really is. Pure, so it can be tested with Node.
 // Addresses and types can lie, so the first bytes have the last word.
 
+import "./posts.js";
+const { chosen, postIn, siteOf } = globalThis.snifangPosts;
+
 export const DEFAULT_ENDINGS = ("3GP 7Z AAC ACE AIF AIFF APK APPX APPXBUNDLE ARJ ASF AVI BIN BZ2 CAB CBR CBZ DEB DMG EPUB EXE FLAC FLV GZ GZIP " +
   "IMG ISO JAR LZH LZMA M4A M4B M4V MKA MKV MOV MP3 MP4 MPA MPE MPEG MPG MSI MSIX MSU OGA OGG OGV OPUS PKG PLJ PPS PPT PPTX QT " +
   "R0* R1* RA RAR RM RMVB RPM SEA SIT SITX TAR TBZ2 TGZ TIF TIFF TORRENT TXZ VHD VHDX WAV WEBM WMA WMV XAPK XZ Z ZIP ZIPX ZST").split(" ");
@@ -28,17 +31,35 @@ export function extensionOf(url) {
 }
 
 // yt-dlp knows these sites, so their page beats anything seen on the network.
-const KNOWN_SITES = ["youtube.com", "youtube-nocookie.com", "twitch.tv", "vimeo.com", "tiktok.com", "instagram.com", "facebook.com", "x.com", "twitter.com", "reddit.com", "dailymotion.com", "bilibili.com", "soundcloud.com"];
+const KNOWN_SITES = ["youtube.com", "youtube-nocookie.com", "twitch.tv", "vimeo.com", "dailymotion.com", "bilibili.com", "soundcloud.com"];
 const on = (host, sites) => sites.some((s) => host === s || host.endsWith("." + s));
 
-/** What a playing video's page is good for: "known", "maybe", or null for previews that are no video page. */
+/** What a playing video's page is good for: "known", "maybe", "feed" for a page of many posts, or null for previews that are no video page. */
 export function pageKind(url) {
   let u;
   try { u = new URL(url); } catch { return null; }
   if (!/^https?:$/.test(u.protocol)) return null;
   if (isYouTube(url)) return /^\/(watch|shorts\/|live\/|embed\/)/.test(u.pathname) ? "known" : null;
+  if (siteOf(url)) return postIn(url) ? "known" : "feed";
   return on(u.hostname, KNOWN_SITES) ? "known" : "maybe";
 }
+
+/** The address of the video a player shows: its post if the page found one on the same site, else the page. */
+export function addressOf(post, page) {
+  const at = siteOf(page);
+  return (at && siteOf(post) === at && chosen(post)) || page;
+}
+
+/** Whether pages of this site hold many players, each with its own post. */
+export const manyPosts = (url) => !!siteOf(url);
+
+/** Instagram and Facebook ask for a file in parts by address. Each part alone is useless. */
+export function isPart(url) {
+  const q = new URL(url).searchParams;
+  return q.has("bytestart") && q.has("byteend");
+}
+
+export const NO_POST = "open this post on its own page, then try again";
 
 export function isYouTube(url) {
   return on(new URL(url).hostname, ["youtube.com", "youtube-nocookie.com"]);

@@ -3,7 +3,7 @@
 // which lives in memory only.
 import { ink } from "./shared-look.js";
 import { YOUTUBE } from "./edition.js";
-import { choicesOf, classify, decide, headerMap, isYouTube, itemKey, pageKind, shouldPeek, sizeOf, sniff } from "./classify.js";
+import { addressOf, choicesOf, classify, decide, headerMap, isPart, isYouTube, itemKey, manyPosts, NO_POST, pageKind, shouldPeek, sizeOf, sniff } from "./classify.js";
 
 const HOST = "app.snifang.bridge";
 const WEB = { urls: ["http://*/*", "https://*/*"] };
@@ -132,7 +132,7 @@ chrome.webRequest.onSendHeaders.addListener((d) => {
 
 chrome.webRequest.onHeadersReceived.addListener((d) => {
   const request = requests.get(d.requestId) || { headers: [], range: "" };
-  if (d.tabId < 0 || d.statusCode < 200 || d.statusCode > 299 || d.method !== "GET" || ofYouTube(d.url)) return;
+  if (d.tabId < 0 || d.statusCode < 200 || d.statusCode > 299 || d.method !== "GET" || ofYouTube(d.url) || isPart(d.url)) return;
   const headers = headerMap(d.responseHeaders);
   // Only a player asks for "media", so that is what it is, whatever its type says.
   const claim = classify(d.url, headers) || (d.type === "media" ? "video" : null);
@@ -222,35 +222,51 @@ async function sendPage(url, tab, quality) {
 
 /** The page a player belongs to. In the main frame the tab knows about moves without a reload. */
 const pageOf = (sender) => (sender.frameId === 0 ? sender.tab.url : sender.url);
+/** The address of the video in a player. In a feed the page names the post. */
+const videoOf = (m, sender) => addressOf(String(m.post || ""), pageOf(sender));
 const itemsOf = (tabId) => [...(tabs.get(tabId) || new Map()).values()];
 
 /** A player started. Answers whether its quality can be chosen, or null if there is nothing to download. */
-function playerStarted(source, sender) {
-  const url = pageOf(sender);
+function playerStarted(m, sender) {
+  const source = String(m.source);
+  const url = videoOf(m, sender);
   const kind = barred(url) ? null : pageKind(url);
   if (!kind) return null;
   const tabId = sender.tab.id;
-  const choices = kind === "known" || !/^https?:/i.test(source);
+  const choices = kind === "known" || (kind === "maybe" && !/^https?:/i.test(source));
   if (choices) {
     if (!tabs.has(tabId)) tabs.set(tabId, new Map());
-    // One entry per frame, so the next video replaces the last one.
-    tabs.get(tabId).set("page:" + sender.frameId, { url, kind: "page", size: 0, headers: [] });
+    // One entry per frame, so the next video replaces the last one. In a feed only one that plays does.
+    const key = "page:" + sender.frameId;
+    if (m.playing || !manyPosts(url) || !tabs.get(tabId).has(key)) tabs.get(tabId).set(key, { url, kind: "page", size: 0, headers: [] });
     badge(tabId);
   }
-  return { choices, known: kind === "known" };
+  return { choices, known: kind === "known" && !manyPosts(url) };
 }
 
 /** Takes the best thing known about the video of a player. */
-async function grab(source, sender, quality) {
-  const url = pageOf(sender);
-  if (pageKind(url) !== "known") {
+async function grab(m, sender) {
+  const source = String(m.source);
+  const quality = String(m.quality || "");
+  const url = videoOf(m, sender);
+  const kind = pageKind(url);
+  if (kind !== "known") {
     const items = itemsOf(sender.tab.id);
     const direct = /^https?:/i.test(source);
-    const found = direct ? items.find((i) => i.url === source) : items.filter((i) => i.kind === "stream").pop();
+    const found = direct ? items.find((i) => i.url === source) : kind === "feed" ? null : items.filter((i) => i.kind === "stream").pop();
     if (found) return send({ ...found, quality, name: found.kind === "stream" ? sender.tab.title : "" });
     if (direct) return send({ url: source, headers: await headersFor(source, url) });
   }
+  if (kind === "feed") throw new Error(NO_POST);
   return sendPage(url, sender.tab, quality);
+}
+
+/** What "the video on this page" means: in a feed, the one that played last. */
+function pageAddress(tab) {
+  if (pageKind(tab.url) !== "feed") return tab.url;
+  const played = itemsOf(tab.id).find((i) => i.kind === "page");
+  if (!played) throw new Error(NO_POST);
+  return played.url;
 }
 
 /** What YouTube's own player knows, so its list shows at once. */
@@ -275,7 +291,7 @@ async function ownFormats(sender) {
 async function formats(m, sender) {
   const own = await ownFormats(sender);
   if (own) return choicesOf(own, m.duration);
-  const page = pageOf(sender);
+  const page = videoOf(m, sender);
   if (barred(page)) return [];
   const stream = pageKind(page) === "known" ? null : itemsOf(sender.tab.id).filter((i) => i.kind === "stream").pop();
   const url = stream ? stream.url : page;
@@ -298,15 +314,15 @@ async function respond(m, sender) {
   await ready;
   if (sender.tab && /^https?:/i.test(sender.url)) {
     if (m.cmd === "peek") return peeked(m, sender.tab.id);
-    if (m.cmd === "playing") return playerStarted(String(m.source), sender);
+    if (m.cmd === "playing") return playerStarted(m, sender);
     if (m.cmd === "formats") return formats(m, sender);
-    if (m.cmd === "grab") return answer(grab(String(m.source), sender, String(m.quality || "")));
+    if (m.cmd === "grab") return answer(grab(m, sender));
     return;
   }
   if (!(sender.url || "").startsWith(chrome.runtime.getURL(""))) return;
   if (m.cmd === "hello") return hello();
   if (m.cmd === "list") return itemsOf(m.tabId).map(({ headers, ...rest }) => rest);
-  if (m.cmd === "page") return answer(chrome.tabs.get(m.tabId).then((tab) => sendPage(m.url || tab.url, tab, m.quality)));
+  if (m.cmd === "page") return answer(chrome.tabs.get(m.tabId).then((tab) => sendPage(m.url || pageAddress(tab), tab, m.quality)));
   if (m.cmd === "send") {
     const known = itemsOf(m.tabId).find((i) => i.url === m.item.url);
     return answer(send({ ...m.item, headers: known ? known.headers : m.item.headers }));
@@ -331,8 +347,13 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   const direct = info.menuItemId === "link" ? info.linkUrl : info.menuItemId === "media" ? info.srcUrl : "";
   // A blob: player has no address of its own, so yt-dlp looks at the page.
   const usable = /^https?:/i.test(direct || "");
-  const work = usable ? headersFor(direct, tab.url).then((headers) => send({ url: direct, headers })) : sendPage(tab.url, tab);
-  work.catch((e) => {
+  const work = async () => {
+    await ready;
+    if (/^magnet:/i.test(direct)) return send({ url: direct });
+    if (!usable || pageKind(direct) === "known") return sendPage(usable ? direct : pageAddress(tab), tab);
+    return send({ url: direct, headers: await headersFor(direct, tab.url) });
+  };
+  work().catch((e) => {
     chrome.action.setBadgeText({ text: "!" });
     chrome.action.setTitle({ title: "Snifang: " + e.message });
   });

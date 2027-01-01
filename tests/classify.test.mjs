@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { choicesOf, DEFAULT_ENDINGS, classify, decide, isDownload, itemKey, listed, pageKind, shouldPeek, sizeOf, sniff } from "../extension/classify.js";
+import { addressOf, choicesOf, DEFAULT_ENDINGS, classify, decide, isDownload, isPart, itemKey, listed, pageKind, shouldPeek, sizeOf, sniff } from "../extension/classify.js";
 
 const bytes = (...parts) => Uint8Array.from(parts.flatMap((p) => typeof p === "string" ? [...p].map((c) => c.charCodeAt(0)) : p));
 const ts = () => { const b = new Uint8Array(600); b[0] = b[188] = b[376] = b[564] = 0x47; return [...b]; };
@@ -87,4 +87,39 @@ test("qualities are listed once each, best first", () => {
     { value: "720", label: "720p HD", detail: "VP9 · 800 kbps · 10 MB" },
   ]);
   for (const nothing of [null, [], [{ vcodec: "avc1" }], "x"]) assert.equal(choicesOf(nothing, 0).length, 5);
+});
+
+test("posts are known by their address, feeds are not taken for a video", () => {
+  const same = {
+    "https://www.instagram.com/reel/Chunk8-jurw/?igsh=x": "https://www.instagram.com/p/Chunk8-jurw/",
+    "https://www.instagram.com/some.one/p/BQ0eAlwhDrw/?img_index=2": "https://www.instagram.com/p/BQ0eAlwhDrw/",
+    "https://www.instagram.com/p/BQ0eAlwhDrw/c/180886/": "https://www.instagram.com/p/BQ0eAlwhDrw/",
+    "https://www.instagram.com/stories/some.one/123/": "https://www.instagram.com/stories/some.one/123/",
+    "https://www.facebook.com/watch/?v=12&ref=x": "https://www.facebook.com/watch/?v=12",
+    "https://twitter.com/a/status/12/photo/1": "https://x.com/a/status/12",
+    "https://platform.twitter.com/embed/Tweet.html?id=12": "https://x.com/i/status/12",
+    "https://www.tiktok.com/embed/v2/7106594312292453675": "https://www.tiktok.com/@_/video/7106594312292453675",
+    "https://old.reddit.com/r/a/comments/1abc/some_title/": "https://www.reddit.com/r/a/comments/1abc/",
+  };
+  for (const [url, post] of Object.entries(same)) {
+    assert.equal(snifangPosts.postIn(url), post);
+    assert.equal(pageKind(url), "known", url);
+  }
+  for (const url of ["https://www.instagram.com/", "https://www.instagram.com/reels/", "https://www.instagram.com/reels/audio/12345678/", "https://www.instagram.com/some.one/",
+    "https://www.facebook.com/", "https://www.facebook.com/watch/", "https://x.com/home", "https://www.tiktok.com/foryou", "https://www.reddit.com/r/a/"]) assert.equal(pageKind(url), "feed", url);
+  assert.equal(pageKind("https://notinstagram.com/p/BQ0eAlwhDrw/"), "maybe");
+  assert.equal(pageKind("https://vimeo.com/12"), "known");
+});
+
+test("a page can only name posts of its own site", () => {
+  const feed = "https://www.instagram.com/";
+  assert.equal(addressOf("https://www.instagram.com/p/BQ0eAlwhDrw/?img_index=2&x=1", feed), "https://www.instagram.com/p/BQ0eAlwhDrw/?img_index=2");
+  for (const n of ["0", "-1", "1.5", "99", "a"]) assert.equal(addressOf("https://www.instagram.com/p/BQ0eAlwhDrw/?img_index=" + n, feed), "https://www.instagram.com/p/BQ0eAlwhDrw/");
+  for (const bad of ["", "javascript:1", "https://x.com/a/status/1", "https://www.instagram.com/accounts/"]) assert.equal(addressOf(bad, feed), feed);
+  assert.equal(addressOf("https://www.instagram.com/p/BQ0eAlwhDrw/", "https://a.test/"), "https://a.test/");
+});
+
+test("parts asked for by address are left out", () => {
+  assert.ok(isPart("https://scontent.cdninstagram.com/o1/v/x.mp4?efg=1&bytestart=0&byteend=900"));
+  assert.ok(!isPart("https://scontent.cdninstagram.com/o1/v/x.mp4?efg=1"));
 });

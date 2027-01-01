@@ -17,6 +17,12 @@ function nameOf(url) {
   try { return decodeURIComponent(last) || new URL(url).hostname; } catch { return last; }
 }
 
+/** An address short enough to tell posts of a feed apart. */
+function plainly(url) {
+  const u = new URL(url);
+  return (u.hostname.replace(/^www\./, "") + u.pathname).replace(/\/$/, "");
+}
+
 async function send(button, message) {
   button.disabled = true;
   const r = await browser.runtime.sendMessage({ ...message, tabId: tab.id });
@@ -36,7 +42,7 @@ function row(item) {
   name.textContent = item.kind === "stream" || item.kind === "page" ? tab.title || nameOf(item.url) : nameOf(item.url);
   name.title = item.url;
   detail.className = "detail";
-  detail.textContent = item.kind === "page" ? "Video on this page" : item.kind === "stream" ? "Video stream" : item.kind + " · " + size(item.size);
+  detail.textContent = item.kind === "page" ? (item.url === tab.url ? "Video on this page" : "Video from " + plainly(item.url)) : item.kind === "stream" ? "Video stream" : item.kind + " · " + size(item.size);
   button.textContent = "Download";
   const quality = document.createElement("select");
   quality.setAttribute("aria-label", "Quality");

@@ -36,9 +36,19 @@ pub fn media_args(job: Job, s: Settings) -> Vec<str> {
         out.push("--format-sort")
         out.push("res:$q")
     }
+    let item = post_item(job.url)
+    if !item.is_empty() { out.push("--playlist-items"); out.push(item) }
     out.push("--")
     out.push(job.url.clone())
     out
+}
+
+/// Which video of an Instagram post is meant, if the address says so. Empty for all of them.
+pub fn post_item(url: str) -> str {
+    if !url.starts_with("https://www.instagram.com/p/") { return "" }
+    let at = url.find("?img_index=") ?? return ""
+    let n = std.num.parse_u64(url[at + 11..url.len()].clone()) ?? 0
+    if n >= 1 && n <= 50 { "$n" } else { "" }
 }
 
 /// Asks yt-dlp which versions of a video there are. Gives its JSON list, unchecked beyond its shape.
@@ -47,7 +57,7 @@ pub fn read_formats(url: str, headers: [str], s: Settings, tools: str) -> Option
     let _ = list.add(url, "", headers, true, "")
     let cmd = std.sys.command(tool_in(tools, "yt-dlp"))
     for a in helper_args(tools) { std.sys.arg(mut cmd, a) }
-    for a in ["--ignore-config", "--config-locations", "-", "--no-playlist", "--quiet", "--no-warnings", "--encoding", "utf-8", "--skip-download", "--print", "%(formats.:.{height,width,vcodec,tbr,filesize,filesize_approx})j", "--", url.clone()] { std.sys.arg(mut cmd, a) }
+    for a in ["--ignore-config", "--config-locations", "-", "--no-playlist", "--quiet", "--no-warnings", "--encoding", "utf-8", "--skip-download", "--print", "%(formats.:.{height,width,vcodec,tbr,filesize,filesize_approx})j", "--playlist-items", if post_item(url).is_empty() { "1" } else { post_item(url) }, "--", url.clone()] { std.sys.arg(mut cmd, a) }
     let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: false }
     let started = try std.sys.spawn_io(cmd, options)
     let child = match move started { .Ok(c) => move c, .Err(_) => return .None }

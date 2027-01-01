@@ -1,10 +1,10 @@
 /// Finds new versions on the project's GitHub page and puts them in place.
 namespace dm
 
-pub const VERSION: str = "0.9.2"
+pub const VERSION: str = "0.9.3"
 /// The extension that goes with this app. An older one in the browser is called out.
 /// `scripts/pack.py` checks that it is the number in the extension's manifest.
-pub const ADDON: str = "0.7.0"
+pub const ADDON: str = "0.8.0"
 const FEED: str = "https://api.github.com/repos/24Quary24/Snifang/releases/latest"
 const FILES: str = "https://github.com/24Quary24/Snifang/releases/download/"
 const MOST_BYTES: u64 = 200_000_000

@@ -14,6 +14,9 @@
   const LARGE_PX = 40;
   const widgets = new Map(); // video -> widget
   const asked = new WeakMap(); // video -> the source that was last checked
+  const posts = globalThis.snifangPosts;
+  const feed = !!posts.siteOf(location.href); // a site with many posts on a page
+  const postOf = (video) => (feed ? posts.find(video, location.href) : null) || "";
 
   function make(tag, style, ...children) {
     const e = document.createElement(tag);
@@ -103,7 +106,7 @@
       }
       const wait = note("Looking for qualities…");
       menu.replaceChildren(head, row("Best quality", "video and sound", () => grab([""])), row("Audio only", "", () => grab(["audio"])), wait);
-      const list = await browser.runtime.sendMessage({ cmd: "formats", source: video.currentSrc || "", own: ownFormats(), duration: video.duration || 0 }).catch(() => []);
+      const list = await browser.runtime.sendMessage({ cmd: "formats", source: video.currentSrc || "", post: postOf(video), own: ownFormats(), duration: video.duration || 0 }).catch(() => []);
       if (mine !== request) return;
       // New lines only ever come below the ones already there, so nothing moves under the mouse.
       wait.replaceWith(...list.map((f) => row(f.label, f.detail, () => grab([f.value]))));
@@ -141,11 +144,38 @@
       placeAll();
     }
 
+    /** Slides beside the one on show, and posts behind an open one, are on the page but not to be seen. */
+    let frames = [];
+    let behind = false;
+    let looked = 0;
+    function tuckedAway() {
+      if (!feed || drag) return false;
+      const r = video.getBoundingClientRect();
+      if (Date.now() - looked > 300) {
+        looked = Date.now();
+        frames = [];
+        for (let e = video.parentElement; e && e !== document.body; e = e.parentElement) {
+          const s = getComputedStyle(e);
+          if (s.overflowX !== "visible" || s.overflowY !== "visible") frames.push(e);
+          if (s.position === "fixed") break;
+        }
+        const dialog = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest("[role=dialog]");
+        behind = !!dialog && !dialog.contains(video);
+      }
+      let { left, right, top, bottom } = r;
+      for (const e of frames) {
+        const f = e.getBoundingClientRect();
+        left = Math.max(left, f.left); right = Math.min(right, f.right);
+        top = Math.max(top, f.top); bottom = Math.min(bottom, f.bottom);
+      }
+      return behind || Math.max(0, right - left) * Math.max(0, bottom - top) < r.width * r.height * 0.3;
+    }
+
     function place() {
       if (!host.isConnected) document.documentElement.append(host);
       const r = video.getBoundingClientRect();
       const full = document.fullscreenElement || (innerHeight >= screen.height && r.height >= innerHeight - 2);
-      const shown = settings.button && !full && hidden !== location.href && onlyOne(video) && fits(r) && r.bottom > 60 && r.top < innerHeight - 40 && r.right > 60 && r.left < innerWidth - 40;
+      const shown = settings.button && !full && hidden !== location.href && onlyOne(video) && !tuckedAway() && fits(r) && r.bottom > 60 && r.top < innerHeight - 40 && r.right > 60 && r.left < innerWidth - 40;
       host.style.display = shown ? "block" : "none";
       if (!shown) return;
       const tiny = settings.small && !busy;
@@ -176,11 +206,12 @@
     }
 
     async function grab(qualities) {
+      const post = postOf(video); // before the page moves on
       toggle(false);
       say("Sending…");
       let error = "";
       for (const quality of qualities) {
-        const r = await browser.runtime.sendMessage({ cmd: "grab", source: video.currentSrc || "", quality }).catch((x) => ({ ok: false, error: x.message }));
+        const r = await browser.runtime.sendMessage({ cmd: "grab", source: video.currentSrc || "", post, quality }).catch((x) => ({ ok: false, error: x.message }));
         if (!r.ok) { error = r.error; break; }
       }
       say(error ? "Failed: " + error : "Sent to Snifang");
@@ -194,26 +225,32 @@
         const r = video.getBoundingClientRect();
         const b = bar.getBoundingClientRect();
         drag = { x: e.clientX, y: e.clientY, from: { x: r.right - b.right, y: b.top - r.top }, spot: null };
+        for (const [type, act] of moves) addEventListener(type, act, true);
       });
-      bar.addEventListener("pointermove", (e) => {
+      const pull = (e) => {
         if (!drag) return;
         const dx = e.clientX - drag.x;
         const dy = e.clientY - drag.y;
         if (!drag.spot && Math.hypot(dx, dy) < DRAG_PX) return;
         if (!drag.spot) { bar.setPointerCapture(e.pointerId); if (open) toggle(false); }
+        e.stopImmediatePropagation(); // the page must not swipe along
         drag.spot = { x: Math.round(drag.from.x - dx), y: Math.round(drag.from.y + dy) };
         place();
-      });
+      };
       const drop = () => {
         const spot = drag?.spot;
         drag = null;
+        for (const [type, act] of moves) removeEventListener(type, act, true);
         if (spot) { dragged = true; settings.spots[site] = spot; move(spot); }
       };
-      bar.addEventListener("pointerup", drop);
-      bar.addEventListener("pointercancel", drop);
+      // Listening on the whole window, because a quick pull leaves the small button at once.
+      const moves = [["pointermove", pull], ["pointerup", drop], ["pointercancel", drop]];
       // Letting go after a drag must not count as a click.
       bar.addEventListener("click", (e) => { if (dragged) { dragged = false; e.stopPropagation(); e.preventDefault(); } }, true);
     }
+
+    // Sites close or swipe a post when something outside it is pressed, and take the keyboard back.
+    for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "touchstart", "touchend"]) host.addEventListener(type, (e) => { e.stopPropagation(); if (type === "mousedown") e.preventDefault(); });
 
     return {
       host, place,
@@ -253,15 +290,16 @@
     if (!following) { following = true; requestAnimationFrame(follow); }
   }
 
-  async function check(m) {
+  async function check(m, started) {
     const source = m.currentSrc || "";
     const has = source || m.readyState > 0 || m.querySelector("source[src]");
     const key = location.href + " " + source;
+    if (started) asked.delete(m);
     // Very short clips are decoration. A player that has not loaded yet has no length.
     if (!has || m.duration < 3 || asked.get(m) === key || (m instanceof HTMLVideoElement && !fits(m.getBoundingClientRect()))) return;
     if (!(m instanceof HTMLVideoElement) && m.paused) return;
     asked.set(m, key);
-    const answer = await browser.runtime.sendMessage({ cmd: "playing", source }).catch(() => null);
+    const answer = await browser.runtime.sendMessage({ cmd: "playing", source, post: postOf(m), playing: !m.paused }).catch(() => null);
     if (!(m instanceof HTMLVideoElement)) return;
     const w = widgets.get(m);
     if (!answer) {
@@ -298,7 +336,7 @@
     if (!following) placeAll();
   }
 
-  document.addEventListener("playing", (e) => { if (e.target instanceof HTMLMediaElement) check(e.target); stir(); }, true);
+  document.addEventListener("playing", (e) => { if (e.target instanceof HTMLMediaElement) check(e.target, true); stir(); }, true);
   document.addEventListener("fullscreenchange", () => { for (const w of widgets.values()) w.close(); placeAll(); stir(); });
   for (const type of ["mousemove", "wheel"]) document.addEventListener(type, stir, { capture: true, passive: true });
   addEventListener("scroll", stir, { capture: true, passive: true });

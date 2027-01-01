@@ -40,6 +40,62 @@ PLAYER = b"""<!doctype html><title>Hidden Player</title><meta property="og:video
 <body style="margin:0"><video id=v muted loop style="width:640px;height:360px"></video>
 <script>fetch("/clip.mp4?x").then(r => r.blob()).then(b => { v.src = URL.createObjectURL(b); v.play(); });</script>"""
 
+# A feed like Instagram's: several people's videos on a page whose own address is no video. The page
+# grabs the mouse for swiping and closes things when it is pressed, as the real one does.
+SLIDE = '<li style="position:absolute;width:400px;transform:translateX(%dpx)"><video muted loop style="width:400px;height:300px"></video></li>'
+FEED = ("""<!doctype html><title>Feed</title><style>body{margin:0}article{height:330px;width:400px;position:relative}ul{margin:0;padding:0;list-style:none}</style>
+<article><a href="/some.one/">some.one</a><video muted loop style="display:block;width:400px;height:300px"></video><a href="/p/First11/liked_by/">likes</a><a href="/p/First11/"><time>1h</time></a></article>
+<article><a href="/shop/">Advert</a><video muted loop style="display:block;width:400px;height:300px"></video></article>
+<article><div id=slides style="width:400px;height:300px;overflow:hidden;position:relative"><ul>""" + "".join(SLIDE % (400 * n) for n in range(3))
+        + """</ul></div><a href="/p/Third33/"><time>2h</time></a></article><div style="height:900px"></div>
+<script>document.body.dataset.pressed = 0; for (const t of ["pointerdown", "mousedown"]) document.addEventListener(t, () => document.body.dataset.pressed++);
+slides.scrollLeft = 400;
+fetch("/clip.mp4?x").then(r => r.blob()).then(b => { for (const v of document.querySelectorAll("video")) { v.src = URL.createObjectURL(b); } document.querySelector("video").play(); });
+for (let n = 0; n < 3; n++) fetch("/clip.mp4?part=" + n + "&bytestart=0&byteend=200000");</script>""").encode()
+# Where the icons are, top to bottom, including those that are hidden.
+ICONS = "[...document.documentElement.children].filter(e => e.style.zIndex === '2147483647').map(h => h.getBoundingClientRect()).filter(r => r.width).map(r => [r.left, r.top, r.width, r.height]).sort((a, b) => a[1] - b[1])"
+
+
+# The same feed as X would show it. Chromium opens Instagram only over HTTPS, which the local site does not have.
+FEED_X = FEED.replace(b"/p/First11/", b"/one/status/1111").replace(b"1111liked_by/", b"1111/likes").replace(b"/p/Third33/", b"/three/status/3333")
+
+
+def feed(run, drag, hit, jobs, found, first, third):
+    """What both browsers must do on a feed. `run` runs code in the page, `jobs` lists the addresses the app has."""
+    icons = lambda: run(ICONS)
+    wait_for(lambda: [i[:2] for i in icons()] == [[356, y] for y in (run("document.querySelectorAll('video')[0].getBoundingClientRect().top") + 12, run("document.querySelectorAll('video')[1].getBoundingClientRect().top") + 12, run("document.getElementById('slides').getBoundingClientRect().top") + 12)], "one icon per post")
+
+    def first_line(n):
+        """Opens the menu of an icon and presses its first line."""
+        x, y = icons()[n][:2]
+        hit(x + 16, y + 16)
+        box = wait_for(lambda: next((i for i in icons() if i[2] > 200), None), "the menu")
+        below = box[1] < y + 5
+        time.sleep(0.5)
+        box = next(i for i in icons() if i[2] > 200)
+        hit(box[0] + 60, (box[1] + 40 if below else box[1]) + 6 + 50 + 18)
+        time.sleep(0.5)
+
+    before = set(jobs())
+    first_line(0)
+    wait_for(lambda: set(jobs()) - before == {first}, "the first post")
+    wait_for(lambda: len(icons()) == 3 and all(i[2] == 32 for i in icons()), "the icons again")
+    first_line(1)
+    time.sleep(1)
+    assert len(set(jobs()) - before) == 1, f"the advert sent something: {jobs()}"
+    wait_for(lambda: len(icons()) == 3 and all(i[2] == 32 for i in icons()), "the icons again")
+    first_line(2)
+    wait_for(lambda: set(jobs()) - before == {first, third}, "the third post")
+    wait_for(lambda: len(icons()) == 3 and all(i[2] == 32 for i in icons()), "the icons again")
+    assert run("document.body.dataset.pressed") == "0", "the page noticed the presses"
+    # One quick pull, which leaves the icon with its first step.
+    x, y = icons()[0][:2]
+    drag(x + 16, y + 16, x - 184, y + 96)
+    wait_for(lambda: [round(v) for v in icons()[0][:2]] == [round(x - 200), round(y + 80)], "the icon at its new place", 5)
+    assert not [i for i in icons() if i[2] > 200], "letting go opened the menu"
+    items = found()
+    assert [d for _, d in items].count("Video from " + first.split("//")[1].replace("www.", "").rstrip("/")) == 1 and not [u for u, _ in items if "bytestart" in u], items
+
 
 class Site(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -60,6 +116,8 @@ class Site(http.server.BaseHTTPRequestHandler):
         HITS.append((path, agent, self.headers.get("Cookie"), self.headers.get("Referer")))
         if path == "/":
             return self.reply(200, "text/html", PAGE)
+        if path == "/feed":
+            return self.reply(200, "text/html; charset=utf-8", FEED if "instagram" in self.headers["Host"] else FEED_X)
         if path == "/player":
             return self.reply(200, "text/html", PLAYER.replace(b"HOST", self.headers["Host"].encode()))
         if path.startswith("/get/"):
@@ -169,6 +227,7 @@ def main():
     prefs = {
         "marionette.port": port, "media.volume_scale": "0.0", "xpinstall.signatures.required": False, "browser.download.folderList": 2, "browser.download.dir": str(saved),
         "browser.download.useDownloadDir": True, "browser.shell.checkDefaultBrowser": False, "media.autoplay.default": 0, "full-screen-api.allow-trusted-requests-only": False, "full-screen-api.warning.timeout": 0,
+        "network.dns.localDomains": "test.instagram.com", "network.stricttransportsecurity.preloadlist": False, "dom.security.https_first": False,
         "zen.welcome-screen.seen": True, "app.update.enabled": False, "datareporting.policy.dataSubmissionEnabled": False,
         "toolkit.telemetry.enabled": False, "browser.safebrowsing.downloads.enabled": False, "extensions.update.enabled": False,
     }
@@ -180,6 +239,8 @@ def main():
     except OSError:
         before = None
     env = {**os.environ, "LOCALAPPDATA": str(home), "MOZ_REMOTE_ALLOW_SYSTEM_ACCESS": "1", "SNIFANG_TEST": "1"}
+    if "--youtube" not in sys.argv:
+        env["HTTPS_PROXY"] = "http://127.0.0.1:1"  # what yt-dlp asks real sites for must not get out
     (home / "Snifang" / "settings.json").write_text(json.dumps({"folder": str(home / "got").replace("\\", "/"), "accent": 0x2563EB, "welcomed": True}))
     got = home / "got"
     window = zen = None
@@ -394,6 +455,25 @@ def main():
                 (pathlib.Path(sys.argv[1]).parent / "after.png").write_bytes(base64.b64decode(z.do("WebDriver:TakeScreenshot", full=False, hash=False)["value"]))
             return wait_for(lambda: [f for f in set(got.glob("*")) - old if f.is_file()], "the video", 30)[0]
 
+        def feeds():
+            z.do("WebDriver:SwitchToWindow", handle=page)
+            z.do("WebDriver:Navigate", url=f"http://test.instagram.com:{site.server_port}/feed")
+
+            def drag(x, y, to_x, to_y):
+                move(x, y)
+                move(x, y, {"type": "pointerDown", "button": 0}, {"type": "pointerMove", "x": int(to_x), "y": int(to_y), "duration": 0}, {"type": "pointerUp", "button": 0})
+
+            def listed():
+                nonlocal tab
+                for tab in range(1, 9):
+                    items = found()
+                    if any("instagram" in d for _, d in items):
+                        return items
+                return []
+
+            feed(lambda code: z.js("return " + code), drag, hit, lambda: [j["url"] for j in json.loads((home / "Snifang" / "downloads.json").read_text("utf-8"))] if (home / "Snifang" / "downloads.json").exists() else [], listed,
+                 "https://www.instagram.com/p/First11/", "https://www.instagram.com/p/Third33/?img_index=2")
+
         def connected():
             """The extension finds the app by itself, takes its color and shows the welcome page."""
             z.do("WebDriver:SwitchToWindow", handle=popup)
@@ -437,6 +517,7 @@ def main():
         check("the icon's size and shape can be changed", shaped)
         check("the icon shows by itself, hides in fullscreen and stays where it is dragged", movable)
         check("a quality picked from the list", qualities)
+        check("a feed: each video's own post, and quick pulls", feeds)
         check("button on a real YouTube video", youtube)
         print("all passed" if not bad else f"{bad} failed; files in {root}")
         try:

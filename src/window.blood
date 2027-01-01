@@ -221,7 +221,12 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
                     .Remove(id) => board.with { mut b => b.remove(id) }
                     .Show(id) => {
                         for row in s.rows {
-                            if row.job.id == id { ui.desktop.reveal_file(row.job.path.replace("/", "\\")) catch { _ => s.note = "That file is no longer there" } }
+                            if row.job.id != id { continue }
+                            let there = true
+                            // Tests must not open folders on the screen.
+                            if hidden { std.sys.Fs.write_atomic(std.path.join(app_dir(), "shown.txt"), std.bytes.of_str(row.job.path)) ?? () }
+                            else { ui.desktop.reveal_file(row.job.path.replace("/", "\\")) catch { _ => there = false } }
+                            if there { s.close_card(id) } else { s.note = "That file is no longer there" }
                         }
                     }
                     .Unpack(id) => board.with { mut b => b.ask_unpack(id) }

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Snifang",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "minimum_chrome_version": "120",
   "description": "Finds media on pages, even when it is disguised, and sends downloads to the Snifang app.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxRlGI2v33yoW7lX2E667W6IDiBa0x0r5sEaZkFQ8bxoxqdgZy17U7G/zZkfiSaG6IvJvnpn1fghYs6Lku9u83V6GXGdfsSdlwLAJfc080400ZbdWMAeBV73dhV/T4QGGxXU2vAyM3KYMHVTW6PUhw8fpCR/uc3PTk+mHhtzPsHrPqerEFKj5e4XbuM32dwBygi3RmmfGg5uVCl9zwDouN45IJ5UtUMiD0EvkQLNWW9pkb3lBeY3DCfclMr6Pu1zxOAVEY1ERITWUY1A5G8TZtEU6R+QQE8Wv5wcS7swEiQQXAbnx5zQUs0IrAVT0lC/2+5LaxlwNohVhEwRDXMuiFwIDAQAB",
@@ -67,6 +67,7 @@
         "https://*/*"
       ],
       "js": [
+        "posts.js",
         "player.js"
       ],
       "all_frames": true,

@@ -725,10 +725,10 @@ def main():
             window.kill()
             window.wait()
 
-    def clicker(pid):
-        """Shows the main window off the screen and gives a way to click in it, in sizes of a 980 wide window."""
+    def clicker(pid, title="Snifang", wide=980):
+        """Shows a window off the screen and gives a way to click in it, in sizes of a window this wide."""
         user = ctypes.windll.user32
-        w = ctypes.c_void_p(wait_for(lambda: next((w for t, w, _ in windows_of(pid) if t == "Snifang"), None), "main window"))
+        w = ctypes.c_void_p(wait_for(lambda: next((w for t, w, _ in windows_of(pid) if t.startswith(title)), None), title))
         # Never the active window, or windows of other tests would interrupt a press.
         user.SetWindowLongW(w, -20, user.GetWindowLongW(w, -20) | 0x80 | 0x08000000)
         user.SetWindowPos(w, None, -6000, 0, 0, 0, 0x1 | 0x4 | 0x10 | 0x40)
@@ -737,7 +737,7 @@ def main():
         user.GetClientRect(w, size)
 
         def click(x, y):
-            at = int(y * size[2] / 980) << 16 | int(x * size[2] / 980)
+            at = int(y * size[2] / wide) << 16 | int(x * size[2] / wide)
             for message, button in ((0x200, 0), (0x201, 1), (0x202, 0)):
                 user.PostMessageW(w, message, button, at)
                 time.sleep(0.08)
@@ -770,6 +770,19 @@ def main():
             assert wait_for(lambda: kept().get("removing"), "settings") == "File", kept()
             click(*bin_button)  # no question this time
             wait_for(lambda: not saved_list(env) and not (folder / "rm-one.zip").exists(), "removal without a question")
+
+    def show_closes():
+        """Showing a finished file in its folder closes the small window, as opening it does."""
+        with app("showing", welcomed=True) as (send, folder, env):
+            assert send("/shown.bin")["ok"]
+            wait_for((folder / "shown.bin").exists, "download")
+            time.sleep(1)  # the window shrinks when the download is done
+            click = clicker(send.window.pid, "Download 1:", 480)
+            click(140, 282)
+            shown = pathlib.Path(env["LOCALAPPDATA"]) / "Snifang" / "shown.txt"
+            wait_for(shown.exists, "the folder", 5)
+            assert pathlib.Path(shown.read_text()) == folder / "shown.bin"
+            wait_for(lambda: not [t for t, _, _ in windows_of(send.window.pid) if t.startswith("Download 1:")], "the small window to close", 5)
 
     def donating():
         """The Ko-fi button opens the page, and is gone when switched off."""
@@ -856,6 +869,7 @@ def main():
         "video goes on after closing the app": lambda: resumed_days_later("/slow-later.mp4", True),
         "the browser starts it without the main window": quiet_start,
         "small window for every quality, in front": card_on_top,
+        "small window closes after showing the file": show_closes,
         "sleeps or shuts down once, after the last download": at_the_end,
         "asks before removing, and deletes the file only if told to": removing,
         "first setup adds it to the Start menu": shortcuts,

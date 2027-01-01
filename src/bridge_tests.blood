@@ -58,3 +58,12 @@ test "colors are read and written" {
     assert parse_color("#12345").is_none() && parse_color("#12345g").is_none() && parse_color("").is_none()
     assert color_text(0x0a0b0c) == "#0a0b0c"
 }
+
+test "one video of an Instagram post can be meant" {
+    let j = media_job("")
+    assert !media_args(j, Settings {}).contains("--playlist-items")
+    j.url = "https://www.instagram.com/p/BQ0eAlwhDrw/?img_index=2"
+    let a = media_args(j, Settings {})
+    assert a[a.len() - 4] == "--playlist-items" && a[a.len() - 3] == "2" && a[a.len() - 2] == "--"
+    for bad in ["https://www.instagram.com/p/BQ0eAlwhDrw/", "https://www.instagram.com/p/B/?img_index=0", "https://www.instagram.com/p/B/?img_index=2,3", "https://a.test/?img_index=2"] { assert post_item(bad).is_empty() }
+}
