@@ -77,6 +77,30 @@ fn nav(mut v: ui.View<Msg>, accent: u32, key: str, label: str, icon: str, count:
     }
 }
 
+pub const KOFI: str = "https://ko-fi.com/24quary24"
+
+/// Ko-fi's cup with its heart, and a link to the page.
+fn kofi_row(mut v: ui.View<Msg>) {
+    let hit = v.style(ui.Style { bg: Option.Some(ui.Color.clear()), hover_bg: rgb(HOVER), pressed_bg: rgb(PICKED), radius: ROUND, pad: ui.Insets.zero() })
+    let inside = v.style(ui.Style { pad: ui.Insets.xy(9.0, 0.0) })
+    let words = v.style(ui.Style { font: ui.Font.sized(13.5, ui.FACE_MEDIUM), color: rgb(0xa1a1aa) })
+    let body = v.style(ui.Style { bg: rgb(0xf4f4f5), radius: 3.0 })
+    let handle = v.style(ui.Style { radius: 3.0, border_w: 1.5, border: rgb(0xf4f4f5) })
+    let heart = v.style(ui.Style { font: ui.Font.sized(10.0, ui.FACE_REGULAR), color: rgb(0xff5e5b) })
+    v.stack("kofi", ui.Box { h: .Fixed(38.0) }) { mut v =>
+        v.button_box("press", "", .Fill, .Fill, hit, .Donate)
+        v.describe_label("Support on Ko-fi")
+        v.row("look", ui.Box { h: .Fill, gap: 9.0, align: .Center, style: inside }) { mut v =>
+            v.decorative()
+            v.row("cup", ui.Box { w: .Fixed(19.0), h: .Fixed(13.0), align: .Center }) { mut v =>
+                v.row("body", ui.Box { w: .Fixed(14.0), h: .Fixed(13.0), align: .Center, justify: .Center, style: body }) { mut v => v.text("heart", "\u{2665}", heart) }
+                v.rect("handle", ui.Box { w: .Fixed(5.0), h: .Fixed(7.0), style: handle })
+            }
+            v.text("label", "Support on Ko-fi", words)
+        }
+    }
+}
+
 /// Whether the browser extension is in touch. Opens the guide.
 pub fn browser_row(b: Browser, waiting: str, mut v: ui.View<Msg>) {
     let (text, icon, color): (str, str, u32) = match b {
@@ -137,6 +161,7 @@ fn sidebar(s: Screen, mut v: ui.View<Msg>) {
             }
         }
         update_card(s, mut v)
+        if s.kofi { kofi_row(mut v) }
         nav(mut v, s.accent, "after", after_text(s.after), "power", 0, s.after != .Nothing, .SetAfter(s.after.next()))
         nav(mut v, s.accent, "speed", "Speed test", "bolt", 0, s.speed_page, .SpeedPage)
         browser_row(s.browser, "Add to your browser", mut v)

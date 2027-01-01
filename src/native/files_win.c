@@ -92,6 +92,16 @@ int snifang_register(const wchar_t *key, const wchar_t *value) {
 
 /* Opens a file as a double click would. */
 int snifang_open(const wchar_t *path, const wchar_t *args) {
+    wchar_t note[MAX_PATH];
+    /* Tests must not open the browser. They look for this file instead. */
+    if (!wcsncmp(path, L"https://", 8) && GetEnvironmentVariableW(L"SNIFANG_TEST", NULL, 0)) {
+        DWORD n = ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\Snifang\\opened.txt", note, MAX_PATH);
+        FILE *f = n && n <= MAX_PATH ? _wfopen(note, L"w") : NULL;
+        if (!f) return 0;
+        fprintf(f, "%ls", path);
+        fclose(f);
+        return 1;
+    }
     /* Tests must not put windows on the screen. */
     int show = GetEnvironmentVariableW(L"SNIFANG_TEST", NULL, 0) ? SW_HIDE : SW_SHOWNORMAL;
     return (INT_PTR)ShellExecuteW(NULL, L"open", path, *args ? args : NULL, NULL, show) > 32;

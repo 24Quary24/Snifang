@@ -5,7 +5,7 @@ namespace dm
 pub enum Box1 { Folder, Limit, Host, Port, User, Pass, Site, SiteUser, SitePass, Hex }
 
 @derive(Copy, Eq)
-pub enum Flip { Sort, Unpack, DropArchive, Progress, Done, Updates, AutoUpdate, Autostart, Ytdlp, Menu }
+pub enum Flip { Sort, Unpack, DropArchive, Progress, Done, Updates, AutoUpdate, Autostart, Ytdlp, Menu, Kofi }
 
 @derive(Copy, Eq)
 pub enum Pick { Connections, AtOnce, Retries, Quality, Proxy, Closing, Removing }
@@ -71,6 +71,7 @@ pub fn Form.flip(mut f: Form, which: Flip) {
         .Updates => f.s.updates = !f.s.updates
         .AutoUpdate => f.s.auto_update = !f.s.auto_update
         .Ytdlp => f.s.ytdlp_auto = !f.s.ytdlp_auto
+        .Kofi => f.s.kofi = !f.s.kofi
         .Menu => f.menu = !f.menu
         .Autostart => f.s.autostart = !f.s.autostart
     }
@@ -215,6 +216,7 @@ pub fn draw_settings(f: Form, said: str, tool: Tool, in_menu: bool, on_desktop: 
                 }
                 flip(mut v, a, "progress", "Show a small window for each download", s.progress, .Progress)
                 flip(mut v, a, "done", "Show a popup when a download finishes", s.done, .Done)
+                flip(mut v, a, "kofi", "Show the Ko-fi button in the sidebar", s.kofi, .Kofi)
             }
             v.col("running", ui.Box { gap: 12.0, style: card }) { mut v =>
                 v.text("t", "Starting and closing", part)

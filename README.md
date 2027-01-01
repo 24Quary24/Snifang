@@ -9,6 +9,11 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-7C3AED?style=flat-square" alt="MIT license"></a>
 </p>
 
+<p align="center">
+  <a href="https://ko-fi.com/24quary24"><img src="https://img.shields.io/badge/Support_on_Ko--fi-FF5E5B?style=for-the-badge&logo=kofi&logoColor=white" alt="Support Snifang on Ko-fi"></a>
+  <a href="https://buymeacoffee.com/quary"><img src="https://img.shields.io/badge/Buy_me_a_coffee-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Buy me a coffee"></a>
+</p>
+
 <p align="center"><img src="assets/downloads.png" width="760" alt="The Snifang window with four downloads"></p>
 
 > **Early version.** It passes its tests, but it is new and Blood itself is still pre-alpha. Expect rough edges.
@@ -93,7 +98,7 @@ If you move the app later, start it once from its new place.
 
 | | |
 |---|---|
-| **Look** | Main color, small download windows, popup when finished |
+| **Look** | Main color, small download windows, popup when finished, the Ko-fi button |
 | **Starting and closing** | Start with Windows; ask, go to the tray or quit when the window closes; shortcuts in the Start menu and on the desktop |
 | **Saving files** | Folder, sorting by type, unpacking archives, what removing a download does |
 | **Downloading** | Connections, simultaneous downloads, tries, video quality, speed limit |
@@ -174,6 +179,10 @@ The `zen.py` test runs a hidden copy of Zen with a temporary profile. Add `--fir
 | `extension-chromium` | What is different for Chromium browsers |
 | `scripts` | Packing, the installer and drawing the icon |
 | `tests` | Tests that run the real app and browser |
+
+## Support
+
+Snifang is free and has no ads. If you like it, you can support it on [Ko-fi](https://ko-fi.com/24quary24) or [Buy Me a Coffee](https://buymeacoffee.com/quary). The Ko-fi button in the app can be turned off under **Settings > Look**.
 
 ## License
 

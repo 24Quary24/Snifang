@@ -717,6 +717,20 @@ def main():
             click(*bin_button)  # no question this time
             wait_for(lambda: not saved_list(env) and not (folder / "rm-one.zip").exists(), "removal without a question")
 
+    def donating():
+        """The Ko-fi button opens the page, and is gone when switched off."""
+        for shown in (True, False):
+            with app(f"kofi-{shown}", welcomed=True, kofi=shown) as (send, _folder, env):
+                click = clicker(send.window.pid)
+                opened = pathlib.Path(env["LOCALAPPDATA"]) / "Snifang" / "opened.txt"
+                click(90, 486)
+                if shown:
+                    wait_for(opened.exists, "the page", 5)
+                    assert opened.read_text() == "https://ko-fi.com/24quary24"
+                else:
+                    time.sleep(0.5)
+                    assert not opened.exists(), "the hidden button still works"
+
     def shortcuts():
         with app("shortcuts") as (send, _folder, env):
             # The first setup: the shortcut is on unless switched off.
@@ -791,6 +805,7 @@ def main():
         "sleeps or shuts down once, after the last download": at_the_end,
         "asks before removing, and deletes the file only if told to": removing,
         "first setup adds it to the Start menu": shortcuts,
+        "the Ko-fi button opens the page and can be hidden": donating,
         "64 connections for each of three files": many_connections,
         "installs and updates yt-dlp": own_ytdlp,
         "refused video is asked for again": refused_video,

@@ -38,6 +38,7 @@ pub enum Msg {
     SpeedGo
     SpeedStop
     InstallUpdate
+    Donate
     DropLogin(u64)
     Filter(Filter)
     SetAfter(After)
@@ -99,6 +100,7 @@ pub struct Screen {
     pub loaded: bool = false
     pub progress: bool = true
     pub done: bool = true
+    pub kofi: bool = true
     /// Small windows whose size must change.
     pub resize: Vec<u64> = []
     /// Small windows that should come above the other programs.
@@ -186,6 +188,7 @@ fn Screen.use_settings(mut s: Screen, now: Settings) {
     s.accent = now.accent.to_u32()
     s.progress = now.progress
     s.done = now.done
+    s.kofi = now.kofi
 }
 
 /// Saves settings and sets up starting with Windows to match.
@@ -383,6 +386,7 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
                     .SpeedPage => s.speed_page = true
                     .SpeedGo => speed.with { mut x => x.go = true }
                     .SpeedStop => speed.with { mut x => x.stop = true }
+                    .Donate => { let _ = Native.open_file(std.sys.utf8_to_utf16_nul(KOFI), std.sys.utf8_to_utf16_nul("")) }
                     .Back => { s.editing = false; s.use_settings(board.with { b => b.settings.clone() }) }
                     .Typed(which, c) => { s.form.edit(which, c); if which == .Hex { s.accent = s.form.s.accent.to_u32() } }
                     .Flipped(which) => s.form.flip(which)
