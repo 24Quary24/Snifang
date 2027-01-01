@@ -17,7 +17,8 @@ VersionInfoVersion={#Version}
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-MinVersion=10.0.22000
+; Windows 10 version 1803 introduced IDXGIFactory6 for Blood's UI and tar.exe for unpacking.
+MinVersion=10.0.17134
 DefaultDirName={localappdata}\Programs\Snifang
 DisableProgramGroupPage=yes
 DisableDirPage=auto
