@@ -373,9 +373,9 @@ def one_file_asks_nothing():
 
 def goes_on(how):
     t = Torrent(f"resume-{how}", {"big.bin": content(how, 6_000_000), "small.bin": content(how + "s", 5000)})
-    with sharing(t, up=1500) as seed, App(f"resume-{how}") as a:
+    with sharing(t, up=250 if how == "helper" else 1500) as seed, App(f"resume-{how}") as a:
         a.open(t.file)
-        part = lambda: seed.last("tick")["sent"] > 2_500_000
+        part = lambda: seed.last("tick")["sent"] > (500_000 if how == "helper" else 2_500_000)
         wait_for(part, "some of it")
         if how == "quit":
             a.quit()
@@ -384,6 +384,10 @@ def goes_on(how):
             a.p.kill()
             a.p.wait()
         else:
+            # It notes its progress at the start and then every 15 seconds. This is right after the second time.
+            noted = a.data / "torrents" / "1.resume"
+            first = wait_for(lambda: noted.exists() and noted.stat().st_mtime_ns, "the first note")
+            wait_for(lambda: noted.stat().st_mtime_ns != first, "the second note", 40)
             os.kill(wait_for(a.helpers, "the helper")[0], 9)
         before = seed.last("tick")["sent"]
         assert before < 5_500_000, "too late to tell"
@@ -393,9 +397,10 @@ def goes_on(how):
         a.done()
         same(a.folder, t)
         again = seed.last("tick")["sent"] - 6_005_000
-        # After a crash, what came since the last save, at most 15 seconds ago, is fetched again.
-        # The seed tells how much it sent once a second, so up to a second more had already left.
-        assert again < (400_000 if how == "quit" else before + 1_600_000), f"{again} bytes came twice"
+        # After a crash, what came since the last note is fetched again. That is next to nothing for the
+        # helper, and can be all of it for the app, which is stopped before the second note.
+        most = {"quit": 400_000, "crash": 6_100_000, "helper": 1_000_000}[how]
+        assert again < most, f"{again} bytes came twice"
 
 
 def taken_name():
