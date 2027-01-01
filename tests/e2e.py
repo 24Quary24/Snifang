@@ -743,15 +743,17 @@ def main():
 
     def secrets_on_disk():
         with app("sealed", limit_kb=2000) as (send, folder, env):
+            start = time.monotonic()
             assert send("/sealed.bin", headers=["Cookie: s=topsecret"]) == {"ok": True, "accent": "#7c3aed"}
             saved = pathlib.Path(env["LOCALAPPDATA"]) / "Snifang" / "downloads.json"
             wait_for(lambda: saved.exists() and "sealed:" in saved.read_text("utf-8"), "saved list")
             assert "topsecret" not in saved.read_text("utf-8")
-            start, t = SENT.get("/sealed.bin", 0), time.time()
-            time.sleep(4)
-            speed = (SENT["/sealed.bin"] - start) / (time.time() - t) / 1024
-            # Data already on its way fills buffers, so this is looser than the limit itself.
-            assert speed < 4500, f"limit 2000 KB/s, got {speed:.0f}"
+            # Windows can buffer several ranges ahead of the reader. Time the completed download.
+            file = folder / "sealed.bin"
+            wait_for(file.exists, "speed-limited download")
+            speed = len(DATA) / (time.monotonic() - start) / 1024
+            assert digest(file) == good
+            assert speed < 2500, f"limit 2000 KB/s, got {speed:.0f}"
 
     def proxied(mode, kind):
         with app("proxy" + kind, proxy=mode, proxy_host="127.0.0.1", proxy_port=proxy.server_address[1], proxy_user="me", proxy_pass="p:w'1") as (send, folder, _):
