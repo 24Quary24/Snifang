@@ -32,6 +32,9 @@ pub enum Msg {
     Picked(Pick, u64)
     AddLogin
     CheckUpdates
+    SpeedPage
+    SpeedGo
+    SpeedStop
     InstallUpdate
     DropLogin(u64)
     Filter(Filter)
@@ -70,6 +73,8 @@ pub struct Screen {
     /// The window is hidden and only the tray icon shows.
     pub in_tray: bool = false
     pub raise: bool = false
+    pub speed_page: bool = false
+    pub speed: Speed = Speed {}
     pub update: Option<Update> = .None
     pub updating: bool = false
     pub update_problem: str = ""
@@ -81,60 +86,6 @@ pub struct Screen {
     pub done: bool = true
     /// Small windows whose size must change.
     pub resize: Vec<u64> = []
-}
-
-const MOST_CARDS: u64 = 5
-
-pub fn card_title(j: Job) -> str { "Download ${j.id}: ${clip(j.name, 60)}" }
-
-fn card_height(j: Job, details: bool) -> f32 {
-    if j.state == .Done || j.state == .Failed { CARD_DONE } else if details { CARD_TALL } else { CARD_H }
-}
-
-/// Progress first, so the taskbar and title bar say how far it is.
-fn Screen.card_heading(s: Screen, id: u64) -> str {
-    for r in s.rows {
-        let j = r.job
-        if j.id != id { continue }
-        if j.state == .Done { return "Finished" }
-        if j.state == .Failed { return "Failed" }
-        if j.total > 0 { return "${std.num.min(j.received * 100 / j.total, 100)}%  ·  Snifang" }
-    }
-    "Snifang"
-}
-
-fn Screen.close_card(mut s: Screen, id: u64) {
-    let keep: Vec<Card> = []
-    for c in s.cards { if c.id != id { keep.push(c) } }
-    s.cards = move keep
-}
-
-fn Screen.show_card(mut s: Screen, id: u64) {
-    for c in s.cards { if c.id == id { return } }
-    if s.cards.len() < MOST_CARDS { s.cards.push(Card { id, details: false }) }
-}
-
-/// Opens small windows for downloads that started or ended since the last look.
-pub fn Screen.update_cards(mut s: Screen, rows: [Shown]) {
-    let first = !s.loaded
-    s.loaded = true
-    for r in rows {
-        let j = r.job
-        let before: Option<JobState> = .None
-        for old in s.rows { if old.job.id == j.id { before = .Some(old.job.state) } }
-        if first || before == .Some(j.state) { continue }
-        if j.state == .Active && s.progress { s.show_card(j.id) }
-        if (j.state == .Done || j.state == .Failed) && s.done { s.show_card(j.id) }
-        for i in 0..s.cards.len() {
-            if s.cards[i].id == j.id && !(j.state == .Paused || j.state == .Queued) { s.cards[i].details = s.cards[i].details && j.state == .Active; s.resize.push(j.id) }
-        }
-        if j.state == .Done && !s.done { s.close_card(j.id) }
-    }
-    for c in s.cards.clone() {
-        let there = false
-        for r in rows { if r.job.id == c.id { there = true } }
-        if !there { s.close_card(c.id) }
-    }
 }
 
 /// Downloads one job, then unpacks it when asked to.
@@ -287,7 +238,9 @@ pub fn run_window(exe: str, in_tray: bool) -> Option<bool>
     let fake = std.sys.Env.var("SNIFANG_TEST") ?? ""
     let hidden = !fake.is_empty()
     let was_hidden = false
+    let speed = std.sync.Mutex.new(Speed {})
     scope {
+        let gauge = fork { watch_speed(board, speed, fake) }
         let scout = fork { watch_updates(board, news, exe, fake) }
         let crew = fork { std.tasks.for_n_unordered(MOST_AT_ONCE, MOST_AT_ONCE, { _w => work(board, tar) }) }
         let s = Screen {}
@@ -352,6 +305,7 @@ pub fn run_window(exe: str, in_tray: bool) -> Option<bool>
                             n.ready
                         }
                         if ready { cmds.quit() }
+                        if s.speed_page { s.speed = speed.with { x => x.clone() } }
                         match Native.tray_asked() {
                             1 => { s.in_tray = false; s.raise = true }
                             2 => cmds.quit()
@@ -382,7 +336,10 @@ pub fn run_window(exe: str, in_tray: bool) -> Option<bool>
                     .Unpack(id) => board.with { mut b => b.ask_unpack(id) }
                     .ClearDone => board.with { mut b => b.clear_done() }
                     .Settings => { s.form = Form.of(board.with { b => b.settings.clone() }); s.editing = true }
-                    .Filter(f) => s.filter = f
+                    .Filter(f) => { s.filter = f; s.speed_page = false }
+                    .SpeedPage => s.speed_page = true
+                    .SpeedGo => speed.with { mut x => x.go = true }
+                    .SpeedStop => speed.with { mut x => x.stop = true }
                     .Back => { s.editing = false; s.use_settings(board.with { b => b.settings.clone() }) }
                     .Typed(which, c) => { s.form.edit(which, c); if which == .Hex { s.accent = s.form.s.accent.to_u32() } }
                     .Flipped(which) => s.form.flip(which)
@@ -475,12 +432,15 @@ pub fn run_window(exe: str, in_tray: bool) -> Option<bool>
         }
         was_hidden = s.in_tray
         board.with { mut b => b.quit = true }
+        speed.with { mut x => x.quit = true }
         let _ = std.tasks.Task.join(move crew)
         let _ = std.tasks.Task.join(move scout)
+        let _ = std.tasks.Task.join(move gauge)
     }
     board.with { mut b => b.dirty = true }
     save_if_changed(board, file)
     empty_trash(board)
     let _ = std.sync.Mutex.into_inner(move board)
+    let _ = std.sync.Mutex.into_inner(move speed)
     if std.sync.Mutex.into_inner(move news).ready { .Some(was_hidden) } else { .None }
 }

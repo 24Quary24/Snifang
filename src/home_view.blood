@@ -124,10 +124,10 @@ fn sidebar(s: Screen, mut v: ui.View<Msg>) {
         if fits(.Failed, r.job.state) { counts[2] = counts[2] + 1 }
     }
     v.col("side", ui.Box { w: .Fixed(212.0), h: .Fill, gap: 4.0, style: back }) { mut v =>
-        nav(mut v, s.accent, "all", "All downloads", "tray", s.rows.len(), s.filter == .All, .Filter(.All))
-        nav(mut v, s.accent, "active", "In progress", "arrow.down", counts[0], s.filter == .Active, .Filter(.Active))
-        nav(mut v, s.accent, "done", "Finished", "checkmark", counts[1], s.filter == .Done, .Filter(.Done))
-        nav(mut v, s.accent, "failed", "Failed", "exclamationmark.triangle", counts[2], s.filter == .Failed, .Filter(.Failed))
+        nav(mut v, s.accent, "all", "All downloads", "tray", s.rows.len(), s.filter == .All && !s.speed_page, .Filter(.All))
+        nav(mut v, s.accent, "active", "In progress", "arrow.down", counts[0], s.filter == .Active && !s.speed_page, .Filter(.Active))
+        nav(mut v, s.accent, "done", "Finished", "checkmark", counts[1], s.filter == .Done && !s.speed_page, .Filter(.Done))
+        nav(mut v, s.accent, "failed", "Failed", "exclamationmark.triangle", counts[2], s.filter == .Failed && !s.speed_page, .Filter(.Failed))
         v.space()
         if speed > 0 {
             v.col("speed", ui.Box { gap: 3.0, style: speed_card }) { mut v =>
@@ -137,6 +137,7 @@ fn sidebar(s: Screen, mut v: ui.View<Msg>) {
             }
         }
         update_card(s, mut v)
+        nav(mut v, s.accent, "speed", "Speed test", "bolt", 0, s.speed_page, .SpeedPage)
         browser_row(s.browser, "Add to your browser", mut v)
         nav(mut v, s.accent, "settings", "Settings", "gearshape", 0, false, .Settings)
     }
@@ -212,6 +213,7 @@ pub fn draw_main(s: Screen, mut v: ui.View<Msg>) {
     let heading = match s.filter { .All => "All downloads", .Active => "In progress", .Done => "Finished", .Failed => "Failed" }
     v.row("root", ui.Box { h: .Fill, style: back }) { mut v =>
         sidebar(s, mut v)
+        if s.speed_page { draw_speed(s, mut v); return }
         v.col("main", ui.Box { h: .Fill, gap: 16.0, style: inside }) { mut v =>
             v.row("head", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
                 v.text("title", heading, title)

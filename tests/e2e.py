@@ -137,6 +137,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply(200, {}, self.server.fresh)
         if path.endswith("/snifang.xpi"):
             return self.reply(200, {}, b"new extension")
+        if path.startswith("/gauge/"):
+            # 2 MB/s per connection, so 8 connections make 16 MB/s, which is 128 Mbps.
+            size = int(path.split("=")[1])
+            self.send_response(200)
+            self.send_header("Content-Length", str(size))
+            self.end_headers()
+            start = time.time()
+            for i in range(0, size, 50_000):
+                self.wfile.write(DATA[:50_000])
+                time.sleep(max(0, start + (i + 50_000) / 2_000_000 - time.time()))
+            return
         if path.startswith("/tools.zip"):
             return self.reply(200, {"Content-Type": "application/zip"}, ZIP)
         if path.startswith("/missing"):
@@ -402,6 +413,14 @@ def main():
             for pid in running(program):
                 subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)
 
+    def speed(path):
+        p = subprocess.run([exe, "speed"], env={**os.environ, "SNIFANG_TEST": base + path}, capture_output=True, text=True, timeout=40)
+        if path == "/missing":
+            assert p.returncode == 1 and "404" in p.stderr, p.stderr
+            return
+        got = re.fullmatch(r"([\d.]+) Mbps, (\d+) ms", p.stderr.strip())
+        assert got and 110 < float(got[1]) < 140 and int(got[2]) < 200, p.stderr
+
     def in_tray():
         run_key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_ALL_ACCESS)
         user = ctypes.windll.user32
@@ -477,6 +496,8 @@ def main():
         "updates itself and starts again": lambda: updated("good"),
         "damaged update is refused": lambda: updated("damaged"),
         "closes to the tray, starts with Windows": in_tray,
+        "speed test measures right": lambda: speed("/gauge"),
+        "speed test without a server": lambda: speed("/missing"),
         "cookies encrypted, speed limited": secrets_on_disk,
         "SOCKS5 proxy with password": lambda: proxied("Socks", "socks"),
         "HTTP proxy with password": lambda: proxied("Http", "http"),

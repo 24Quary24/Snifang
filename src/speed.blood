@@ -1,0 +1,115 @@
+/// Measures the internet connection, the way downloads use it: with several connections at once.
+namespace dm
+
+const SPEED_SERVER: str = "https://speed.cloudflare.com"
+const PULLERS: u64 = 8
+const SPEED_MS: u64 = 8000
+/// Connections need a moment to reach full speed, so the start does not count.
+const WARM_UP_MS: u64 = 2000
+
+/// What the window and the measuring tell each other.
+pub struct Speed {
+    pub go: bool = false
+    pub stop: bool = false
+    pub quit: bool = false
+    pub running: bool = false
+    /// The time is up, so connections should end.
+    pub over: bool = false
+    pub bytes: u64 = 0
+    /// Bytes per second.
+    pub rate: u64 = 0
+    pub ping_ms: u64 = 0
+    /// How much of the test is done, from 0 to 100.
+    pub part: u64 = 0
+    pub history: Vec<u64> = []
+    pub problem: str = ""
+}
+
+/// Megabits per second, as internet providers count.
+pub fn mbps_text(rate: u64) -> str {
+    let tenths = rate * 8 / 100_000
+    if tenths >= 1000 { "${tenths / 10}" } else { "${tenths / 10}.${tenths % 10}" }
+}
+
+fn pull(session: u64, speed: std.sync.Mutex<Speed>, base: str) needs { WinHttp, std.sys.Clock, std.tasks.Tasks } {
+    let buf: Vec<u8> = Vec.filled(131072, 0)
+    while !speed.with({ s => s.over }) {
+        let got = try get(session, "$base/__down?bytes=50000000", [], "", "")
+        match move got {
+            .Ok(r) => {
+                loop {
+                    let n = r.read_up_to(mut buf, 131072) catch { _ => 0 }
+                    if speed.with({ mut s => s.bytes += n; s.over }) || n == 0 { break }
+                }
+                r.close()
+            }
+            .Err(e) => {
+                speed.with { mut s => s.problem = e.text() }
+                std.tasks.sleep(std.time.millis(300)) ?? ()
+            }
+        }
+    }
+}
+
+fn sample_speed(speed: std.sync.Mutex<Speed>) needs { std.sys.Clock, std.tasks.Tasks } {
+    let clock = std.time.Timer.start()
+    let warm: Option<(u64, u64)> = .None
+    let last: (u64, u64) = (0, 0)
+    loop {
+        std.tasks.sleep(std.time.millis(125)) ?? ()
+        let now = clock.elapsed_ms()
+        let bytes = speed.with { s => s.bytes }
+        let step = (bytes - last.1) * 1000 / std.num.max(now - last.0, 1)
+        last = (now, bytes)
+        if now >= WARM_UP_MS && warm.is_none() { warm = .Some((now, bytes)) }
+        let rate = if warm is .Some(w) { if now > w.0 { (bytes - w.1) * 1000 / (now - w.0) } else { step } } else { step }
+        let ended = speed.with { mut s =>
+            s.rate = rate
+            s.history.push(step)
+            s.part = std.num.min(now * 100 / SPEED_MS, 100)
+            s.over = now >= SPEED_MS || s.stop || s.quit
+            s.over
+        }
+        if ended { return }
+    }
+}
+
+/// Runs one test. The answer is in `speed` afterwards.
+pub fn measure(session: u64, speed: std.sync.Mutex<Speed>, base: str) needs { WinHttp, std.sys.Clock, std.tasks.Tasks } {
+    let quit = speed.with { s => s.quit }
+    speed.with { mut s => s = Speed { running: true, quit } }
+    let best: u64 = 0
+    // The first answer includes connecting, so only the later ones count.
+    for i in 0..5u64 {
+        let clock = std.time.Timer.start()
+        let got = try get(session, "$base/__down?bytes=0", [], "", "")
+        let took = std.num.max(clock.elapsed_ms(), 1)
+        match move got {
+            .Ok(r) => { r.close(); if i > 0 && (best == 0 || took < best) { best = took } }
+            .Err(e) => { speed.with { mut s => s.problem = e.text(); s.running = false }; return }
+        }
+    }
+    speed.with { mut s => s.ping_ms = best }
+    std.tasks.for_n_unordered(PULLERS + 1, PULLERS + 1, { n => if n == 0 { sample_speed(speed) } else { pull(session, speed, base) } })
+    speed.with { mut s =>
+        s.running = false
+        // One connection failing does not matter when others worked.
+        if s.rate > 0 { s.problem = "" } else if s.problem.is_empty() { s.problem = "no data arrived" }
+        if s.stop { s.rate = 0; s.problem = "" }
+    }
+}
+
+/// Waits for the button and runs the tests, until the app closes.
+pub fn watch_speed(board: std.sync.Mutex<Board>, speed: std.sync.Mutex<Speed>, fake: str) needs { WinHttp, Native, std.sys.Clock, std.tasks.Tasks } {
+    while !speed.with({ s => s.quit }) {
+        if speed.with({ mut s => let go = s.go; s.go = false; go }) {
+            let settings = board.with { b => b.settings.clone() }
+            let opened = try open_session(settings)
+            match opened {
+                .Ok(session) => { measure(session, speed, if fake.is_empty() { SPEED_SERVER } else { fake }); let _ = WinHttp.close(session) }
+                .Err(e) => speed.with { mut s => s.problem = e.text(); s.running = false }
+            }
+        }
+        std.tasks.sleep(std.time.millis(150)) ?? ()
+    }
+}

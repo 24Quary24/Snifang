@@ -1,0 +1,46 @@
+/// The speed test page.
+namespace dm
+
+pub fn draw_speed(s: Screen, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let inside = v.style(ui.Style { pad: ui.Insets.all(24.0) })
+    let title = v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) })
+    let huge = v.style(ui.Style { font: ui.Font.sized(64.0, ui.FACE_SEMIBOLD) })
+    let unit = v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_MEDIUM), color: .Some(t.muted) })
+    let strong = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD) })
+    let muted = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(t.muted) })
+    let card = v.style(ui.Style { bg: .Some(t.surface), radius: ROUND, border_w: 1.0, border: .Some(t.border), pad: ui.Insets.all(24.0) })
+    let x = s.speed
+    let busy = false
+    for r in s.rows { if r.job.state == .Active { busy = true } }
+    let facts: [(str, str); 3] = [
+        ("Download speed", if x.rate > 0 { "${size_text(x.rate)}/s" } else { "–" }),
+        ("Response time", if x.ping_ms > 0 { "${x.ping_ms} ms" } else { "–" }),
+        ("A 10 GB file takes", if x.rate > 0 { time_text(10_737_418_240 / x.rate) } else { "–" }),
+    ]
+    v.col("main", ui.Box { h: .Fill, gap: 16.0, style: inside }) { mut v =>
+        v.text("title", "Speed test", title)
+        v.col("card", ui.Box { gap: 20.0, style: card }) { mut v =>
+            v.row("top", ui.Box { gap: 10.0, align: .End }) { mut v =>
+                v.text("number", if x.rate > 0 { mbps_text(x.rate) } else { "0" }, huge)
+                v.text("unit", "Mbps", unit)
+                v.space()
+                if x.running { press(mut v, "stop", "Stop", .Plain, .SpeedStop) }
+                else { press(mut v, "go", if x.rate > 0 { "Test again" } else { "Start" }, .Main(s.accent), .SpeedGo) }
+            }
+            bar(mut v, "bar", x.part.to_f32() / 100.0, s.accent)
+            graph(mut v, "graph", x.history, 64, 90.0, s.accent)
+            v.row("facts", ui.Box { gap: 40.0 }) { mut v =>
+                for i in 0..3u64 {
+                    v.col("fact$i", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+                        v.text("label", facts[i].0, muted)
+                        v.text("value", facts[i].1, strong)
+                    }
+                }
+            }
+        }
+        if !x.problem.is_empty() { v.text("problem", "The test failed: ${x.problem}", muted) }
+        if busy { v.text("busy", "Downloads are running, so the result will be too low. Pause them first.", muted) }
+        v.text("about", "Takes about 10 seconds with $PULLERS connections to Cloudflare. Fast connections use a lot of data: about 100 MB for every 100 Mbps.", muted)
+    }
+}

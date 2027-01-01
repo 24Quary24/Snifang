@@ -1,0 +1,8 @@
+namespace dm
+
+test "speeds are shown in megabits" {
+    assert mbps_text(0) == "0.0"
+    assert mbps_text(1_000_000) == "8.0"
+    assert mbps_text(12_345_678) == "98.7"
+    assert mbps_text(125_000_000) == "1000"
+}

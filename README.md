@@ -28,6 +28,7 @@
 ### The app
 - **A small window for each download** with progress, speed and time left. **Details** shows every connection and which parts of the file have arrived.
 - **Lives in the tray.** When you close the window, Snifang asks whether to keep running next to the clock. It can also start with Windows, so no download is missed.
+- **Speed test.** Measures your connection with 8 connections at once, the way downloads use it, and says how long a 10 GB file would take.
 - **Updates itself.** It looks for a new version every hour and installs it with one click. The file's checksum is verified first.
 
 <p align="center"><img src="assets/progress.png" width="420" alt="The download window with every connection"></p>
@@ -97,6 +98,7 @@ Snifang has no tracking and no server of its own.
 - Zen talks to the app directly, without opening a network port.
 - Cookies and passwords are encrypted on disk with your Windows account. Cookies are deleted when a download finishes.
 - The update check asks GitHub for the newest version and sends nothing about you beyond a normal web request. You can turn it off. Zen also checks GitHub for new versions of the extension.
+- The speed test downloads test data from Cloudflare, and only when you start it.
 
 ## Build
 
