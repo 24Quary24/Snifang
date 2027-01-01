@@ -436,6 +436,35 @@ def no_adapter():
         assert len(PEERS[t.hash]) == 1 and not seed.last("tick")["peers"], "it connected without the adapter"
 
 
+def sockets(pid):
+    lines = subprocess.run(["netstat", "-ano"], capture_output=True, text=True, creationflags=0x08000000).stdout.splitlines()
+    found = [line.split() for line in lines if line.split()[-1:] == [str(pid)] and "TIME_WAIT" not in line]
+    # It wakes itself up through a connection from itself to itself, which never leaves the computer.
+    return [f for f in found if not any(f[1:3] == [o[2], o[1]] for o in found)]
+
+
+def nothing_open():
+    """Without its adapter the program opens no port and sends nothing, and closes what was open."""
+    t = Torrent("closed", album(125))
+    everything = {"dht": 1, "lsd": 1, "upnp": 1}
+    h = Helper(ROOT / "closed-state", local=0, adapter="No such VPN", **everything)
+    late = Helper(ROOT / "late-state")
+    try:
+        h.say("add", 1, ROOT / "closed-files", 0, 0, t.file)
+        wait_for(lambda: h.last("network"), "the adapter to be missed")
+        wait_for(lambda: sockets(late.p.pid), "the other one to open its port")
+        late.say("set", "local", 1, "peers", 50, "adapter", "No such VPN")
+        wait_for(lambda: late.last("network"), "the adapter to be missed later")
+        wait_for(lambda: not sockets(late.p.pid), "the port to be closed", 10)
+        for _ in range(5):
+            time.sleep(1)
+            assert not sockets(h.p.pid) and not sockets(late.p.pid), sockets(h.p.pid) + sockets(late.p.pid)
+        assert not t.asked, "the tracker was asked"
+    finally:
+        h.close()
+        late.close()
+
+
 def hostile():
     evil = Torrent("evil", {"ok.bin": content(130, 100_000)})
     info = {"name": "..\\..\\up", "piece length": PIECE, "pieces": b"".join(hashlib.sha1(content(131, 100_000)[i:i + PIECE]).digest() for i in range(0, 100_000, PIECE)),
@@ -523,6 +552,7 @@ TESTS = {
     "a dead proxy is never bypassed": dead_proxy,
     "the tracker is asked through the proxy": through_proxy,
     "nothing without the chosen adapter": no_adapter,
+    "no port is open without the adapter": nothing_open,
     "hostile names stay in the folder": hostile,
     "a broken file fails cleanly": broken,
     "the same torrent twice": twice,

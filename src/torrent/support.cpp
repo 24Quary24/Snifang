@@ -92,6 +92,8 @@ std::string windows_proxy() {
 void apply() {
     settings_pack p;
     bool const local = on("local"); // for tests: this computer only
+    // Without the chosen adapter nothing may be opened, as that would show the address of another one.
+    bool const missing = !get("adapter").empty() && bound.empty();
     p.set_int(settings_pack::download_rate_limit, int(std::min<std::int64_t>(number(get("down")) * 1024, INT_MAX)));
     p.set_int(settings_pack::upload_rate_limit, int(std::min<std::int64_t>(number(get("up")) * 1024, INT_MAX)));
     p.set_int(settings_pack::connections_limit, int(number(get("peers"))));
@@ -128,17 +130,17 @@ void apply() {
     p.set_bool(settings_pack::proxy_peer_connections, true);
     p.set_bool(settings_pack::proxy_tracker_connections, true);
 
-    bool const udp = type == settings_pack::none || mode == "socks";
+    bool const udp = (type == settings_pack::none || mode == "socks") && !missing;
     p.set_bool(settings_pack::enable_dht, on("dht") && udp && !local);
-    p.set_bool(settings_pack::enable_lsd, on("lsd") && !proxied && !local);
-    p.set_bool(settings_pack::enable_upnp, on("upnp") && !proxied && !local);
-    p.set_bool(settings_pack::enable_natpmp, on("upnp") && !proxied && !local);
+    p.set_bool(settings_pack::enable_lsd, on("lsd") && !proxied && !local && !missing);
+    p.set_bool(settings_pack::enable_upnp, on("upnp") && !proxied && !local && !missing);
+    p.set_bool(settings_pack::enable_natpmp, on("upnp") && !proxied && !local && !missing);
     p.set_bool(settings_pack::enable_outgoing_utp, udp);
     p.set_bool(settings_pack::enable_incoming_utp, udp);
 
     auto const at = ":" + std::to_string(number(get("port")));
-    p.set_str(settings_pack::listen_interfaces, local ? "127.0.0.1" + at : !bound.empty() ? bound + at : "0.0.0.0" + at + ",[::]" + at);
-    p.set_str(settings_pack::outgoing_interfaces, bound);
+    p.set_str(settings_pack::listen_interfaces, missing ? "" : local ? "127.0.0.1" + at : !bound.empty() ? bound + at : "0.0.0.0" + at + ",[::]" + at);
+    p.set_str(settings_pack::outgoing_interfaces, missing ? "{missing}" : bound);
     session->apply_settings(p);
     // Speed limits leave the local network alone. Tests need them there too.
     if (local) {
@@ -187,6 +189,7 @@ void close_session(std::string const& state_dir) {
 void configure(std::map<std::string, std::string> const& s) {
     wanted = s;
     bound = get("adapter").empty() ? "" : adapter(get("adapter"));
+    if (!get("adapter").empty() && bound.empty()) session->pause();
     apply();
     watch_network();
 }
@@ -198,7 +201,7 @@ void watch_network() {
         looked = std::chrono::steady_clock::now();
         auto const now = adapter(name);
         if (!now.empty() && now != bound) { bound = now; apply(); }
-        if (now.empty()) bound.clear();
+        if (now.empty() && !bound.empty()) { session->pause(); bound.clear(); apply(); }
     }
     bool const missing = !name.empty() && bound.empty();
     if (missing != waiting) {
