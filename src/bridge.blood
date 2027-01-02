@@ -198,9 +198,9 @@ pub fn serve_browser(exe: str) -> u8 needs { WinHttp, Native, std.sys.Stdio, std
     let hello: Option<Hello> = try std.json.decode<Hello>(text)
     if hello is .Some(_) {
         // After an update this may be the first thing the new program does, and the extension then
-        // starts again to load the new files.
-        let _ = write_chromium()
-        write_reply("{\"ok\":true,\"accent\":\"${color_text(load_settings().accent)}\",\"version\":\"$VERSION\",\"addon\":\"$ADDON\"}")
+        // starts again to load the new files. Without them it would do so for nothing.
+        let addon = if write_chromium() || version.is_empty() { ADDON } else { version }
+        write_reply("{\"ok\":true,\"accent\":\"${color_text(load_settings().accent)}\",\"version\":\"$VERSION\",\"addon\":\"$addon\"}")
         return 0
     }
     let ask: Option<Ask> = try std.json.decode<Ask>(text)

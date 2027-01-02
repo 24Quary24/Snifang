@@ -362,6 +362,20 @@ def main():
             feed(lambda code: js(b, page, code), drag, hit, lambda: [j["url"] for j in json.loads(kept.read_text("utf-8"))] if kept.exists() else [], found,
                  "https://x.com/one/status/1111", "https://x.com/three/status/3333")
 
+        def photo():
+            go(page, f"http://test.x.com:{site.server_port}/photos")
+            time.sleep(1)
+            for kind in ("mousePressed", "mouseReleased"):
+                b.do("Input.dispatchMouseEvent", page, type=kind, x=200, y=150, button="right", buttons=2, clickCount=1)
+            time.sleep(0.5)
+            link = f"http://test.x.com:{site.server_port}/one/status/1111/photo/1"
+            tab_now = f"(await chrome.tabs.query({{}})).find(t => t.url.endsWith('/photos'))"
+            # The menu itself belongs to the system, so its event is sent by hand.
+            js(b, popup, "chrome.runtime.sendMessage({ cmd: 'hello' })")
+            wait_for(lambda: worker(f"(async () => {{ chrome.contextMenus.onClicked.dispatch({{ menuItemId: 'link', linkUrl: {json.dumps(link)}, frameId: 0 }}, {tab_now}); return 1 }})()"), "the menu")
+            wait_for(lambda: same(got / "Under1.jpg"), "the picture")
+            go(page, address + "/player")  # where the next tests go on
+
         def video_page():
             b.do("Network.setCookie", page, name="SOCS", value="CAI", domain=".youtube.com", path="/", secure=True)
             go(page, "https://www.youtube.com/watch?v=jNQXAC9IVRw")
@@ -394,6 +408,7 @@ def main():
         check("leaves a file behind a human check to the browser", lambda: left("human", "locked.zip"))
         check("the icon's size and shape can be changed", shaped)
         check("the icon shows by itself, hides in fullscreen and stays where it is dragged", movable)
+        check("right click on a picture of X under its link", photo)
         check("button on a player that hides its address", best)
         check("a quality picked from the list", quality)
         check("a player in a frame: its button leaves the player, hides and downloads", in_frames)

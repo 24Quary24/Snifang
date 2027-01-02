@@ -14,7 +14,7 @@ test "notes show once, and only what was missed" {
     s.welcomed = true
     assert shows_notes(s) && missed_notes("").len() == 1
     s.seen_notes = "0.9.8"
-    assert shows_notes(s) && missed_notes("0.9.8").len() == 4
+    assert shows_notes(s) && missed_notes("0.9.8").len() == 5
     s.seen_notes = VERSION
     assert !shows_notes(s) && missed_notes(VERSION).is_empty()
     s.seen_notes = "99.0.0"

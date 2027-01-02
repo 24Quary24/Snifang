@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addressOf, choicesOf, DEFAULT_ENDINGS, classify, decide, isDownload, isPart, itemKey, listed, pageKind, shouldPeek, sizeOf, sniff } from "../extension/classify.js";
+import { addressOf, choicesOf, DEFAULT_ENDINGS, classify, decide, isAddon, isDownload, isPart, isPhoto, itemKey, listed, pageKind, shouldPeek, sizeOf, sniff, wholePicture } from "../extension/classify.js";
 
 const bytes = (...parts) => Uint8Array.from(parts.flatMap((p) => typeof p === "string" ? [...p].map((c) => c.charCodeAt(0)) : p));
 const ts = () => { const b = new Uint8Array(600); b[0] = b[188] = b[376] = b[564] = 0x47; return [...b]; };
@@ -122,4 +122,21 @@ test("a page can only name posts of its own site", () => {
 test("parts asked for by address are left out", () => {
   assert.ok(isPart("https://scontent.cdninstagram.com/o1/v/x.mp4?efg=1&bytestart=0&byteend=900"));
   assert.ok(!isPart("https://scontent.cdninstagram.com/o1/v/x.mp4?efg=1"));
+});
+
+test("add-ons stay in the browser", () => {
+  const is = (url, h) => isDownload(url, h, [...DEFAULT_ENDINGS, "XPI"]);
+  assert.ok(!is("https://a.test/a.xpi", type("application/x-xpinstall", { "content-disposition": "attachment; filename=a.xpi" })));
+  assert.ok(!is("https://a.test/a.xpi?x=1", type("application/octet-stream")));
+  assert.ok(!is("https://a.test/get", type("application/octet-stream", { "content-disposition": 'attachment; filename="a.xpi"' })));
+  assert.ok(is("https://a.test/xpi.zip", type("application/zip")));
+  assert.ok(isAddon("https://a.test/get", {}, "C:\\got\\a.XPI") && !isAddon("https://a.test/get", {}));
+});
+
+test("pictures on X are taken whole", () => {
+  assert.ok(isPhoto("https://x.com/a/status/12/photo/1") && isPhoto("https://twitter.com/a/status/12/photo/2"));
+  for (const no of ["https://x.com/a/status/12", "https://x.com/a/status/12/video/1", "https://a.test/a/status/12/photo/1", "about:blank"]) assert.ok(!isPhoto(no), no);
+  assert.equal(wholePicture("https://pbs.twimg.com/media/Ab_1?format=jpg&name=small"), "https://pbs.twimg.com/media/Ab_1?format=jpg&name=orig");
+  assert.equal(wholePicture("https://pbs.twimg.com/media/Ab_1.png:large"), "https://pbs.twimg.com/media/Ab_1.png?name=orig");
+  for (const same of ["https://pbs.twimg.com/media/Ab_1?format=webp&name=small", "https://pbs.twimg.com/profile_images/1/a_400x400.jpg", "https://a.test/media/a.jpg", "", undefined]) assert.equal(wholePicture(same), same);
 });

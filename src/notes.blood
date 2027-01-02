@@ -8,6 +8,14 @@ pub struct Note { pub version: str, pub app: Vec<str>, pub addon: Vec<str> }
 pub fn notes() -> Vec<Note> {
     [
         Note {
+            version: "0.11.2"
+            app: ["Pictures and other files without an ending in their name get the right one."]
+            addon: [
+                "A right click on a picture on X downloads it, in its full size."
+                "Firefox add-ons (.xpi) are left to the browser, which installs them."
+            ]
+        }
+        Note {
             version: "0.11.1"
             app: [
                 "Your list and settings are safe when another program is using their files. Snifang waits, and keeps a second copy of both."

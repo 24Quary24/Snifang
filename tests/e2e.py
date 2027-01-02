@@ -210,6 +210,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply(200, {}, self.server.fresh)
         if path.endswith("/snifang.xpi"):
             return self.reply(200, {}, b"new extension")
+        if path.startswith("/picture"):
+            return self.reply(200, {"Content-Type": "image/jpeg"}, DATA[:5000])
         if path.startswith("/huge"):
             return self.reply(206, {"Content-Range": f"bytes 0-{10**14 - 1}/{10**14}"}, b"x")
         if path.startswith("/gauge/"):
@@ -1376,6 +1378,7 @@ def main():
         "another file without a version": other_file,
         "notes in use before resume": notes_in_use,
         "no room for the file": too_big,
+        "picture without an ending": lambda: only(run("/picture?format=jpg")[1]).name == "picture.jpg" or 1 / 0,
         "list in use at the start": lambda: held("downloads.json"),
         "settings in use at the start": lambda: held("settings.json"),
         "damaged files come back from their copies": second_copy,

@@ -390,7 +390,7 @@ fn download_once(session: u64, board: std.sync.Mutex<Board>, req: Request, fresh
     needs { WinHttp, Native, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { NetError } {
     let first = probe(session, board, req, !fresh_start && begun(board, req))?
     let offered = disposition_name(first.disposition.clone() ?? "") ?? url_name(first.url)
-    let name = safe_name(offered)
+    let name = with_ending(safe_name(offered), first.kind)
     let folder = if req.sort { std.path.join(req.folder, kind_folder(name)) } else { req.folder.clone() }
     std.sys.Fs.make_dir_all(folder) ?? ()
     let part = std.path.join(folder, "$name.${url_tag(req.url)}.dmpart")

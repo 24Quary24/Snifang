@@ -398,7 +398,15 @@
     showEmbed(k);
   });
 
+  // X lays a link over each picture, so the browser only sees the link when it is clicked.
+  let under = "";
+  document.addEventListener("contextmenu", (e) => {
+    const there = (i) => { const r = i.getBoundingClientRect(); return r.width >= 100 && e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom; };
+    under = (posts.siteOf(location.href) === "x.com" && [...document.images].findLast(there)?.currentSrc) || "";
+  }, true);
+
   browser.runtime.onMessage.addListener((m, sender, reply) => {
+    if (m?.under) { reply(under); return; }
     if (inner || !m?.lift) return;
     const k = embed(m.lift.token);
     k.info = Object.assign(k.info || {}, m.lift);

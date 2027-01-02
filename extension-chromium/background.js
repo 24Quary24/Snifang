@@ -3,7 +3,7 @@
 // which lives in memory only.
 import { ink } from "./shared-look.js";
 import { YOUTUBE } from "./edition.js";
-import { addressOf, choicesOf, classify, decide, headerMap, isPart, isYouTube, itemKey, manyPosts, NO_POST, pageKind, shouldPeek, sizeOf, sniff } from "./classify.js";
+import { addressOf, choicesOf, classify, decide, headerMap, isPart, isPhoto, isYouTube, itemKey, manyPosts, NO_POST, pageKind, shouldPeek, sizeOf, sniff, wholePicture } from "./classify.js";
 
 const HOST = "app.snifang.bridge";
 const WEB = { urls: ["http://*/*", "https://*/*"] };
@@ -358,8 +358,16 @@ chrome.runtime.onInstalled.addListener((d) => {
   });
   if (d.reason === "install") chrome.tabs.create({ url: "welcome.html" });
 });
+/** The picture a right click on a post of X was meant for, or "". */
+async function photoUnder(info, tab) {
+  if (info.menuItemId === "media" || !isPhoto(info.menuItemId === "link" ? info.linkUrl : tab.url)) return "";
+  if (info.mediaType === "image") return info.srcUrl || "";
+  return (await chrome.tabs.sendMessage(tab.id, { under: true }, { frameId: info.frameId || 0 }).catch(() => "")) || "";
+}
+
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
-  const direct = info.menuItemId === "link" ? info.linkUrl : info.menuItemId === "media" ? info.srcUrl : "";
+  const photo = await photoUnder(info, tab);
+  const direct = photo ? wholePicture(photo) : info.menuItemId === "link" ? info.linkUrl : info.menuItemId === "media" ? wholePicture(info.srcUrl) : "";
   // A blob: player has no address of its own, so yt-dlp looks at the page.
   const usable = /^https?:/i.test(direct || "");
   const work = async () => {

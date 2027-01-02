@@ -152,6 +152,19 @@ pub fn disposition_name(header: str) -> Option<str> {
     plain
 }
 /// The last path part of a URL, without its query.
+const TYPES: [(str, str); 12] = [
+    ("image/jpeg", ".jpg"), ("image/png", ".png"), ("image/gif", ".gif"), ("image/webp", ".webp"), ("image/avif", ".avif"), ("image/svg+xml", ".svg")
+    ("video/mp4", ".mp4"), ("video/webm", ".webm"), ("audio/mpeg", ".mp3"), ("audio/mp4", ".m4a"), ("application/pdf", ".pdf"), ("application/zip", ".zip")
+]
+
+/// A name that has no ending gets the one that belongs to the type of the file, so it can be opened.
+pub fn with_ending(name: str, kind: str) -> str {
+    if !ending(name).is_empty() { return name.clone() }
+    let plain = kind[0..kind.find(";") ?? kind.len()].trim()
+    for t in TYPES { if t.0 == plain { return "$name${t.1}" } }
+    name.clone()
+}
+
 pub fn url_name(url: str) -> str {
     let q = url.find("?") ?? url.len()
     let h = url.find("#") ?? url.len()

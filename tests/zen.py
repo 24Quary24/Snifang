@@ -1,6 +1,6 @@
 """Runs the extension in a real, hidden Zen or Firefox with a throwaway profile, against a local site.
 
-Usage: python -I tests/zen.py build/snifang.exe [dist/snifang.xpi] [--youtube] [--firefox]
+Usage: python -I tests/zen.py build/snifang.exe [dist/snifang.xpi] [--youtube | --x] [--firefox]
 Needs ffmpeg and yt-dlp. Adds the app's own browser entry to the registry for the test if it is missing.
 """
 import base64
@@ -30,6 +30,7 @@ FILES = {}
 PAGE = b"""<!doctype html><title>Night Drive</title><body>
 <a id=file href=/get/report.zip>file</a> <a id=named download=notes.txt href=/get/notes.txt>named</a>
 <a id=once href=/once/ticket.zip>once</a> <a id=human href=/wall/locked.zip>wall</a>
+<a id=addon href=/addon/tool.xpi>add-on</a>
 <form method=post action=/form/answer.zip><button id=form>form</button></form>
 <img src=/logo.png><img src=/cover.png><video id=v muted src=/clip.dat></video>
 <script>document.cookie = "pass=ok; path=/";
@@ -71,6 +72,11 @@ ICONS = "[...document.documentElement.children].filter(e => e.style.zIndex === '
 
 # The same feed as X would show it. Chromium opens Instagram only over HTTPS, which the local site does not have.
 FEED_X = FEED.replace(b"/p/First11/", b"/one/status/1111").replace(b"1111liked_by/", b"1111/likes").replace(b"/p/Third33/", b"/three/status/3333")
+
+
+# A post on X: the picture lies under a link, so the browser only sees the link.
+PHOTOS = b"""<!doctype html><title>Photo</title><body style="margin:0"><img src="http://127.0.0.1:PORT/media/Under1" style="position:absolute;left:50px;top:50px;width:300px;height:200px">
+<a id=over href="/one/status/1111/photo/1" style="position:absolute;left:50px;top:50px;width:300px;height:200px">&nbsp;</a>"""
 
 
 def framed(load, run, icon, move, drag, hit):
@@ -177,6 +183,12 @@ class Site(http.server.BaseHTTPRequestHandler):
             if sum(h[0] == path for h in HITS) > 1:
                 return self.reply(403, "text/plain", b"used")
             return self.reply(200, "application/zip", REPORT)
+        if path.startswith("/addon/"):
+            return self.reply(200, "application/x-xpinstall", REPORT)
+        if path == "/photos":
+            return self.reply(200, "text/html", PHOTOS.replace(b"PORT", str(self.server.server_port).encode()))
+        if path == "/media/Under1":
+            return self.reply(200, "image/jpeg", REPORT)
         if path.startswith("/form/"):
             # Asked for without the form, it gives some other file.
             return self.reply(200, "application/zip", REPORT if self.command == "POST" else b"PK something else")
@@ -279,7 +291,7 @@ def main():
     prefs = {
         "marionette.port": port, "media.volume_scale": "0.0", "xpinstall.signatures.required": False, "browser.download.folderList": 2, "browser.download.dir": str(saved),
         "browser.download.useDownloadDir": True, "browser.shell.checkDefaultBrowser": False, "media.autoplay.default": 0, "full-screen-api.allow-trusted-requests-only": False, "full-screen-api.warning.timeout": 0,
-        "network.dns.localDomains": "test.instagram.com", "network.stricttransportsecurity.preloadlist": False, "dom.security.https_first": False,
+        "network.dns.localDomains": "test.instagram.com,test.x.com", "network.stricttransportsecurity.preloadlist": False, "dom.security.https_first": False,
         "zen.welcome-screen.seen": True, "app.update.enabled": False, "datareporting.policy.dataSubmissionEnabled": False,
         "toolkit.telemetry.enabled": False, "browser.safebrowsing.downloads.enabled": False, "extensions.update.enabled": False,
     }
@@ -291,7 +303,7 @@ def main():
     except OSError:
         before = None
     env = {**os.environ, "LOCALAPPDATA": str(home), "MOZ_REMOTE_ALLOW_SYSTEM_ACCESS": "1", "SNIFANG_TEST": "1"}
-    if "--youtube" not in sys.argv:
+    if "--youtube" not in sys.argv and "--x" not in sys.argv:
         env["HTTPS_PROXY"] = "http://127.0.0.1:1"  # what yt-dlp asks real sites for must not get out
     (home / "Snifang" / "settings.json").write_text(json.dumps({"folder": str(home / "got").replace("\\", "/"), "accent": 0x2563EB, "welcomed": True}))
     got = home / "got"
@@ -332,7 +344,7 @@ def main():
         def check(name, test):
             nonlocal bad
             # YouTube changes without notice and needs the internet, so it is checked on its own.
-            if ("--youtube" in sys.argv) != (test is youtube):
+            if ("--youtube" in sys.argv) != (test is youtube) or ("--x" in sys.argv) != (test is real_photo):
                 return
             try:
                 test()
@@ -580,6 +592,38 @@ def main():
                 opened.append(z.js("return location.pathname"))
             assert opened.count("/welcome.html") == 2, opened
 
+        def addon_left():
+            click("addon")
+            wait_for(lambda: [h for h in HITS if h[0] == "/addon/tool.xpi"], "the add-on")
+            time.sleep(4)  # the app would come a little later
+            assert {h[1] for h in HITS if h[0] == "/addon/tool.xpi"} == {"browser"} and not (got / "tool.xpi").exists(), "the app took it"
+
+        def menu_link(x, y):
+            """A right click, and then the line of the extension in the browser's own menu."""
+            z.do("WebDriver:PerformActions", actions=[{"type": "pointer", "id": "r", "parameters": {"pointerType": "mouse"}, "actions": [
+                {"type": "pointerMove", "x": x, "y": y, "duration": 0}, {"type": "pointerDown", "button": 2}, {"type": "pointerUp", "button": 2}]}])
+            item = "[...document.querySelectorAll('#contentAreaContextMenu menuitem')].find(m => m.label === 'Download link with Snifang')"
+            wait_for(lambda: z.chrome(f"return !!{item}"), "the menu")
+            z.chrome(f"const m = {item}; m.closest('menupopup').activateItem(m)")
+
+        def photo():
+            z.do("WebDriver:SwitchToWindow", handle=page)
+            z.do("WebDriver:Navigate", url=f"http://test.x.com:{site.server_port}/photos")
+            time.sleep(1)
+            menu_link(200, 150)
+            wait_for(lambda: same(got / "Under1.jpg"), "the picture")
+
+        def real_photo():
+            z.do("WebDriver:SwitchToWindow", handle=page)
+            z.do("WebDriver:Navigate", url="https://x.com/TheEllenShow/status/440322224407314432")
+            spot = "const i = [...document.images].find(i => /pbs.twimg.com.media/.test(i.src)); if (!i) return null; i.scrollIntoView({ block: 'center' }); const r = i.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]"
+            wait_for(lambda: z.js(spot), "the picture on X")
+            time.sleep(2)
+            menu_link(*map(int, z.js(spot)))
+            f = wait_for(lambda: list(got.glob("BhxWutnCEAAtEQ6*.jpg")), "the picture")[0]
+            assert f.read_bytes()[:2] == b"\xff\xd8" and f.stat().st_size > 200_000, f.stat().st_size
+            print("    got", f.name, f.stat().st_size)
+
         def button():
             f = press(f"http://127.0.0.1:{site.server_port}/player", "")
             assert f.stat().st_size > 1_000_000, f
@@ -607,6 +651,8 @@ def main():
         check("leaves a link that works once to the browser", lambda: left("once", "ticket.zip"))
         check("leaves a file behind a human check to the browser", lambda: left("human", "locked.zip"))
         check("leaves the answer to a form to the browser", answered)
+        check("leaves an add-on to the browser, which installs it", addon_left)
+        check("right click on a picture of X under its link", photo)
         check("button on a player that hides its address", button)
         check("the icon's size and shape can be changed", shaped)
         check("the icon shows by itself, hides in fullscreen and stays where it is dragged", movable)
@@ -615,6 +661,7 @@ def main():
         check("reels: one button, for the reel on show", reels)
         check("a feed: each video's own post, and quick pulls", feeds)
         check("button on a real YouTube video", youtube)
+        check("right click on a real picture on X", real_photo)
         print("all passed" if not bad else f"{bad} failed; files in {root}")
         try:
             z.do("Marionette:Quit", flags=["eForceQuit"])

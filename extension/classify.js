@@ -148,6 +148,26 @@ export function listed(ext, endings) {
   });
 }
 
+/** The browser installs add-ons itself, and cannot once they are in a folder. */
+export function isAddon(url, headers, name = "") {
+  return typeOf(headers) === "application/x-xpinstall" || extensionOf(url) === "xpi" || /\.xpi$/i.test(name);
+}
+
+/** Whether an address shows a picture of a post on X. There is nothing to download but the picture. */
+export function isPhoto(url) {
+  return siteOf(url) === "x.com" && /\/status\/\d+\/photo\/\d+/.test(new URL(url).pathname);
+}
+
+/** X shows its pictures smaller than they are. This is the address of the whole one. */
+export function wholePicture(url) {
+  let u;
+  try { u = new URL(url); } catch { return url; }
+  if (u.hostname !== "pbs.twimg.com" || !u.pathname.startsWith("/media/")) return url;
+  u.pathname = u.pathname.replace(/:\w+$/, "");
+  if (/^(jpg|png)$/.test(u.searchParams.get("format") || extensionOf(u.href))) u.searchParams.set("name", "orig");
+  return u.href;
+}
+
 const SHOWN_IN_BROWSER = /^(text\/|image\/|application\/(xhtml|json|javascript|xml|pdf)|multipart\/|video\/|audio\/)/;
 
 /** Whether opening this address would have started a browser download. */
@@ -156,6 +176,7 @@ export function isDownload(url, headers, endings) {
   const disposition = headers["content-disposition"] || "";
   const name = /filename\*?\s*=\s*(?:utf-8'[^']*')?"?([^";]+)/i.exec(disposition);
   const ext = name && name[1].includes(".") ? name[1].trim().split(".").pop() : extensionOf(url);
+  if (isAddon(url, headers, name ? name[1].trim() : "")) return false;
   if (/^\s*attachment/i.test(disposition)) return true;
   if (/html/.test(type)) return false;
   if (listed(ext, endings)) return true;

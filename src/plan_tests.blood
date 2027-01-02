@@ -68,3 +68,10 @@ test "a name may say its language" {
     assert disposition_name("attachment; filename=\"plain.bin\"; filename*=UTF-8'de'Gr%C3%B6%C3%9Fe.bin") == .Some("Größe.bin")
     assert disposition_name("attachment; filename=x; filename*=UTF-8broken") == .Some("x")
 }
+
+test "files without an ending get the one of their type" {
+    assert with_ending("DOhM30VVwAEpIHq", "image/jpeg") == "DOhM30VVwAEpIHq.jpg"
+    assert with_ending("a", "image/png; charset=binary") == "a.png"
+    assert with_ending("a.bin", "image/png") == "a.bin"
+    assert with_ending("a", "application/octet-stream") == "a" && with_ending("a", "") == "a"
+}

@@ -1,5 +1,5 @@
 import { ink } from "./look.js";
-import { addressOf, choicesOf, DEFAULT_ENDINGS, classify, decide, headerMap, isDownload, isPart, isYouTube, itemKey, manyPosts, NO_POST, pageKind, shouldPeek, sizeOf, sniff } from "./classify.js";
+import { addressOf, choicesOf, DEFAULT_ENDINGS, classify, decide, headerMap, isAddon, isDownload, isPart, isPhoto, isYouTube, itemKey, manyPosts, NO_POST, pageKind, shouldPeek, sizeOf, sniff, wholePicture } from "./classify.js";
 
 const HOST = "app.snifang.bridge";
 const WEB = { urls: ["http://*/*", "https://*/*"] };
@@ -181,6 +181,7 @@ browser.tabs.onRemoved.addListener((id) => tabs.delete(id));
 // Links with a `download` attribute skip the page request, so they are caught here.
 browser.downloads.onCreated.addListener(async (d) => {
   if (!settings.takeover || d.incognito || d.byExtensionId || !/^https?:/i.test(d.url) || skipped(d.url, d.referrer || d.url)) return;
+  if (isAddon(d.url, { "content-type": d.mime || "" }, d.filename)) return;
   if (posted.has(d.url) || Date.now() - (declined.get(d.url) || 0) < 60000) return;
   const headers = await headersFor(d.url, d.referrer, d.cookieStoreId);
   // The browser keeps downloading meanwhile. Pausing would make it ask again, which breaks links that work once.
@@ -313,8 +314,16 @@ browser.runtime.onMessage.addListener((m, sender) => {
 browser.menus.create({ id: "link", title: "Download link with Snifang", contexts: ["link"] });
 browser.menus.create({ id: "media", title: "Download media with Snifang", contexts: ["video", "audio", "image"] });
 browser.menus.create({ id: "page", title: "Download video on this page with Snifang", contexts: ["page"] });
+/** The picture a right click on a post of X was meant for, or "". */
+async function photoUnder(info, tab) {
+  if (info.menuItemId === "media" || !isPhoto(info.menuItemId === "link" ? info.linkUrl : tab.url)) return "";
+  if (info.mediaType === "image") return info.srcUrl || "";
+  return (await browser.tabs.sendMessage(tab.id, { under: true }, { frameId: info.frameId || 0 }).catch(() => "")) || "";
+}
+
 browser.menus.onClicked.addListener(async (info, tab) => {
-  const direct = info.menuItemId === "link" ? info.linkUrl : info.menuItemId === "media" ? info.srcUrl : "";
+  const photo = await photoUnder(info, tab);
+  const direct = photo ? wholePicture(photo) : info.menuItemId === "link" ? info.linkUrl : info.menuItemId === "media" ? wholePicture(info.srcUrl) : "";
   // A blob: player has no address of its own, so yt-dlp looks at the page.
   const usable = /^https?:/i.test(direct || "");
   const work = async () => {
