@@ -119,12 +119,12 @@ def main():
                 time.sleep(0.1)
             return {"state": "", "live": False, "error": ""}
 
-        def recording(self, least=500_000):
+        def recording(self, least=500_000, saved=False):
             """Waits until it has recorded something."""
             def enough():
                 job = self.job()
                 assert job["state"] != "Failed", job["error"]
-                return job["live"] and sum(f.stat().st_size for f in [*self.folder.glob(".snifang-*/*"), *self.folder.glob("*.mp4")]) >= least
+                return job["live"] and sum(f.stat().st_size for f in [*self.folder.glob(".snifang-*/*"), *(self.folder.glob("*.mp4") if saved else [])]) >= least
             wait_for(enough, "the recording")
 
         def done(self, seconds=60):
@@ -189,7 +189,7 @@ def main():
         url = cast("stop-" + kind, kind, 100)
         with app("stop-" + kind) as a:
             a.send(url)
-            a.recording()
+            a.recording(saved=kind == "mpd")
             a.stop()
             path = pathlib.Path(a.done()["path"])
             codecs, seconds, form = probe(path)
