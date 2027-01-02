@@ -796,6 +796,8 @@ def main():
                 wait_for(lambda: sorted(x.name for x in place.iterdir()) == [program.name, "snifang.xpi"], "cleaning up")
                 assert len(running(program)) == 1, running(program)
         finally:
+            if held:
+                held.close()
             for pid in running(program):
                 end(pid)
 
@@ -1379,6 +1381,7 @@ def main():
         "browser to window to file": browser,
         "the browser says hello and gets the color": hello,
         "updates itself and starts again": lambda: updated("good"),
+        "update waits for a virus scanner": lambda: updated("held"),
         "damaged update is refused": lambda: updated("damaged"),
         "update without a signature is refused": lambda: updated("unsigned"),
         "update signed by somebody else is refused": lambda: updated("forged"),
@@ -1468,6 +1471,8 @@ def main():
             except Exception as e:  # report every failing test, not just the first
                 bad += 1
                 print(f"FAIL {name}: {type(e).__name__}: {e}")
+                if os.environ.get("GITHUB_ACTIONS"):  # shown on the page of the run, also to those without an account
+                    print(f"::error title={name}::" + f"{type(e).__name__}: {e}"[:600].replace("%", "%25").replace("\r", "").replace("\n", "%0A"))
     if not WIN:
         linux_desktop.stop()
     print(f"{len(tests) - bad}/{len(tests)} passed" + (f"; files in {root}" if bad else ""))
