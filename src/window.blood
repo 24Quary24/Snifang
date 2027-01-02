@@ -44,6 +44,7 @@ pub enum Msg {
     SetAfter(After)
     EndNow
     DonePopup
+    PartsAs(PartsLook)
     Info(u64)
     CopyLink(u64)
     /// Makes or removes the one in the Start menu (1) or on the desktop (2).
@@ -292,6 +293,13 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
                         let new = board.with { b => b.settings.clone() }
                         new.done = !new.done
                         if keep_settings(board, new, exe) { s.done = new.done; s.form.s.done = new.done }
+                    }
+                    .PartsAs(look) => {
+                        s.parts_look = look
+                        s.form.s.parts_look = look
+                        let new = board.with { b => b.settings.clone() }
+                        new.parts_look = look
+                        let _ = keep_settings(board, new, exe)
                     }
                     .Filter(f) => { s.filter = f; s.speed_page = false }
                     .SpeedPage => s.speed_page = true

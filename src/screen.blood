@@ -43,6 +43,7 @@ pub struct Screen {
     pub tools: Vec<Tool> = []
     pub links: Vec<Link> = []
     pub parts: Vec<Parts> = []
+    pub parts_look: PartsLook = .Bar
     pub loaded: bool = false
     pub progress: bool = true
     pub done: bool = true
@@ -168,6 +169,7 @@ fn Screen.use_settings(mut s: Screen, now: Settings) {
     s.progress = now.progress
     s.done = now.done
     s.kofi = now.kofi
+    s.parts_look = now.parts_look
 }
 
 /// Saves settings and sets up starting with Windows to match.

@@ -1,0 +1,87 @@
+/// The parts of one download: where its file has arrived already.
+namespace dm
+
+/// How the parts are shown: a thin bar, or larger with a number on each.
+@derive(std.Json, Copy, Eq, Show)
+pub enum PartsLook { Bar, Grid, List }
+
+const TILES: u64 = 12
+/// What the window leaves free on its left and right.
+const MARGIN: f32 = 18.0
+
+/// One part, filling from left to right. Its width in points is given, so that it
+/// slides without the whole window being worked out again for every picture.
+fn slide(mut v: ui.View<Msg>, key: str, percent: u64, wide: f32, tall: f32, color: u32) {
+    let track = v.style(ui.Style { bg: rgb(CONTROL), radius: 1.0, clip_children: true })
+    let fill = v.style(ui.Style { bg: rgb(color) })
+    v.row(key, ui.Box { w: .Fixed(wide), h: .Fixed(tall), style: track }) { mut v =>
+        v.col("fill", ui.Box { w: .Fixed(wide * std.num.min(percent, 100).to_f32() / 100.0), h: .Fixed(tall), style: fill }) { mut _v => () }
+        v.spring_size()
+    }
+}
+
+fn parts_bar(mut v: ui.View<Msg>, cells: [u64], accent: u32) {
+    let wide = (v.width() - 2.0 * MARGIN - 42.0 - (cells.len() - 1).to_f32()) / cells.len().to_f32()
+    v.row("map", ui.Box { w: .Fill, h: .Fixed(18.0), gap: 1.0 }) { mut v =>
+        for i in 0..cells.len() { slide(mut v, "c$i", cells[i], wide, 18.0, accent) }
+    }
+}
+
+fn parts_grid(mut v: ui.View<Msg>, cells: [u64], accent: u32) {
+    // Darker while it fills, so that the number can be read on any color.
+    let busy = blend(accent, BACK, 55)
+    let rest = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_REGULAR, .Center), color: rgb(FAINT) })
+    let some = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_MEDIUM, .Center), color: rgb(ink(busy)) })
+    let full = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_MEDIUM, .Center), color: rgb(ink(accent)) })
+    let wide = (v.width() - 2.0 * MARGIN - 4.0 * (TILES - 1).to_f32()) / TILES.to_f32()
+    v.scroll("grid", ui.Box { h: .Fill, gap: 4.0 }) { mut v =>
+        for r in 0..(cells.len() + TILES - 1) / TILES {
+            v.row("r$r", ui.Box { w: .Fill, h: .Fixed(36.0), gap: 4.0 }) { mut v =>
+                for i in r * TILES..(r + 1) * TILES {
+                    v.stack("t$i", ui.Box { w: .Fill, h: .Fixed(36.0) }) { mut v =>
+                        if i >= cells.len() { return }
+                        let p = cells[i]
+                        slide(mut v, "slide", p, wide, 36.0, if p >= 100 { accent } else { busy })
+                        v.row("over", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v => v.text_box("p", "$p%", .Fill, .Fixed(15.0), if p >= 100 { full } else if p > 0 { some } else { rest }) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn parts_list(mut v: ui.View<Msg>, cells: [u64], total: u64, accent: u32) {
+    let muted = words(mut v, .Small, MUTED)
+    let right = v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Right), color: rgb(TEXT) })
+    let size = v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Right), color: rgb(MUTED) })
+    let wide = v.width() - 2.0 * MARGIN - 224.0
+    v.scroll("list", ui.Box { h: .Fill, gap: 0.0 }) { mut v =>
+        for i in 0..cells.len() {
+            let whole = total / cells.len()
+            v.row("p$i", ui.Box { w: .Fill, h: .Fixed(26.0), align: .Center, gap: 8.0 }) { mut v =>
+                v.row("no", ui.Box { w: .Fixed(24.0) }) { mut v => v.text("t", "${i + 1}", muted) }
+                slide(mut v, "slide", cells[i], wide, 10.0, accent)
+                v.text_box("percent", "${cells[i]}%", .Fixed(38.0), .Fixed(16.0), right)
+                v.text_box("size", "${size_text(whole * cells[i] / 100)} of ${size_text(whole)}", .Fixed(138.0), .Fixed(16.0), size)
+            }
+        }
+    }
+}
+
+/// The parts and the button to enlarge them. Says whether they take the room of the connections.
+fn parts_map(mut v: ui.View<Msg>, cells: [u64], total: u64, look: PartsLook, accent: u32) -> bool {
+    if look == .Bar {
+        v.row("parts", ui.Box { w: .Fill, h: .Fixed(34.0), gap: 8.0, align: .Center }) { mut v =>
+            parts_bar(mut v, cells, accent)
+            press_icon(mut v, "larger", "Show the parts larger", "enlarge", .Bare, .PartsAs(.Grid))
+        }
+        return false
+    }
+    v.row("parts", ui.Box { w: .Fill, h: .Fixed(34.0), gap: 8.0, align: .Center }) { mut v =>
+        options(mut v, "look", ["Grid", "List"], if look == .List { 1 } else { 0 }, { i => .PartsAs(if i == 1 { .List } else { .Grid }) })
+        v.space()
+        press_icon(mut v, "smaller", "Show the parts as a thin bar", "shrink", .Bare, .PartsAs(.Bar))
+    }
+    if look == .List { parts_list(mut v, cells, total, accent) } else { parts_grid(mut v, cells, accent) }
+    true
+}

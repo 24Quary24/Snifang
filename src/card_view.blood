@@ -16,23 +16,12 @@ fn fact(mut v: ui.View<Msg>, width: f32, key: str, label: str, value: str) {
     }
 }
 
-/// The file from start to end: filled where it has arrived.
-fn parts_map(mut v: ui.View<Msg>, cells: [u64], accent: u32) {
-    v.row("map", ui.Box { h: .Fixed(18.0), gap: 1.0 }) { mut v =>
-        for i in 0..cells.len() {
-            let c = if cells[i] >= 100 { accent } else if cells[i] > 0 { mix(accent, 0, 45) } else { CONTROL }
-            let st = v.style(ui.Style { bg: rgb(c) })
-            v.rect("c$i", ui.Box { w: .Fill, h: .Fill, style: st })
-        }
-    }
-}
-
 fn details(s: Screen, j: Job, mut v: ui.View<Msg>) {
     let muted = words(mut v, .Small, MUTED)
     let plain = words(mut v, .Small, TEXT)
     let right = v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Right), color: rgb(TEXT) })
     let speed = v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Right), color: rgb(MUTED) })
-    for p in s.parts { if p.job == j.id { parts_map(mut v, p.cells, s.accent) } }
+    for p in s.parts { if p.job == j.id && !p.cells.is_empty() && parts_map(mut v, p.cells, j.total, s.parts_look, s.accent) { return } }
     let any = false
     for l in s.links { if l.job == j.id { any = true } }
     if !any {

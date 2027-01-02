@@ -3,6 +3,8 @@ namespace dm
 
 const BUFFER: u64 = 262_144
 const SAVE_EVERY_MS: u64 = 500
+/// As often as the window looks, so the parts fill evenly.
+const SHOW_EVERY_MS: u64 = 250
 
 pub struct Request {
     pub url: str
@@ -62,6 +64,7 @@ pub struct Live {
     /// Connections still working. The last one never gives up its place.
     pub active: u64 = 1
     pub last_save_ms: u64 = 0
+    pub last_show_ms: u64 = 0
     /// A connection is busy saving the progress.
     pub saving: bool = false
     pub error: Option<NetError> = .None
@@ -270,9 +273,12 @@ fn run_from(session: u64, board: std.sync.Mutex<Board>, req: Request, live: std.
                 if due is .Some(s) {
                     save_progress(fd, state_path, s)
                     live.with { mut l => l.saving = false }
-                    let cells = s.cells()
-                    board.with { mut b => b.show_parts(req.id, cells.clone()) }
                 }
+                let seen: Option<Vec<u64>> = live.with { mut l =>
+                    let now = clock.elapsed_ms()
+                    if now >= l.last_show_ms + SHOW_EVERY_MS { l.last_show_ms = now; Option.Some(l.saved.cells()) } else { Option.None }
+                }
+                if seen is .Some(cells) { board.with { mut b => b.show_parts(req.id, cells.clone()) } }
                 report(board, req.id, me, got)?
             }
             if at >= limit { return }

@@ -54,6 +54,8 @@ pub struct Settings {
     /// Show a small window for each download while it runs, and one when it is done.
     pub progress: bool = true
     pub done: bool = true
+    /// How the details of a download show its parts.
+    pub parts_look: PartsLook = .Bar
     /// Show the Ko-fi button in the sidebar.
     pub kofi: bool = true
     /// Look for new versions, and install them without asking when nothing is downloading.
