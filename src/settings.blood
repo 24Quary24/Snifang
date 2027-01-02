@@ -176,19 +176,25 @@ pub fn unseal(text: str) -> str needs { Native } {
 
 fn settings_file() -> str needs { std.sys.Env } { std.path.join(app_dir(), "settings.json") }
 
-pub fn load_settings() -> Settings needs { Native, std.sys.Fs, std.sys.Env } {
-    let s = Settings.parse(std.sys.Fs.read_text(settings_file()) ?? "{}")
+pub fn load_settings() -> Settings needs { Native, std.sys.Fs, std.sys.Env } { try_settings() ?? closed_settings() }
+
+/// The same, or nothing while another program holds the file.
+pub fn try_settings() -> Option<Settings> needs { Native, std.sys.Fs, std.sys.Env } {
+    let .Some(text) = settings_text() else { return .None }
+    let s = Settings.parse(text)
     s.proxy_pass = unseal(s.proxy_pass)
     for i in 0..s.logins.len() { s.logins[i].pass = unseal(s.logins[i].pass) }
     if s.folder.is_empty() { s.folder = download_dir() }
-    s
+    .Some(s)
 }
 
 pub fn save_settings(s: Settings) -> bool needs { Native, std.sys.Fs, std.sys.Env } {
     let kept = s.clone()
     kept.proxy_pass = seal(s.proxy_pass)
     for i in 0..kept.logins.len() { kept.logins[i].pass = seal(s.logins[i].pass) }
-    std.sys.Fs.write_atomic(settings_file(), std.bytes.of_str(std.json.encode(kept))) catch { _ => return false }
+    let text = std.json.encode(kept)
+    std.sys.Fs.write_atomic(settings_file(), std.bytes.of_str(text)) catch { _ => return false }
+    std.sys.Fs.write_durable("${settings_file()}.bak", std.bytes.of_str(text), .Stable) ?? ()
     true
 }
 

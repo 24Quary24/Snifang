@@ -14,6 +14,7 @@ const CHROMIUM_IDS: [str; 2] = ["ojnlkbkeikdkkhncknngmkohplmlgaca", "gnnddinpkdj
 /// Where these browsers look for the app. Brave uses Chrome's place, as Opera and Vivaldi are said to.
 const CHROMIUM_KEYS: [str; 3] = ["Google\\Chrome", "Microsoft\\Edge", "Chromium"]
 const MAX_MESSAGE: u64 = 1_048_576
+const BUSY_NOW: str = "the settings of Snifang cannot be read now"
 
 @derive(std.Json, Eq, Show)
 pub struct Incoming {
@@ -206,12 +207,15 @@ pub fn serve_browser(exe: str) -> u8 needs { WinHttp, Native, std.sys.Stdio, std
     if ask is .Some(a) {
         let url: Result<Url, NetError> = try Url.parse(a.url)
         if url.is_err() || a.headers.len() > 32 { reply(false, "this link cannot be read"); return 1 }
-        if read_formats(a.url, a.headers, load_settings(), tools_dir()) is .Some(list) { write_reply("{\"ok\":true,\"formats\":$list}"); return 0 }
+        let s = try_settings() ?? { reply(false, BUSY_NOW); return 1 }
+        if read_formats(a.url, a.headers, s, tools_dir()) is .Some(list) { write_reply("{\"ok\":true,\"formats\":$list}"); return 0 }
         reply(false, "the qualities are not known")
         return 1
     }
     let m = Incoming.parse(text) ?? { reply(false, "this link cannot be downloaded"); return 1 }
-    if refusal(m, load_settings()) is .Some(why) { reply(false, why); return 1 }
+    // Without the settings nobody knows which proxy to use. The browser does the download itself then.
+    let s = try_settings() ?? { reply(false, BUSY_NOW); return 1 }
+    if refusal(m, s) is .Some(why) { reply(false, why); return 1 }
     let dir = inbox_dir()
     std.sys.Fs.make_dir_all(dir) catch { _ => { reply(false, "could not store the download"); return 1 } }
     let file = std.path.join(dir, "${std.time.wall_ns()}.json")

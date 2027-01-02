@@ -36,6 +36,7 @@ pub fn Ending.step(mut e: Ending, after: After, busy: bool, notice: u64) -> bool
 
 /// Remembers what to do at the end, beside the settings the user is perhaps editing.
 pub fn choose_after(board: std.sync.Mutex<Board>, a: After) needs { Native, std.sys.Fs, std.sys.Env } {
+    if board.with({ b => b.held }) { return }
     let new = board.with { mut b => b.settings.after = a; b.settings.clone() }
     let _ = save_settings(new)
 }

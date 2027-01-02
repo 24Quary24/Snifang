@@ -1,4 +1,4 @@
-/// What is new in each version, shown once after an update.
+/// What is new in each version: shown once after an update, and always under Settings > Updates.
 namespace dm
 
 @derive(Eq, Show)
@@ -7,6 +7,17 @@ pub struct Note { pub version: str, pub app: Vec<str>, pub addon: Vec<str> }
 /// The newest version first. A test checks that this version has notes.
 pub fn notes() -> Vec<Note> {
     [
+        Note {
+            version: "0.11.1"
+            app: [
+                "Your list and settings are safe when another program is using their files. Snifang waits, and keeps a second copy of both."
+                "Downloads go on where they stopped with more servers, also with those that do not say which version of a file they have."
+                "It says when a file does not fit on the disk, and how much room is missing."
+                "Finished files survive a power cut, and the report of problems names crashes."
+                "Settings > Updates shows what was new in every version."
+            ]
+            addon: []
+        }
         Note {
             version: "0.11.0"
             app: [
@@ -33,6 +44,20 @@ pub fn notes() -> Vec<Note> {
         }
         Note { version: "0.9.9", app: ["Instagram downloads work again."], addon: ["On Instagram only the reel on show gets a button."] }
         Note { version: "0.9.8", app: [], addon: ["A cross hides the button on a video.", "The button can be dragged out of embedded players."] }
+        Note { version: "0.9.7", app: ["After an outage, downloads wait for up to two hours and go on by themselves.", "A web page for signing in is no longer saved as your file.", "Files are no longer damaged when Snifang is closed abruptly.", "A damaged list of downloads is repaired as far as possible.", "The speed limit counts for videos too."], addon: ["Files you get by sending a form are left to the browser."] }
+        Note { version: "0.9.6", app: ["Ready for the extension from the Chrome Web Store.", "Name, version and publisher are in the details of Snifang's files."], addon: [] }
+        Note { version: "0.9.5", app: ["An early beta for Linux.", "Removing a download also removes its unfinished file after a crash."], addon: [] }
+        Note { version: "0.9.4", app: ["A new look, with calmer colors and Snifang's own icons."], addon: [] }
+        Note { version: "0.9.3", app: ["A notification when the extension is old, and when your browser has updated it.", "Show in folder closes the small window."], addon: ["In the feeds of Instagram, X, TikTok, Facebook and Reddit, the button downloads the post its video belongs to.", "Useless pieces of videos are no longer listed.", "Magnet links work from the right-click menu."] }
+        Note { version: "0.9.2", app: ["Update Snifang from the settings."], addon: [] }
+        Note { version: "0.9.1", app: ["ffmpeg and Deno, which videos need, are installed and updated like yt-dlp."], addon: [] }
+        Note { version: "0.9.0", app: ["Torrents, from magnet links and .torrent files. You pick the files, and decide what you share.", "Settings in categories."], addon: [] }
+        Note { version: "0.8.0", app: ["Snifang runs on older 64-bit processors.", "A Ko-fi button in the sidebar, which can be hidden."], addon: ["An extension for Chrome, Edge, Brave and other Chromium browsers.", "Choose how large and how round the button on videos is."] }
+        Note { version: "0.7.1", app: ["The installer works on Windows 10 from version 1803."], addon: [] }
+        Note { version: "0.7.0", app: ["An installer, and shortcuts for the Start menu and the desktop.", "Removing a download asks first, and can move its file to the Recycle Bin.", "Up to 64 connections for each file."], addon: [] }
+        Note { version: "0.6.2", app: ["A small window for every download.", "Sleep or shut down when everything is done.", "Details of a download, with its full link.", "After a crash, Snifang starts again and goes on."], addon: [] }
+        Note { version: "0.6.1", app: ["Videos that a site refuses are asked for again.", "yt-dlp is installed and updated by itself."], addon: [] }
+        Note { version: "0.6.0", app: ["The first public version."], addon: [] }
     ]
 }
 
@@ -58,9 +83,7 @@ pub fn draw_notes(s: Screen, mut v: ui.View<Msg>) {
                 for n in s.news {
                     v.col(n.version, ui.Box { gap: 8.0 }) { mut v =>
                         v.text("version", "Version ${n.version}", words(mut v, .Head, mix(s.accent, 255, 45)))
-                        note_lines(mut v, "app", n.app)
-                        if !n.addon.is_empty() { v.text("browser", "In the browser extension", words(mut v, .Small, MUTED)) }
-                        note_lines(mut v, "addon", n.addon)
+                        note_body(mut v, n)
                     }
                 }
             }
@@ -68,6 +91,28 @@ pub fn draw_notes(s: Screen, mut v: ui.View<Msg>) {
                 v.space()
                 press(mut v, "ok", "Got it", .Main(s.accent), .NotesSeen)
             }
+        }
+    }
+}
+
+fn note_body(mut v: ui.View<Msg>, n: Note) {
+    note_lines(mut v, "app", n.app)
+    if !n.addon.is_empty() { v.text("browser", "In the browser extension", words(mut v, .Small, MUTED)) }
+    note_lines(mut v, "addon", n.addon)
+}
+
+/// Every version, the newest first. One of them is open.
+fn draw_history(mut v: ui.View<Msg>, open: str) {
+    for n in notes() {
+        v.col(n.version, ui.Box { gap: 8.0 }) { mut v =>
+            v.row("head", ui.Box { align: .Center }) { mut v =>
+                v.text("version", "Version ${n.version}", words(mut v, .Head, TEXT))
+                v.space()
+                let shown = n.version == open
+                press(mut v, "show", if shown { "Hide" } else { "Show" }, .Bare, .History(if shown { "" } else { n.version.clone() }))
+                v.describe_label("${if shown { "Hide" } else { "Show" }} what is new in version ${n.version}")
+            }
+            if n.version == open { note_body(mut v, n) }
         }
     }
 }

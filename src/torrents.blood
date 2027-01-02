@@ -195,6 +195,8 @@ pub fn paste_torrent(board: std.sync.Mutex<Board>, text: str, state: str) -> boo
 
 /// Removes what torrents that are no longer in the list left behind. Only for the start.
 pub fn sweep_torrents(board: std.sync.Mutex<Board>, state: str) needs { std.sys.Fs } {
+    // An incomplete list does not say what is no longer needed.
+    if board.with({ b => b.held || b.damaged }) { return }
     for f in std.sys.Fs.list(state) ?? [] {
         if f.name == "network.dat" { continue }
         let used = board.with { b =>

@@ -107,6 +107,11 @@ pub struct Board {
     pub tools_coming: bool = false
     /// The saved list or the settings could not be read completely.
     pub damaged: bool = false
+    /// It cannot be read at the moment, so nothing may start, or be saved over it.
+    pub held: bool = false
+    /// The list changed since its last copy, and when the next one may be made.
+    pub backup_due: bool = false
+    pub backup_at: u64 = 0
 }
 
 pub const MOST_AT_ONCE: u64 = 10
@@ -198,7 +203,7 @@ pub fn Board.spend(mut b: Board, ms: u64) {
 
 /// Claims the oldest waiting download.
 pub fn Board.claim(mut b: Board) -> Option<Job> {
-    if b.quit || b.running.len() >= b.settings.at_once { return .None }
+    if b.quit || b.held || b.running.len() >= b.settings.at_once { return .None }
     let i = b.next_up() ?? return .None
     b.jobs[i].state = .Active
     b.running.push(b.jobs[i].id)

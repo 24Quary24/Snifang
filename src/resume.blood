@@ -14,6 +14,51 @@ fn begun(board: std.sync.Mutex<Board>, req: Request) -> bool needs { std.sys.Fs 
     false
 }
 
+/// How many places of an unfinished file are compared with the server's, and how much of each.
+const SAMPLES: u64 = 12
+const SAMPLE: u64 = 65_536
+/// The notes about an unfinished file, if there are any. Another program may hold them for a moment,
+/// and that is no reason to start over.
+fn saved_notes(path: str) -> Option<Saved> needs { std.sys.Fs, std.tasks.Tasks } fails { NetError } {
+    for _ in 0..15u64 {
+        match read_kept(path) {
+            .Missing => return .None
+            .Text(t) => { let s: Option<Saved> = try std.json.decode<Saved>(t); return s }
+            .Locked => std.tasks.sleep(std.time.millis(200)) ?? ()
+        }
+    }
+    fail .Disk { step: "read what is already there" }
+}
+
+/// For servers that do not say which version of a file they have: compares what is there with theirs,
+/// in places spread over all of it.
+fn same_so_far(session: u64, req: Request, s: Saved, part: str, from: str) -> bool needs { WinHttp, std.sys.Fs } fails { NetError } {
+    let some: Vec<u64> = []
+    for i in 0..s.done.len() { if s.done[i] > 0 { some.push(i) } }
+    let n = std.num.min(some.len(), SAMPLES)
+    let fd = std.sys.Fs.open(part, .Read) catch { _ => fail .Disk { step: "read what is already there" } }
+    defer std.sys.Fs.close_quiet(move fd)
+    for k in 0..n {
+        let i = some[if n == 1 { 0 } else { k * (some.len() - 1) / (n - 1) }]
+        let len = std.num.min(s.done[i], SAMPLE)
+        let at = i * s.chunk + s.done[i] - len
+        let mine = std.sys.Fs.read_exact_at(fd, at, len) catch { _ => return false }
+        let r = get_at(session, req.url, from, req.headers, "bytes=$at-${at + len - 1}", "")?
+        defer r.close()
+        let range = r.range.clone() ?? ""
+        if r.status != 206 || range_total(range) != .Some(s.total) || !range.starts_with("bytes $at-") { return false }
+        let buf: Vec<u8> = Vec.filled(SAMPLE, 0)
+        let seen: u64 = 0
+        while seen < len {
+            let got = r.read_up_to(mut buf, len - seen)?
+            if got == 0 { fail .Short }
+            for x in 0..got { if buf[x] != mine[seen + x] { return false } }
+            seen += got
+        }
+    }
+    n > 0
+}
+
 /// Downloads `req`. If the server's answers do not fit together, it goes on with one connection, and
 /// after that it starts over with one. That works with any server.
 fn download_steady(session: u64, board: std.sync.Mutex<Board>, req: Request) -> str
@@ -50,6 +95,7 @@ pub fn download(session: u64, board: std.sync.Mutex<Board>, req: Request) -> str
         match move r {
             .Ok(path) => return path.clone()
             .Err(e) => {
+                if e is .Disk { .. } { if disk_full(req.folder) { fail .Full { missing: 0 } } }
                 if !e.transient() || !begun(board, req) { fail move e }
                 let have = board.with { b => if b.find(req.id) is .Some(i) { b.jobs[i].received } else { 0 } }
                 if have > best { best = have; tries = 0; idle = std.time.Timer.start() }

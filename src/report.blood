@@ -74,7 +74,7 @@ fn report_job(j: Job) -> str {
 fn program_text(name: str, t: Tool) -> str { "$name ${if !t.version.is_empty() { t.version.clone() } else if t.other { "from the PATH" } else { "missing" }}" }
 
 /// `only` is the download it is about, or 0 for all that failed.
-pub fn report_text(system: str, s: Settings, tools: [Tool], browser: Browser, jobs: [Job], only: u64) -> str {
+pub fn report_text(system: str, s: Settings, tools: [Tool], browser: Browser, jobs: [Job], only: u64, crashes: str) -> str {
     let out = "Snifang $VERSION on $system\n"
     let names = ["yt-dlp", "ffmpeg", "Deno"]
     let have: Vec<str> = []
@@ -83,6 +83,7 @@ pub fn report_text(system: str, s: Settings, tools: [Tool], browser: Browser, jo
     out.push("Extension: ${match browser { .Here => "connected", .Before => "not connected now", .Old => "older than $ADDON", .Never => "never connected" }}\n")
     let proxy = match s.proxy { .System => "of the system", .Direct => "none", .Http => "HTTP", .Socks => "SOCKS5" }
     out.push("Settings: ${s.connections} connections, ${s.at_once} at once, ${s.retries} tries, limit ${if s.limit_on { s.limit_kb } else { 0 }} KB/s, schedule ${if s.hours { "on" } else { "off" }}, proxy $proxy, one adapter ${if s.adapter.is_empty() { "no" } else { "yes" }}\n")
+    if !crashes.is_empty() { out.push("Crashes: $crashes\n") }
     let n: u64 = 0
     for i in 0..jobs.len() {
         let j = jobs[jobs.len() - 1 - i]
@@ -95,6 +96,21 @@ pub fn report_text(system: str, s: Settings, tools: [Tool], browser: Browser, jo
     out
 }
 
+/// The last crashes, from the lines `watch_over` writes: "1798900000 version 0.11.0 code 101".
+pub fn crash_text(notes: str, now: u64) -> str {
+    let all: Vec<str> = []
+    for l in notes.lines() {
+        let w = l.trim().split(" ")
+        if w.len() != 5 { continue }
+        let at = std.num.parse_u64(w[0]) ?? continue
+        let hours = if now > at { (now - at) / 3600 } else { 0 }
+        let ago = if hours < 48 { "$hours h ago" } else { "${hours / 24} days ago" }
+        all.push("version ${w[2]} code ${w[4]} $ago")
+    }
+    let from = if all.len() > 3 { all.len() - 3 } else { 0 }
+    joined(all[from..all.len()], ", ")
+}
+
 fn system_text() -> str needs { Native } {
     let out: Vec<u8> = Vec.filled(256, 0)
     let n = Native.system(mut out, 256).to_u64()
@@ -103,9 +119,9 @@ fn system_text() -> str needs { Native } {
 }
 
 /// Puts a report on the clipboard. Tests get a file instead, so the real clipboard stays as it is.
-pub fn copy_report(board: std.sync.Mutex<Board>, tools: [Tool], browser: Browser, only: u64, hidden: bool) -> bool needs { Native, std.sys.Fs, std.sys.Env } {
+pub fn copy_report(board: std.sync.Mutex<Board>, tools: [Tool], browser: Browser, only: u64, hidden: bool) -> bool needs { Native, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let (jobs, s) = board.with { b => (b.jobs.clone(), b.settings.clone()) }
-    let text = report_text(system_text(), s, tools, browser, jobs, only)
+    let text = report_text(system_text(), s, tools, browser, jobs, only, crash_text(std.sys.Fs.read_text(std.path.join(app_dir(), "crashes.txt")) ?? "", now_s()))
     if hidden { std.sys.Fs.write_atomic(std.path.join(app_dir(), "report.txt"), std.bytes.of_str(text)) ?? (); return true }
     Native.copy(std.sys.utf8_to_utf16_nul(text)) == 1
 }

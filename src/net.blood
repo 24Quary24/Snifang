@@ -35,6 +35,8 @@ pub enum NetError {
     /// A web page came instead of the file.
     Page
     Disk { step: str }
+    /// Not enough room on the disk, and how much is missing if that is known.
+    Full { missing: u64 }
     Stopped
 }
 
@@ -49,6 +51,8 @@ pub fn NetError.text(e: NetError) -> str {
         .Short => "the server closed the connection early"
         .Page => "the site sent a page instead of the file. You may have to sign in there and start it again from the browser"
         .Disk { step } => "could not $step on disk"
+        .Full { missing: 0 } => "the disk is full. Make some room and try again"
+        .Full { missing } => "there is not enough room on the disk. It needs ${size_text(missing)} more"
         .Stopped => "stopped"
     }
 }
@@ -58,7 +62,7 @@ pub fn NetError.transient(e: NetError) -> bool {
     match e {
         .Offline { .. } | .Short => true
         .Status { code, .. } => code == 408 || code == 425 || code == 429 || code >= 500
-        .BadUrl | .TooManyRedirects | .Changed | .Page | .Disk { .. } | .Stopped => false
+        .BadUrl | .TooManyRedirects | .Changed | .Page | .Disk { .. } | .Full { .. } | .Stopped => false
     }
 }
 

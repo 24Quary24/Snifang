@@ -42,6 +42,8 @@ pub shareable extern service Native {
     fn recycle(@ptr path: [u16]) -> i32 = "snifang_recycle"
     fn run_self(@ptr args: [u16]) -> i32 = "snifang_run_self"
     fn system(@ptr mut out: [u8], cap: u32) -> u32 = "snifang_system"
+    fn room(@ptr folder: [u16], @ptr part: [u16]) -> u64 = "snifang_room"
+    fn move_new(@ptr from: [u16], @ptr to: [u16]) -> i32 = "snifang_move_new"
     fn own_id() -> u32 = "snifang_own_id"
     fn wait_exit(id: u32) -> u32 = "snifang_wait_exit"
     fn awake(on: i32) -> i32 = "snifang_awake"
@@ -165,39 +167,6 @@ fn describe(board: std.sync.Mutex<Board>, id: u64, name: str, part: str, receive
             b.jobs[i].stage = ""
         }
     }
-}
-
-fn write_all(fd: std.os.Fd, at: u64, bytes: [u8]) needs { std.sys.Fs } fails { NetError } {
-    let sent: u64 = 0
-    while sent < bytes.len() {
-        let n = std.sys.Fs.write_at(fd, at + sent, bytes[sent..bytes.len()]) catch { _ => fail .Disk { step: "write the file" } }
-        if n == 0 { fail .Disk { step: "write the file" } }
-        sent += n
-    }
-}
-
-fn open_part(path: str, fresh: bool) -> std.os.Fd needs { std.sys.Fs } fails { NetError } {
-    let how: std.sys.OpenHow = if fresh { .ReadWriteCreateTrunc } else { .ReadWrite }
-    std.sys.Fs.open(path, how) catch { _ => fail .Disk { step: "create the file" } }
-}
-
-fn exists(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? true }
-
-/// `name.ext`, or `name (1).ext` and so on when that is taken.
-fn free_path(folder: str, name: str) -> str needs { std.sys.Fs } {
-    let first = std.path.join(folder, name)
-    if !exists(first) { return first }
-    let dot = name.len()
-    for i in 1..name.len() { if name.byte(i) == '.' { dot = i } }
-    let stem = name[0..dot].clone()
-    let ext = name[dot..name.len()].clone()
-    let n: u64 = 1
-    while true {
-        let p = std.path.join(folder, "$stem ($n)$ext")
-        if !exists(p) { return p }
-        n += 1
-    }
-    first
 }
 
 /// Waits before another try, but ends early when the job is stopped.
@@ -358,6 +327,8 @@ fn stream_whole(board: std.sync.Mutex<Board>, id: u64, r: Reply, part: str) need
         report(board, id, 1, got)?
     }
     if r.length is .Some(n) { if n != at { fail .Short } }
+    // It counts as finished from here on, so it has to survive a power cut.
+    std.sys.Fs.sync(fd, .Stable) catch { _ => fail .Disk { step: "write the file" } }
 }
 
 /// The first reply. `begun` says that a part of the file is there already.
@@ -428,6 +399,7 @@ fn download_once(session: u64, board: std.sync.Mutex<Board>, req: Request, fresh
     let validator = first.validator.clone()
 
     let .Some(size) = total else {
+        need_room(folder, part, first.length ?? 0) catch { x => { first.close(); fail move x } }
         describe(board, req.id, name, part, 0, first.length ?? 0)
         drop_notes(state_path) catch { x => { first.close(); fail move x } }
         let r = try stream_whole(board, req.id, first, part)
@@ -443,13 +415,29 @@ fn download_once(session: u64, board: std.sync.Mutex<Board>, req: Request, fresh
         return finish(folder, name, part, state_path)?
     }
 
+    let old: Option<Saved> = .None
+    if !fresh_start && exists(part) { old = saved_notes(state_path) catch { x => { first.close(); fail move x } } }
+    let there: u64 = 0
+    if old is .Some(s) { if s.fits(req.url, size) { for n in s.done { there += n } } }
+    need_room(folder, part, size) catch { x => { first.close(); fail move x } }
     let chunk = chunk_size(size)
     let fresh = Saved { url: req.url.clone(), validator: validator.clone(), total: size, chunk, done: Vec.filled(chunk_count(size, chunk), 0) }
-    let old = load_saved(state_path)
     let resumed = false
+    let open = true
     let saved = move fresh
     if old is .Some(s) {
-        if !fresh_start && exists(part) && can_resume(s, req.url, validator, size) { saved = s.clone(); resumed = true }
+        if can_resume(s, req.url, validator, size) { saved = s.clone(); resumed = true }
+        else if validator.is_empty() && s.validator.is_empty() && there > 0 && s.fits(req.url, size) {
+            // Some servers allow one connection only.
+            first.close()
+            open = false
+            if same_so_far(session, req, s, part, first.url)? { saved = s.clone(); resumed = true }
+            if !resumed || saved.done[0] == 0 {
+                first = probe(session, board, req, resumed)?
+                open = true
+                if first.status != 206 || range_total(first.range.clone() ?? "") != .Some(size) { first.close(); fail .Changed }
+            }
+        }
     }
     let count = saved.done.len()
     let have: u64 = 0
@@ -458,7 +446,7 @@ fn download_once(session: u64, board: std.sync.Mutex<Board>, req: Request, fresh
     describe(board, req.id, name, part, have, size)
     let clock = std.time.Timer.start()
     if !resumed { drop_notes(state_path) catch { x => { first.close(); fail move x } } }
-    let fd = open_part(part, !resumed) catch { x => { first.close(); fail move x } }
+    let fd = open_part(part, !resumed) catch { x => { if open { first.close() }; fail move x } }
     // Not every disk format can do this. It only affects speed.
     if !resumed { let _ = Native.mark_sparse(std.sys.utf8_to_utf16_nul(part)) }
     let holder: Vec<u64> = []
@@ -470,7 +458,7 @@ fn download_once(session: u64, board: std.sync.Mutex<Board>, req: Request, fresh
     }
     // The first reply is already the start of the file, so a link that works once is enough.
     let use_first = count > 0 && saved.done[0] == 0
-    if use_first { holder[0] = 1 } else { first.close() }
+    if use_first { holder[0] = 1 } else if open { first.close() }
     let crew = std.num.clamp(std.num.min(req.connections, left), 1, MOST_CONNECTIONS)
     let live = std.sync.Mutex.new(Live { saved: move saved, holder: move holder, sure: Vec.filled(count, false), active: crew, from: first.url.clone() })
     std.tasks.for_n_unordered(crew, crew, { n =>
@@ -486,12 +474,4 @@ fn download_once(session: u64, board: std.sync.Mutex<Board>, req: Request, fresh
     }
     for i in 0..count { if end.saved.done[i] != chunk_len(size, end.saved.chunk, i) { fail .Short } }
     finish(folder, name, part, state_path)?
-}
-
-fn finish(folder: str, name: str, part: str, state_path: str) -> str needs { Native, std.sys.Fs } fails { NetError } {
-    let path = free_path(folder, name)
-    std.sys.Fs.rename(part, path) catch { _ => fail .Disk { step: "name the finished file" } }
-    remove_quiet(state_path)
-    let _ = Native.mark_downloaded(std.sys.utf8_to_utf16_nul("$path:Zone.Identifier"))
-    path
 }

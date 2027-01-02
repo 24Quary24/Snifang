@@ -6,7 +6,10 @@ namespace dm
 pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
     needs { WinHttp, Native, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.tasks.Tasks, ui.WindowHost, ui.desktop.Host } {
     let file = std.path.join(app_dir(), "downloads.json")
-    let board = std.sync.Mutex.new(load_board(file))
+    let first = load_board(file)
+    // It usually takes a moment only. After that the window opens, and waits.
+    for _ in 0..25u64 { if first.held { std.tasks.sleep(std.time.millis(200)) ?? (); first = load_board(file) } }
+    let board = std.sync.Mutex.new(move first)
     let news = std.sync.Mutex.new(News {})
     let tools = tools_dir()
     let tar = find_tar(tools)
@@ -100,7 +103,19 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
             { mut s, move msg, mut cmds =>
                 match move msg {
                     .Tick => {
-                        let n = take_inbox(board)
+                        if ticks % 4 == 0 && board.with({ b => b.held }) {
+                            s.note = HELD
+                            let again = load_board(file)
+                            if !again.held {
+                                let now = again.settings.clone()
+                                board.with { mut b => b.take_over(again) }
+                                sweep_torrents(board, torrents)
+                                s.use_settings(now)
+                                s.note = ""
+                                if !now.welcomed { s.welcome = 1; s.form = Form.of(now) }
+                            }
+                        }
+                        let n = if board.with({ b => b.held }) { 0 } else { take_inbox(board) }
                         if n > 0 { s.note = "Added from the browser" }
                         if ticks % 4 == 0 { s.browser = browser_state(); tell_about_addon(started, hidden) }
                         ticks += 1
@@ -120,11 +135,11 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
                             s.after = .Nothing
                             choose_after(board, .Nothing)
                             board.with { mut b => b.dirty = true }
-                            save_if_changed(board, file)
+                            let _ = save_if_changed(board, file)
                             if hidden { std.sys.Fs.write_atomic(std.path.join(app_dir(), "ended.txt"), std.bytes.of_str(after_text(what))) ?? () }
                             else if Native.power(if what == .Sleep { 1 } else { 2 }) != 1 { s.note = "$SYSTEM did not allow that" }
                         }
-                        save_if_changed(board, file)
+                        if !save_if_changed(board, file) { s.note = "The list could not be saved. Is the disk full?" }
                         empty_trash(board)
                         if recycle_torrents(board) is .Some(why) { s.note = why }
                         let ready = news.with { n =>
@@ -149,6 +164,7 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
                     .InstallUpdate => news.with { mut n => n.go = true }
                     .Link(c) => { let _ = s.link.apply_change(c) }
                     .Add(media) => {
+                        if board.with({ b => b.held }) { s.note = HELD; return }
                         let many = links_in(s.link.value)
                         if many.len() > 0 {
                             for l in many { if is_magnet(l) { let _ = paste_torrent(board, l, torrents) } else { board.with { mut b => let _ = b.add(l, b.settings.folder.clone(), [], media, "") } } }
@@ -255,7 +271,7 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
                     .SaveAs(id, kind) => board.with { mut b => if b.find(id) is .Some(i) { b.jobs[i].save_as = .Some(kind); b.dirty = true } }
                     .OwnLimit(id, kb) => board.with { mut b => if b.find(id) is .Some(i) { b.jobs[i].limit_kb = kb; b.dirty = true } }
                     .StartFirst(id) => board.with { mut b => b.start_first(id) }
-                    .Notes => s.news = notes()
+                    .History(version) => s.form.history = version
                     .NotesSeen => {
                         s.news = []
                         s.form.s.seen_notes = VERSION
@@ -415,7 +431,7 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
         let _ = std.tasks.Task.join(move sharer)
     }
     board.with { mut b => b.dirty = true }
-    save_if_changed(board, file)
+    let _ = save_if_changed(board, file)
     empty_trash(board)
     let _ = std.sync.Mutex.into_inner(move board)
     let _ = std.sync.Mutex.into_inner(move speed)

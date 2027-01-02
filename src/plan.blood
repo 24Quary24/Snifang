@@ -29,7 +29,12 @@ pub fn chunk_len(total: u64, chunk: u64, i: u64) -> u64 { std.num.min(chunk, tot
 
 /// Whether saved progress belongs to this exact remote file.
 pub fn can_resume(s: Saved, url: str, validator: str, total: u64) -> bool {
-    if s.url != url || s.total != total || s.validator != validator || validator.is_empty() { return false }
+    s.validator == validator && !validator.is_empty() && s.fits(url, total)
+}
+
+/// Whether the notes make sense for a file of this size at this address.
+pub fn Saved.fits(s: Saved, url: str, total: u64) -> bool {
+    if s.url != url || s.total != total { return false }
     if s.chunk == 0 || s.done.len() != chunk_count(total, s.chunk) { return false }
     for i in 0..s.done.len() {
         if s.done[i] > chunk_len(total, s.chunk, i) { return false }

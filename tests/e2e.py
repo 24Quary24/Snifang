@@ -66,6 +66,27 @@ def end(pid):
         linux_desktop.kill(pid)
 
 
+@contextlib.contextmanager
+def in_use(path):
+    """Another program holds the file, so nobody else can read it."""
+    if WIN:
+        k = ctypes.windll.kernel32
+        k.CreateFileW.restype = ctypes.c_void_p
+        h = ctypes.c_void_p(k.CreateFileW(str(path), 0x80000000, 0, None, 3, 0, None))
+        assert h.value != ctypes.c_void_p(-1).value, "could not hold the file"
+        try:
+            yield
+        finally:
+            k.CloseHandle(h)
+    else:
+        mode = path.stat().st_mode
+        path.chmod(0)
+        try:
+            yield
+        finally:
+            path.chmod(mode)
+
+
 def hit(path):
     with LOCK:
         HITS[path] = HITS.get(path, 0) + 1
@@ -189,16 +210,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply(200, {}, self.server.fresh)
         if path.endswith("/snifang.xpi"):
             return self.reply(200, {}, b"new extension")
+        if path.startswith("/huge"):
+            return self.reply(206, {"Content-Range": f"bytes 0-{10**14 - 1}/{10**14}"}, b"x")
         if path.startswith("/gauge/"):
             # 2 MB/s per connection, so 8 connections make 16 MB/s, which is 128 Mbps.
             size = int(path.split("=")[1])
             self.send_response(200)
             self.send_header("Content-Length", str(size))
             self.end_headers()
-            start = time.time()
+            start = time.monotonic()  # the other clock jumps by seconds in WSL
             for i in range(0, size, 50_000):
                 self.wfile.write(DATA[:50_000])
-                time.sleep(max(0, start + (i + 50_000) / 2_000_000 - time.time()))
+                time.sleep(max(0, start + (i + 50_000) / 2_000_000 - time.monotonic()))
             return
         if path.startswith("/refused"):
             # The address is looked up first and then refused once, as YouTube sometimes does.
@@ -249,12 +272,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         etag = '"v1"'
         if path.startswith("/changes") and self.server.changed:
             etag = '"v2"'
-        body = DATA if etag == '"v1"' else DATA[::-1]
+        body = DATA if etag == '"v1"' and self.server.moods.get(path) != "other" else DATA[::-1]
         if path.startswith("/mirror"):
             etag = f'"{path[:11]}"'
         if path.startswith("/many"):
             body = memoryview(MANY)  # without a copy for each of the 192 connections
-        headers = {"ETag": etag}
+        headers = {} if "-plain" in path else {"ETag": etag}
         if path.startswith("/long-name"):
             headers["Content-Disposition"] = f'attachment; filename="{"a" * 236}.bin"'
         if path.startswith("/named"):
@@ -427,6 +450,103 @@ def main():
         # Connections closed early leave a little unread data on the wire.
         extra = SENT["/slow.bin"] - before - (len(DATA) - saved)
         assert extra < 6 * 1024 * 1024 and extra < saved, f"downloaded {extra} bytes again, saved {saved}"
+
+    def no_version():
+        """The server never says which version of the file it has."""
+        folder = root / "no version"
+        kill_midway("/slow-plain.bin", folder)
+        saved = sum(json.loads(next(folder.glob("*.json")).read_text("utf-8"))["done"])
+        time.sleep(0.3)
+        before = SENT["/slow-plain.bin"]
+        p, _ = run("/slow-plain.bin", folder=folder)
+        assert p.returncode == 0 and digest(only(folder)) == good, p.stderr or "a broken file"
+        extra = SENT["/slow-plain.bin"] - before - (len(DATA) - saved)
+        assert extra < saved, f"downloaded {extra} bytes again, saved {saved}"
+
+    def other_file():
+        """The same, but the file is another one by now. Only its content tells."""
+        folder = root / "other file"
+        kill_midway("/slow-plain-other.bin", folder)
+        server.moods["/slow-plain-other.bin"] = "other"
+        p, _ = run("/slow-plain-other.bin", folder=folder)
+        assert p.returncode == 0 and digest(only(folder)) == hashlib.sha256(DATA[::-1]).hexdigest(), p.stderr or "mixed two files"
+
+    def notes_in_use():
+        folder = root / "notes in use"
+        kill_midway("/slow-notes.bin", folder)
+        notes = next(folder.glob("*.json"))
+        kept = notes.read_bytes()
+        with in_use(notes):
+            p, _ = run("/slow-notes.bin", folder=folder)
+        assert p.returncode == 1 and "already there" in p.stderr, p.stderr
+        assert notes.read_bytes() == kept, "lost the progress"
+        p, _ = run("/slow-notes.bin", folder=folder)
+        assert p.returncode == 0 and digest(only(folder)) == good, p.stderr
+
+    def too_big():
+        p, folder = run("/huge.bin")
+        assert p.returncode == 1 and "not enough room" in p.stderr and "TB more" in p.stderr, p.stderr
+        assert not list(folder.iterdir()), list(folder.iterdir())
+
+    def held(which):
+        """The list or the settings cannot be read when the window starts, and for a while after."""
+        home = root / ("held " + which)
+        own = home / OWN
+        (own / "torrents").mkdir(parents=True)
+        env = {**home_env(home), "SNIFANG_TEST": "1"}
+        job = lambda i: {"id": i, "url": f"{base}/old{i}.bin", "folder": str(home), "headers": [], "media": False, "name": f"old{i}.bin", "path": "", "state": "Paused", "received": 0, "total": 0, "error": ""}
+        (own / "downloads.json").write_text(json.dumps([job(i) for i in range(1, 6)]))
+        (own / "settings.json").write_text(json.dumps({"welcomed": True, "accent": 0x0F766E}))
+        (own / "torrents" / "old.json").write_text("{}")
+        raw = json.dumps({"url": base + "/held.bin", "headers": [], "media": False, "name": ""}).encode()
+        send = lambda: json.loads(subprocess.run([exe, "host.json", "snifang@snifang.app"], input=struct.pack("<I", len(raw)) + raw, capture_output=True, env=env, timeout=30).stdout[4:])
+        kept = {f: (own / f).read_bytes() for f in ("downloads.json", "settings.json")}
+        with in_use(own / which):
+            window = reopen(env)
+            time.sleep(8)
+            said = send()
+            time.sleep(2)
+        try:
+            assert window.poll() is None, "the window closed"
+            assert {f: (own / f).read_bytes() for f in kept} == kept, "wrote over it"
+            assert (own / "torrents" / "old.json").exists(), "deleted the progress of torrents"
+            if which == "settings.json":
+                # Without the settings nobody knows the proxy, so the browser has to do it.
+                assert said["ok"] is False and "settings" in said["error"], said
+                time.sleep(2)
+                said = send()
+            assert said["ok"], said
+            wait_for(lambda: saved_list(env).get("held.bin", {}).get("state") == "Done", "the new download")
+            assert saved_list(env).keys() == {"held.bin", *(f"old{i}.bin" for i in range(1, 6))}, saved_list(env).keys()
+            assert json.loads((own / "settings.json").read_text())["accent"] == 0x0F766E
+        finally:
+            window.kill()
+            window.wait()
+
+    def second_copy():
+        """A list and settings that are damaged as a whole come back from their copies."""
+        with app("copies", welcomed=True, accent=0x0F766E) as (send, folder, env):
+            own = pathlib.Path(env["LOCALAPPDATA"]) / OWN
+            assert send("/copies.bin", headers=["Cookie: hush=1"])["ok"]
+            wait_for(lambda: saved_list(env).get("copies.bin", {}).get("state") == "Done", "the download")
+        # The first copy is made at the start, and the next one comes with the next start.
+        window = reopen(env)
+        wait_for(lambda: (own / "downloads.json.bak").exists() and "copies.bin" in (own / "downloads.json.bak").read_text("utf-8"), "a copy")
+        window.kill()
+        window.wait()
+        assert "Cookie" not in (own / "downloads.json.bak").read_text("utf-8")
+        (own / "settings.json.bak").write_text(json.dumps({"welcomed": True, "accent": 0x0F766E}))
+        for f in ("downloads.json", "settings.json"):
+            (own / f).write_bytes(bytes(300))
+        window = reopen(env)
+        try:
+            wait_for(lambda: "copies.bin" in saved_list(env), "the list from its copy")
+            raw = b'{"hello":true,"version":"0.5.9"}'
+            p = subprocess.run([exe, "host.json", "snifang@snifang.app"], input=struct.pack("<I", len(raw)) + raw, capture_output=True, env=env, timeout=10)
+            assert json.loads(p.stdout[4:])["accent"] == "#0f766e", p.stdout
+        finally:
+            window.kill()
+            window.wait()
 
     def marked():
         if not WIN:
@@ -1034,6 +1154,7 @@ def main():
         """The report names the site of a failed download, but not its link."""
         with app("report", welcomed=True) as (send, folder, env):
             here = pathlib.Path(env["LOCALAPPDATA"]) / OWN
+            (here / "crashes.txt").write_text(f"{int(time.time()) - 7300} version 0.10.0 code 101\n")
             assert send("/expired-report.bin?key=hush")["ok"]
             server.moods["/expired-report.bin?key=hush"] = "gone"
             wait_for(lambda: [j for j in saved_list(env).values() if j["state"] in ("Done", "Failed")], "an end")
@@ -1044,6 +1165,7 @@ def main():
             text = wait_for(lambda: (here / "report.txt").exists() and (here / "report.txt").read_text("utf-8"), "the report", 5)
             assert text.startswith("Snifang ") and ("Windows 1" in text or not WIN), text
             assert "hush" not in text and "report.bin" not in text, text
+            assert "Crashes: version 0.10.0 code 101 2 h ago" in text, text
 
     def show_closes():
         """Showing a finished file in its folder closes the small window, as opening it does."""
@@ -1250,6 +1372,13 @@ def main():
         "existing file kept": no_overwrite,
         "resume after a crash": resume,
         "file changed before resume": changed,
+        "resume without a version": no_version,
+        "another file without a version": other_file,
+        "notes in use before resume": notes_in_use,
+        "no room for the file": too_big,
+        "list in use at the start": lambda: held("downloads.json"),
+        "settings in use at the start": lambda: held("settings.json"),
+        "damaged files come back from their copies": second_copy,
         "mirrors that differ": lambda: downloads("/mirror.bin"),
         "address that expires midway": lambda: downloads("/expires.bin"),
         "server that sometimes sends everything": lambda: downloads("/sloppy.bin"),

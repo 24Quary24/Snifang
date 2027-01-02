@@ -43,6 +43,8 @@ pub struct Form {
     pub links: i32 = 0
     pub page: Page = .General
     pub note: str = ""
+    /// The version whose notes are open.
+    pub history: str = VERSION
     /// The first setup adds the app to the Start menu.
     pub menu: bool = true
 }

@@ -1,0 +1,75 @@
+/// Writing downloads to the disk, and giving the finished files their names.
+namespace dm
+
+/// How often naming a finished file is tried.
+const MOVES: u64 = 25
+
+/// Less than this counts as a full disk once writing has failed.
+const SPARE: u64 = 16 * MIB
+
+fn disk_full(folder: str) -> bool needs { Native } {
+    let room = Native.room(std.sys.utf8_to_utf16_nul(os_path(folder)), std.sys.utf8_to_utf16_nul(""))
+    room != NO_ROOM_KNOWN && room < SPARE
+}
+
+/// What `Native.room` says when the system does not tell.
+const NO_ROOM_KNOWN: u64 = 0xFFFF_FFFF_FFFF_FFFF
+
+/// Fails when the disk has no room for a file of `bytes`. What its unfinished part takes up counts
+/// as room, as the file is built in there.
+fn need_room(folder: str, part: str, bytes: u64) needs { Native } fails { NetError } {
+    let room = Native.room(std.sys.utf8_to_utf16_nul(os_path(folder)), std.sys.utf8_to_utf16_nul(os_path(part)))
+    if room != NO_ROOM_KNOWN && bytes > room { fail .Full { missing: bytes - room } }
+}
+
+fn write_all(fd: std.os.Fd, at: u64, bytes: [u8]) needs { std.sys.Fs } fails { NetError } {
+    let sent: u64 = 0
+    while sent < bytes.len() {
+        let n = std.sys.Fs.write_at(fd, at + sent, bytes[sent..bytes.len()]) catch { _ => fail .Disk { step: "write the file" } }
+        if n == 0 { fail .Disk { step: "write the file" } }
+        sent += n
+    }
+}
+
+fn open_part(path: str, fresh: bool) -> std.os.Fd needs { std.sys.Fs } fails { NetError } {
+    let how: std.sys.OpenHow = if fresh { .ReadWriteCreateTrunc } else { .ReadWrite }
+    std.sys.Fs.open(path, how) catch { _ => fail .Disk { step: "create the file" } }
+}
+
+fn exists(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? true }
+
+/// `name.ext`, or `name (1).ext` and so on when that is taken.
+fn free_path(folder: str, name: str) -> str needs { std.sys.Fs } {
+    let first = std.path.join(folder, name)
+    // Where the disk does not answer, saving the file will fail anyway. Searching on would never end.
+    let taken = std.sys.Fs.exists(first) ?? false
+    if !taken { return first }
+    let dot = name.len()
+    for i in 1..name.len() { if name.byte(i) == '.' { dot = i } }
+    let stem = name[0..dot].clone()
+    let ext = name[dot..name.len()].clone()
+    let n: u64 = 1
+    while true {
+        let p = std.path.join(folder, "$stem ($n)$ext")
+        let taken = std.sys.Fs.exists(p) ?? false
+        if !taken { return p }
+        n += 1
+    }
+    first
+}
+
+/// Gives the finished file its name.
+fn finish(folder: str, name: str, part: str, state_path: str) -> str needs { Native, std.sys.Fs, std.tasks.Tasks } fails { NetError } {
+    let path = ""
+    for n in 0..MOVES {
+        // Another download may take the name in the same moment, and a virus scanner may hold the file.
+        path = free_path(folder, name)
+        let how = Native.move_new(std.sys.utf8_to_utf16_nul(os_path(part)), std.sys.utf8_to_utf16_nul(os_path(path)))
+        if how == 1 { break }
+        if how != 2 { std.tasks.sleep(std.time.millis(200)) ?? () }
+        if n + 1 == MOVES { fail .Disk { step: "name the finished file" } }
+    }
+    remove_quiet(state_path)
+    let _ = Native.mark_downloaded(std.sys.utf8_to_utf16_nul("$path:Zone.Identifier"))
+    path
+}

@@ -5,6 +5,8 @@
 #include <sys/random.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -274,4 +276,28 @@ int snifang_recycle(const uint16_t *name) {
     unlink(info);
     /* Another disk has a trash of its own, which the desktop's tool knows how to find. */
     return snifang_run((char *[]){ "gio", "trash", "--", path, NULL }) == 0;
+}
+
+/* How much the user may still write to the disk of a folder, and what a file there takes up already.
+   All ones when Linux does not say. */
+uint64_t snifang_room(const uint16_t *folder, const uint16_t *part) {
+    char path[PATHS];
+    struct statvfs s;
+    struct stat has;
+    if (!narrow(folder, path, sizeof path) || statvfs(path, &s)) return ~0ull;
+    uint64_t left = (uint64_t)s.f_bavail * s.f_frsize;
+    return *part && narrow(part, path, sizeof path) && !stat(path, &has) ? left + (uint64_t)has.st_blocks * 512 : left;
+}
+
+/* Gives a file another name, but never takes the place of one that is there: 1 done, 2 taken, 0 failed. */
+int snifang_move_new(const uint16_t *from, const uint16_t *to) {
+    char a[PATHS], b[PATHS];
+    struct stat s;
+    if (!narrow(from, a, sizeof a) || !narrow(to, b, sizeof b)) return 0;
+    if (!syscall(SYS_renameat2, AT_FDCWD, a, AT_FDCWD, b, 1u /* RENAME_NOREPLACE */)) return 1;
+    if (errno == EEXIST) return 2;
+    /* Some kinds of disks do not know that. */
+    if (errno != EINVAL && errno != ENOSYS) return 0;
+    if (!lstat(b, &s)) return 2;
+    return errno == ENOENT && !rename(a, b);
 }

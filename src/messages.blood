@@ -52,7 +52,8 @@ pub enum Msg {
     OwnLimit(u64, u64)
     StartFirst(u64)
     /// What is new: all of it, or done reading.
-    Notes
+    /// Opens the notes of one version in the settings.
+    History(str)
     NotesSeen
     Info(u64)
     CopyLink(u64)

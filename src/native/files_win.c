@@ -116,3 +116,21 @@ int snifang_recycle(const wchar_t *path) {
     if (GetEnvironmentVariableW(L"SNIFANG_TEST", NULL, 0)) op.fFlags = FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;
     return SHFileOperationW(&op) == 0 && !op.fAnyOperationsAborted;
 }
+
+/* How much the user may still write to the disk of a folder, and what a file there takes up already.
+   All ones when Windows does not say. */
+unsigned long long snifang_room(const wchar_t *folder, const wchar_t *part) {
+    ULARGE_INTEGER left, has;
+    if (!GetDiskFreeSpaceExW(folder, &left, NULL, NULL)) return ~0ull;
+    if (!*part) return left.QuadPart;
+    SetLastError(0);
+    has.LowPart = GetCompressedFileSizeW(part, &has.HighPart);
+    return has.LowPart == INVALID_FILE_SIZE && GetLastError() ? left.QuadPart : left.QuadPart + has.QuadPart;
+}
+
+/* Gives a file another name, but never takes the place of one that is there: 1 done, 2 taken, 0 failed. */
+int snifang_move_new(const wchar_t *from, const wchar_t *to) {
+    if (MoveFileExW(from, to, 0)) return 1;
+    DWORD e = GetLastError();
+    return e == ERROR_ALREADY_EXISTS || e == ERROR_FILE_EXISTS ? 2 : 0;
+}

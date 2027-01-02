@@ -1,0 +1,110 @@
+/// Reading what Snifang saved about itself. Another program, such as a virus scanner or a backup, may
+/// hold a file for a while. That must never look like an empty list, or the real one would be lost.
+namespace dm
+
+pub enum Kept { Missing, Locked, Text(str) }
+
+/// How often the list gets a second copy, in seconds.
+const BACKUP_S: u64 = 600
+pub const HELD: str = "Waiting: another program is using Snifang's saved data"
+
+fn read_kept(path: str) -> Kept needs { std.sys.Fs } {
+    let got = try std.sys.Fs.read(path)
+    match move got {
+        .Ok(bytes) => {
+            let text: Option<str> = try std.text.from_utf8(bytes.clone())
+            // What is no text at all counts as damaged, like any text that makes no sense.
+            .Text(text ?? "?")
+        }
+        .Err(_) => if exists(path) { .Locked } else { .Missing }
+    }
+}
+
+/// The saved settings, or nothing while they cannot be read. Damaged ones give way to their copy.
+pub fn settings_text() -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    match read_kept(settings_file()) {
+        .Missing => .Some("{}")
+        .Locked => .None
+        .Text(t) => {
+            if good_settings(t) { return .Some(t.clone()) }
+            if read_kept("${settings_file()}.bak") is .Text(old) { if good_settings(old) { return .Some(old.clone()) } }
+            .Some(t.clone())
+        }
+    }
+}
+
+/// Settings that connect to nothing, because nobody knows yet which proxy the user wants.
+fn closed_settings() -> Settings needs { std.sys.Env } { Settings { proxy: .Http, proxy_host: "", welcomed: true, folder: download_dir() } }
+
+/// The list and the settings. While one of them cannot be read the board is held: it starts, saves and
+/// deletes nothing.
+pub fn load_board(file: str) -> Board needs { Native, std.sys.Fs, std.sys.Env } {
+    let list = read_kept(file)
+    let set = read_kept(settings_file())
+    let now = try_settings()
+    if list is .Locked || set is .Locked || now.is_none() { return Board { held: true, settings: closed_settings() } }
+    let b = Board.load(if list is .Text(t) { t.clone() } else { "[]" })
+    if b.damaged {
+        // The list is saved again soon, so what could not be read is kept beside it.
+        let _ = try std.sys.Fs.copy_file(file, "$file.damaged")
+        if b.jobs.is_empty() {
+            if read_kept("$file.bak") is .Text(old) {
+                let copy = Board.load(old)
+                if !copy.damaged { b.jobs = copy.jobs.clone(); b.next_id = copy.next_id }
+            }
+        }
+    }
+    if set is .Text(t) { if !good_settings(t) { b.damaged = true; let _ = try std.sys.Fs.copy_file(settings_file(), "${settings_file()}.damaged") } }
+    for i in 0..b.jobs.len() {
+        let all: Vec<str> = []
+        for h in b.jobs[i].headers { for l in unseal(h).split("\n") { if !l.is_empty() { all.push(l.clone()) } } }
+        b.jobs[i].headers = move all
+    }
+    b.settings = now ?? Settings {}
+    b.backup_due = true
+    b
+}
+
+/// Takes over what could be read at last.
+pub fn Board.take_over(mut b: Board, from: Board) {
+    b.jobs = from.jobs.clone()
+    b.next_id = from.next_id
+    b.settings = from.settings.clone()
+    b.damaged = from.damaged
+    b.backup_due = true
+    b.held = false
+}
+
+/// Saves the list. False if that was not possible, and then it is tried again.
+pub fn save_if_changed(board: std.sync.Mutex<Board>, file: str) -> bool needs { Native, std.sys.Fs, std.sys.Clock } {
+    let now = now_s()
+    let (changed, copy): (Option<Vec<Job>>, Option<Vec<Job>>) = board.with { mut b =>
+        if b.held { return (.None, .None) }
+        let out: Option<Vec<Job>> = if b.dirty { .Some(b.jobs.clone()) } else { .None }
+        if b.dirty { b.backup_due = true }
+        b.dirty = false
+        let copy: Option<Vec<Job>> = if b.backup_due && (now >= b.backup_at || b.quit) { .Some(b.jobs.clone()) } else { .None }
+        if copy.is_some() { b.backup_due = false; b.backup_at = now + BACKUP_S }
+        (out, copy)
+    }
+    if copy is .Some(jobs) {
+        // The copy lives longer than a download needs its cookies, so it has none.
+        let plain = jobs.clone()
+        for i in 0..plain.len() { plain[i].headers = [] }
+        std.sys.Fs.write_durable("$file.bak", std.bytes.of_str(std.json.encode(plain)), .Stable) catch { _ => board.with { mut b => b.backup_due = true } }
+    }
+    let .Some(found) = changed else { return true }
+    let jobs = found.clone()
+    // Cookies are only written to disk encrypted.
+    for i in 0..jobs.len() {
+        if jobs[i].headers.len() > 0 { jobs[i].headers = [seal(lines(jobs[i].headers))] }
+    }
+    std.sys.Fs.write_atomic(file, std.bytes.of_str(std.json.encode(jobs))) catch { _ => { board.with { mut b => b.dirty = true }; return false } }
+    true
+}
+
+fn lines(list: [str]) -> str {
+    let out = ""
+    for l in list { out.push(l); out.push("\n") }
+    out
+}

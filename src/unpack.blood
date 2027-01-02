@@ -25,7 +25,8 @@ pub fn unpack(board: std.sync.Mutex<Board>, id: u64, archive: str, tar: str) -> 
     let stem = stem_of(std.path.file_name(archive) ?? "archive")
     let folder = std.path.join(parent, stem)
     let n: u64 = 1
-    while exists(folder) { folder = std.path.join(parent, "$stem ($n)"); n += 1 }
+    // Only a folder that is surely new may be used, as it is deleted again if unpacking fails.
+    while std.sys.Fs.exists(folder) catch { _ => return .Err("could not create the folder") } { folder = std.path.join(parent, "$stem ($n)"); n += 1 }
     std.sys.Fs.make_dir_all(folder) catch { _ => return .Err("could not create the folder") }
     let cmd = std.sys.command(tar)
     // Without -P, tar refuses names that would land outside the folder.

@@ -317,7 +317,6 @@ fn updates_page(f: Form, n: Fresh, mut v: ui.View<Msg>) {
         v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
             v.text("said", update_text(n), words(mut v, .Body, TEXT))
             v.space()
-            press(mut v, "notes", "What is new", .Bare, .Notes)
             if !n.busy {
                 press(mut v, "check", "Check now", .Plain, .CheckUpdates)
                 if !n.version.is_empty() { press(mut v, "go", if n.problem.is_empty() { "Update now" } else { "Try again" }, .Main(a), .InstallUpdate) }
@@ -327,6 +326,7 @@ fn updates_page(f: Form, n: Fresh, mut v: ui.View<Msg>) {
         flip(mut v, a, "look", "Look for new versions every hour", s.updates, .Updates)
         flip(mut v, a, "auto", "Install them automatically when nothing is downloading", s.auto_update, .AutoUpdate)
     }
+    group(mut v, "history", "What is new in each version") { mut v => draw_history(mut v, f.history) }
 }
 
 pub fn draw_settings(f: Form, n: Fresh, tools: [Tool], in_menu: bool, on_desktop: bool, mut v: ui.View<Msg>) {
