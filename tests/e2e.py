@@ -371,7 +371,7 @@ def main():
     threading.Thread(target=proxy.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_port}"
     good = hashlib.sha256(DATA).hexdigest()
-    root = pathlib.Path(tempfile.mkdtemp(prefix="dm-e2e-"))
+    root = pathlib.Path(tempfile.mkdtemp(prefix="dm-e2e-")).resolve()  # without short names like RUNNER~1
 
     def command(path, folder, *extra):
         return [exe, "get", base + path, str(folder), *extra]
@@ -838,6 +838,9 @@ def main():
             small = (pathlib.Path(windows) / "where.exe").read_bytes()
         else:
             windows = str(root / "nothing")
+            if os.environ.get("SNIFANG_NO_HELPER"):  # built without our own unpacker, so the app takes this one
+                os.makedirs(windows)
+                os.symlink(shutil.which("bsdtar"), windows + "/bsdtar")
             small = pathlib.Path("/bin/true").read_bytes()
 
         def packed(*names):
@@ -923,7 +926,10 @@ def main():
         try:
             with app("tray", closing="Tray", autostart=True) as (send, folder, _):
                 pid = send.window.pid
-                start = winreg.QueryValueEx(run_key, "Snifang test")[0]
+                def entry():
+                    with contextlib.suppress(OSError):
+                        return winreg.QueryValueEx(run_key, "Snifang test")[0]
+                start = wait_for(entry, "the entry in the registry")
                 assert start == f'"{exe}" --tray', start
                 user.PostMessageW(wait_for(lambda: window_of(pid, None, "Snifang"), "main window"), 0x10, 0, 0)  # WM_CLOSE
                 time.sleep(1)
@@ -1455,7 +1461,7 @@ def main():
     }
     tests = {k: v for k, v in tests.items() if all(word in k for word in sys.argv[2:])}
     bad, failed = 0, []
-    with concurrent.futures.ThreadPoolExecutor(9) as pool:
+    with concurrent.futures.ThreadPoolExecutor(int(os.environ.get("SNIFANG_AT_ONCE", 9))) as pool:
         # These measure how much was saved by a certain moment, which a busy disk delays. The one with
         # 192 connections would starve the others of the server. So they go last, one at a time.
         alone = [name for name, fn in tests.items() if fn is many_connections or "after closing the app" in name]
@@ -1471,7 +1477,7 @@ def main():
             except Exception as e:  # report every failing test, not just the first
                 bad += 1
                 print(f"FAIL {name}: {type(e).__name__}: {e}")
-                failed.append(f"{name}: {type(e).__name__}: {e}"[:400])
+                failed.append(f"{name}: {type(e).__name__}: {e}"[:170])
     if failed and os.environ.get("GITHUB_ACTIONS"):  # shown on the page of the run, also to those without an account
         print("::error title=Failed tests::" + "\n".join(failed).replace("%", "%25").replace("\r", "").replace("\n", "%0A"))
     if not WIN:

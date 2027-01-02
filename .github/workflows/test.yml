@@ -9,6 +9,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 env:
+  # These computers are small and have no graphics card.
+  SNIFANG_AT_ONCE: 2
+  YTDLP: yt-dlp==2026.12.12 --hash=sha256:76b13e5485f34841bf10807be1103bb9d8e0551c0aef9aedbfd0e8eb69d9d974
   BLOOD_CPU: x86-64
   BLOOD: https://github.com/anomalyco/blood/releases/download/v0.0.29
 jobs:
@@ -39,6 +42,7 @@ jobs:
       - run: blood check --all-errors
       - run: blood test
       - run: mkdir -p build && blood build dm.main -o build/snifang.exe
+      - run: echo "$YTDLP" > "$RUNNER_TEMP/need.txt" && python -m pip install -q --no-deps -r "$RUNNER_TEMP/need.txt" && yt-dlp --version
       - run: python -I tests/e2e.py build/snifang.exe
 
   linux:
@@ -71,4 +75,5 @@ jobs:
       - run: blood --version && clang --version && python3 --version
       - run: blood test
       - run: mkdir -p build && blood build dm.main -o build/snifang
-      - run: ulimit -n 8192; python3 tests/e2e.py build/snifang
+      - run: echo "$YTDLP" > "$RUNNER_TEMP/need.txt" && sudo python3 -m pip install -q --no-deps -r "$RUNNER_TEMP/need.txt" && yt-dlp --version
+      - run: ulimit -n 8192; SNIFANG_NO_HELPER=1 python3 tests/e2e.py build/snifang
