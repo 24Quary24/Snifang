@@ -14,3 +14,12 @@ test "only what the maker signed for this version is accepted" {
     assert signed_files(PAPER[0..90], "99.0.0", TESTER[0..1]).is_none()
     for bad in ["", "\nsignature ", "snifang 99.0.0\nsignature zz"] { assert signed_files(bad, "99.0.0", TESTER[0..1]).is_none() }
 }
+
+// Made with the real keys. If the app did not know them, no update could ever reach it again.
+test "both keys of the maker are known" {
+    let text = "snifang 0.0.1\n${"a".repeat(64)}  only-a-test\nsignature "
+    for signature in ["92087bc7eb096d212a1d45df6c53d2eab0050a46b89621b2ea9133cdf0d446b343a1791daed3407130295f5c797063cdb16f542704fca68aeef85faa64fb5208", "ae7ad60aa4d3d60068bbafe01ebe1dfba47c9a1de3212c2538ef1c6a605aac1e01adfe234ada2ed50a3c43bd280e88fb6eac3b624b766ccc61e0560102b5030f"] {
+        assert signed_files("$text$signature\n", "0.0.1", MAKER[0..2]).is_some()
+        assert signed_files("$text$signature\n", "0.0.1", TESTER[0..1]).is_none()
+    }
+}
