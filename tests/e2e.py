@@ -336,7 +336,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 # Updates that do not work: no program at all, one that ends at once, and one that crashes.
-BAD = ("broken", "silent", "crashing")
+BAD = ("broken", "silent", "locked", "crashing")
 
 
 class Server(http.server.ThreadingHTTPServer):
@@ -344,7 +344,7 @@ class Server(http.server.ThreadingHTTPServer):
         """What the newest version is made of."""
         if kind == "broken":
             return b"this is no program"
-        if kind == "silent":
+        if kind in ("silent", "locked"):
             return pathlib.Path(r"C:\Windows\System32\whoami.exe" if WIN else "/bin/true").read_bytes()
         return self.fresh
 
@@ -652,7 +652,7 @@ def main():
     def videos_share():
         with app("share", limit_kb=1500) as (send, folder, env):
             paths = ["/shared-1.mp4", "/shared-2.mp4"]
-            start = time.monotonic()
+            start, clock, took = time.monotonic(), time.time(), []
             assert send(paths[0], media=True)["ok"]
             wait_for(lambda: SENT.get(paths[0], 0) > 1 << 20, "the first video", 40)
             assert send(paths[1], media=True)["ok"]
@@ -660,9 +660,11 @@ def main():
                 name = pathlib.Path(x).stem
                 f = wait_for(lambda: list(folder.glob(f"*{name}*.mp4")), "a whole video", 90)[0]
                 assert digest(f) == good
+                took.append(round(time.monotonic() - start, 1))
             # Systems buffer ahead of the reader, so only the time for everything is exact.
             speed = len(DATA) * len(paths) / (time.monotonic() - start) / 1024
-            assert speed < 1750, f"limit 1500 KB/s, got {speed:.0f}"
+            jumped = time.time() - clock - (time.monotonic() - start)
+            assert speed < 1750, f"limit 1500 KB/s, got {speed:.0f}; ready after {took} s; the clock jumped {jumped:.1f} s; sent {[SENT[x] >> 20 for x in paths]} MB in {[HITS[x] for x in paths]} requests"
 
     def changed():
         folder = root / "changed"
@@ -774,6 +776,14 @@ def main():
                     return
                 if kind in BAD:
                     wait_for(lambda: now() == server.program(kind), "new program in place")
+                    if kind == "locked" and WIN:
+                        # A virus scanner looks at the lock while the old version's helper waits for it.
+                        k = ctypes.windll.kernel32
+                        k.CreateFileW.restype = ctypes.c_void_p
+                        lock, none = str(root / kind / OWN / ".window.lock.lock"), ctypes.c_void_p(-1).value
+                        h = wait_for(lambda: (x := k.CreateFileW(lock, 0xC0000000, 0, None, 3, 0, None)) != none and x, "the lock")
+                        time.sleep(2)
+                        k.CloseHandle(ctypes.c_void_p(h))
                     if kind == "crashing":
                         crash(wait_for(lambda: running(program), "start of the new version")[0])
                     wait_for(lambda: now() == before and running(program), "the old version", 40)
@@ -1393,6 +1403,7 @@ def main():
         "update signed by somebody else is refused": lambda: updated("forged"),
         "old version comes back if the update is no program": lambda: updated("broken"),
         "old version comes back if the update ends at once": lambda: updated("silent"),
+        "old version comes back although its lock is held": lambda: updated("locked"),
         "old version comes back if the update crashes": lambda: updated("crashing"),
         "closes to the tray, starts with Windows": in_tray,
         "starts again after a crash and goes on": crashed,

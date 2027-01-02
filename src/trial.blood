@@ -75,10 +75,11 @@ pub fn go_back(exe: str) -> bool needs { Native, std.sys.Fs, std.sys.Env, std.ta
     false
 }
 
-/// The lock that only one Snifang can have. Another one may look at it for a moment, so this tries twice.
+/// The lock that only one Snifang can have. Another one, or a virus scanner, may look at it for a
+/// moment, so this tries a few times.
 pub fn take_lock() -> Option<std.sys.Fs.Lock> needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } {
     for i in 0..4u64 {
-        let got = std.sys.Fs.try_lock_path(lock_file()) catch { _ => return .None }
+        let got = std.sys.Fs.try_lock_path(lock_file()) catch { _ => .None }
         if move got is .Some(l) { return .Some(move l) }
         std.tasks.sleep(std.time.millis(60)) ?? ()
     }
@@ -91,10 +92,12 @@ pub fn stand_by(exe: str, fake: str) needs { Native, std.sys.Fs, std.sys.Env, st
     let seen = false
     while on_trial(exe) && clock.elapsed_ms() < 600_000 {
         std.tasks.sleep(std.time.millis(300)) ?? ()
-        let got = std.sys.Fs.try_lock_path(lock_file()) catch { _ => return }
+        // That the lock cannot be looked at says nothing. Giving up here would leave a broken version.
+        let failed = false
+        let got = std.sys.Fs.try_lock_path(lock_file()) catch { _ => { failed = true; .None } }
         if move got is .Some(l) {
             std.sys.Fs.Lock.release(move l)
             if (seen || clock.elapsed_ms() > start_ms(fake)) && go_back(exe) { return }
-        } else { seen = true }
+        } else if !failed { seen = true }
     }
 }

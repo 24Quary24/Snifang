@@ -183,7 +183,7 @@ fn media_line(board: std.sync.Mutex<Board>, id: u64, line: str) -> Option<str> {
         let got = whole_number(parts[1])
         let all = whole_number(parts[2])
         board.with { mut b =>
-            if b.find(id) is .Some(i) { b.jobs[i].received = got; b.jobs[i].total = std.num.max(all, got) }
+            if b.find(id) is .Some(i) { b.jobs[i].received = got; b.jobs[i].total = if all == 0 { 0 } else { std.num.max(all, got) } }
         }
     }
     .None
@@ -216,6 +216,7 @@ pub fn run_media_patiently(board: std.sync.Mutex<Board>, job: Job, s: Settings, 
     let n: u64 = 1
     let ways = guises(job.url, job.headers)
     let way: u64 = 0
+    let empty: u64 = 0
     // The app closed while it was recording. Save that first, then go on if it is still live.
     if job.live { rescue(board, job, s, tools) }
     loop {
@@ -224,7 +225,9 @@ pub fn run_media_patiently(board: std.sync.Mutex<Board>, job: Job, s: Settings, 
         let r = run_media(board, now, s, tools)
         match r {
             .Err(why) if why == NEW_LIMIT || why == NOW_LIVE => continue
-            .Err(why) if why == BROKE_OFF => ()
+            .Err(why) if why == BROKE_OFF => empty = 0
+            // A broadcast that broke off may fail again before anything is saved, and still go on.
+            .Err(why) if !now.path.is_empty() && empty < 3 && worth_another_try(why) => { empty += 1; sweep_part(media_part(now)) }
             .Err(why) if !now.path.is_empty() && why != "stopped" => return .Ok(now.path.clone())
             .Err(why) if way + 1 < ways.len() && why != "stopped" => { way += 1; continue }
             .Err(why) if ways.len() > 1 && why.contains("HTTP Error 401") => return .Err("Instagram shows this post only to people who are signed in, and it refused Snifang")

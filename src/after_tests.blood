@@ -19,7 +19,7 @@ test "cancelling the end forgets the work before it" {
 }
 
 test "only real crashes count as crashes" {
-    for code in [0u64, 1, 2, 0x40010004, 0xC000013A, 0xCFFFFFFF] { assert !is_crash(code) }
+    for code in [0u64, 1, 2, 0x40010004, 0xC000013A, 0xCFFFFFFF, 0xFFFFFFFF] { assert !is_crash(code) }
     for code in [3u64, 101, 0xC0000005, 0xC0000409] { assert is_crash(code) }
 }
 

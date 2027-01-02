@@ -29,6 +29,8 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
     board.with { mut b => b.tools_coming = missing && b.settings.ytdlp_auto && may_fetch(fake) }
     let speed = std.sync.Mutex.new(Speed {})
     let data = app_dir()
+    // Before anything looks for updates: this must be the program that runs now, not the one that replaces it.
+    let _ = Native.run_self(std.sys.utf8_to_utf16_nul("--watch ${Native.own_id()} $again"))
     scope {
         let keeper = fork { watch_tools(board, tool, tools, tar, fake) }
         let gauge = fork { watch_speed(board, speed, fake) }
@@ -41,7 +43,6 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
         defer Native.tray_stop()
         if !hidden { connect_browsers(exe) }
         let _ = write_chromium()
-        let _ = Native.run_self(std.sys.utf8_to_utf16_nul("--watch ${Native.own_id()} $again"))
         if again == 0 && board.with({ b => b.settings.after }) != .Nothing { choose_after(board, .Nothing) }
         let start = board.with { b => b.settings.clone() }
         s.after = start.after

@@ -63,8 +63,8 @@ pub fn draw_end(s: Screen, mut v: ui.View<Msg>) {
 /// Task Manager gives 1.
 pub fn is_crash(code: u64) -> bool {
     // 101 is a failed check in Blood, 3 is abort() in C. Windows ends a program that hangs, or
-    // whose console closes, with the two exceptions.
-    code == 101 || code == 3 || (code >= 0xC0000000 && code != 0xC000013A && code != 0xCFFFFFFF)
+    // whose console closes, with the two exceptions, and PowerShell stops one with the last.
+    code == 101 || code == 3 || (code >= 0xC0000000 && code != 0xC000013A && code != 0xCFFFFFFF && code != 0xFFFFFFFF)
 }
 
 /// Waits beside the real program and starts it again, in the tray, if it crashes.
