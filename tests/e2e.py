@@ -678,7 +678,7 @@ def main():
             # Systems buffer ahead of the reader, so only the time for everything is exact.
             speed = len(DATA) * len(paths) / (time.monotonic() - start) / 1024
             jumped = time.time() - clock - (time.monotonic() - start)
-            assert speed < 1750, f"limit 1500 KB/s, got {speed:.0f}; ready after {took} s; the clock jumped {jumped:.1f} s; sent {[SENT[x] >> 20 for x in paths]} MB in {[HITS[x] for x in paths]} requests; {seen[:14]}"
+            assert speed < 1750 and took[0] > 12, f"limit 1500 KB/s, got {speed:.0f}; ready after {took} s; the clock jumped {jumped:.1f} s; sent {[SENT[x] >> 20 for x in paths]} MB in {[HITS[x] for x in paths]} requests; {seen[:14]}"
 
     def changed():
         folder = root / "changed"
