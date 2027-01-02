@@ -31,23 +31,31 @@ pub fn draw_remove(s: Screen, mut v: ui.View<Msg>) {
     let muted = words(mut v, .Body, MUTED)
     v.button_box("shade", "", .Fill, .Fill, shade, .DropBack)
     v.describe_label("Back")
+    let (name, n, file, started) = ("", 0u64, false, false)
     for r in s.rows {
         let j = r.job
-        if j.id != s.dropping { continue }
-        let file = can_delete(j)
-        v.row("middle", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
-            v.col("ask", ui.Box { w: .Fixed(460.0), gap: 12.0, style: card }) { mut v =>
-                v.text("title", "Remove this download?", title)
-                v.text("name", clip(j.name, 60), muted)
-                if file {
-                    v.col("file", ui.Box { w: .Fill }) { mut v => toggle(mut v, s.accent, "switch", "Also move the file to the Recycle Bin", s.drop_file, .DropFile) }
-                    v.col("keep", ui.Box { w: .Fill }) { mut v => toggle(mut v, s.accent, "switch", "Remember my choice", s.remember, .Remember) }
-                } else if j.state != .Done && j.received > 0 { v.text("why", "It is not finished. What has arrived so far is deleted.", muted) }
-                v.row("act", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                    v.space()
-                    press(mut v, "back", "Cancel", .Bare, .DropBack)
-                    press(mut v, "go", if file && s.drop_file { "Remove and delete file" } else { "Remove from the list" }, .Main(if file && s.drop_file { DELETE } else { s.accent }), .DropGo)
-                }
+        if !s.dropping.contains(j.id) { continue }
+        name = j.name.clone()
+        n += 1
+        if can_delete(j) { file = true }
+        if j.state != .Done && j.received > 0 { started = true }
+    }
+    if n == 0 { return }
+    let many = s.dropping.len() > 1
+    v.row("middle", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.col("ask", ui.Box { w: .Fixed(460.0), gap: 12.0, style: card }) { mut v =>
+            v.text("title", if many { "Remove $n downloads?" } else { "Remove this download?" }, title)
+            v.text("name", if n > 1 { "${clip(name, 44)} and ${n - 1} more" } else { clip(name, 60) }, muted)
+            if file {
+                v.col("file", ui.Box { w: .Fill }) { mut v => toggle(mut v, s.accent, "switch", if many { "Also move the finished files to the Recycle Bin" } else { "Also move the file to the Recycle Bin" }, s.drop_file, .DropFile) }
+                if !many { v.col("keep", ui.Box { w: .Fill }) { mut v => toggle(mut v, s.accent, "switch", "Remember my choice", s.remember, .Remember) } }
+            }
+            if started { v.text("why", if many { "What has arrived of unfinished ones is deleted." } else { "It is not finished. What has arrived so far is deleted." }, muted) }
+            v.row("act", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                let gone = file && s.drop_file
+                v.space()
+                press(mut v, "back", "Cancel", .Bare, .DropBack)
+                press(mut v, "go", if gone { if many { "Remove and delete files" } else { "Remove and delete file" } } else { "Remove from the list" }, .Main(if gone { DELETE } else { s.accent }), .DropGo)
             }
         }
     }

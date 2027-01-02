@@ -196,12 +196,13 @@ fn update_card(s: Screen, mut v: ui.View<Msg>) {
 }
 
 /// One download. All are equally high, so nothing jumps when one finishes.
-fn job_row(r: Shown, accent: u32, first: bool, last: bool, mut v: ui.View<Msg>) {
+/// With `pick` they are being picked, and it says whether this one is.
+fn job_row(r: Shown, accent: u32, first: bool, last: bool, pick: Option<bool>, mut v: ui.View<Msg>) {
     let j = r.job
     let (icon, color) = kind_look(j)
     let top = if first { ROUND } else { 0.0 }
     let low = if last { ROUND } else { 0.0 }
-    let back = v.style(ui.Style { bg: rgb(CARD), hover_bg: rgb(0x232328), pressed_bg: rgb(0x202025), inherit_hover: true, radii: .Some(ui.CornerRadii { tl: top, tr: top, br: low, bl: low }), pad: ui.Insets.zero(), fade_enter: true })
+    let back = v.style(ui.Style { bg: rgb(if pick == .Some(true) { blend(accent, CARD, 14) } else { CARD }), hover_bg: rgb(0x232328), pressed_bg: rgb(0x202025), inherit_hover: true, radii: .Some(ui.CornerRadii { tl: top, tr: top, br: low, bl: low }), pad: ui.Insets.zero(), fade_enter: true })
     let inside = v.style(ui.Style { pad: ui.Insets.xy(14.0, 0.0), fade_enter: true })
     let strong = words(mut v, .Head, TEXT)
     let small = words(mut v, .Small, MUTED)
@@ -209,10 +210,11 @@ fn job_row(r: Shown, accent: u32, first: bool, last: bool, mut v: ui.View<Msg>) 
     let part = v.style(ui.Style { font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Right), color: rgb(TEXT) })
     let moving = j.state == .Active || j.state == .Paused
     v.stack("job${j.id}", ui.Box { h: .Fixed(68.0) }) { mut v =>
-        v.button_box("open", "", .Fill, .Fill, back, .ShowCard(j.id))
-        v.describe_label("Show the window of ${j.name}")
+        v.button_box("open", "", .Fill, .Fill, back, if pick.is_some() { .PickRow(j.id) } else { .ShowCard(j.id) })
+        v.describe_label(if pick.is_some() { "Select ${j.name}" } else { "Show the window of ${j.name}" })
+        if pick is .Some(on) { v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "") }
         v.row("card", ui.Box { h: .Fill, gap: 14.0, align: .Center, style: inside }) { mut v =>
-            tile(mut v, icon, color)
+            if pick is .Some(on) { pick_mark(mut v, on, accent) } else { tile(mut v, icon, color) }
             v.col("text", ui.Box { w: .Fill, gap: if moving { 5.0 } else { 3.0 } }) { mut v =>
                 v.row("top", ui.Box { gap: 12.0, align: .Center }) { mut v =>
                     v.text_box("name", j.name, .Fill, .Fixed(18.0), strong)
@@ -229,7 +231,7 @@ fn job_row(r: Shown, accent: u32, first: bool, last: bool, mut v: ui.View<Msg>) 
                     }
                 } else { v.text_box("status", status_line(r), .Fill, .Fixed(16.0), small) }
             }
-            v.row("act", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+            if pick.is_none() { v.row("act", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
                 match j.state {
                     .Active if j.stage == CHOOSE => press(mut v, "choose", "Choose files", .Main(accent), .AskFiles(j.id))
                     .Active if j.live => press(mut v, "finish", "Stop and save", .Plain, .Pause(j.id))
@@ -249,20 +251,20 @@ fn job_row(r: Shown, accent: u32, first: bool, last: bool, mut v: ui.View<Msg>) 
                 }
                 press_icon(mut v, "info", "Details", "info.circle", .Bare, .Info(j.id))
                 press_icon(mut v, "remove", "Remove from the list", "trash", .Bare, .Drop(j.id))
-            }
+            } }
         }
         if !last { v.col("end", ui.Box { h: .Fill, justify: .End }) { mut v => v.decorative(); hairline(mut v, "line") } }
     }
 }
 
 /// What a page says when it has nothing to show.
-fn nothing_here(f: Filter, mut v: ui.View<Msg>) {
-    let (icon, head, detail) = match f {
+fn nothing_here(f: Filter, searching: bool, mut v: ui.View<Msg>) {
+    let (icon, head, detail) = if searching { ("magnifyingglass", "Nothing found", "No download on this page has that in its name or site.") } else { match f {
         .All => ("arrow.down", "Nothing here yet", "Paste a link above, or start a download in your browser.")
         .Active => ("arrow.down", "Nothing in progress", "Downloads that are running or paused show up here.")
         .Done => ("checkmark", "Nothing finished yet", "Finished downloads show up here.")
         .Failed => ("checkmark", "No failed downloads", "")
-    }
+    } }
     let strong = words(mut v, .Head, TEXT)
     let muted = words(mut v, .Body, MUTED)
     let round = v.style(ui.Style { bg: rgb(CARD), radius: ROUND, border_w: 1.0, border: rgb(LINE) })
@@ -283,11 +285,10 @@ pub fn draw_main(s: Screen, mut v: ui.View<Msg>) {
     let title = words(mut v, .Title, TEXT)
     let muted = words(mut v, .Small, MUTED)
     let counts: [u64; 3] = [0, 0, 0]
-    let shown: u64 = 0
+    let show = s.listed()
     for r in s.rows {
         let kind: u64 = if fits(.Done, r.job.state) { 1 } else if fits(.Failed, r.job.state) { 2 } else { 0 }
         counts[kind] = counts[kind] + 1
-        if fits(s.filter, r.job.state) { shown += 1 }
     }
     let heading = match s.filter { .All => "All downloads", .Active => "In progress", .Done => "Finished", .Failed => "Failed" }
     v.row("root", ui.Box { h: .Fill, style: back }) { mut v =>
@@ -296,8 +297,9 @@ pub fn draw_main(s: Screen, mut v: ui.View<Msg>) {
         v.col("main", ui.Box { h: .Fill, gap: 16.0, style: inside }) { mut v =>
             v.row("head", ui.Box { h: .Fixed(34.0), align: .Center, gap: 12.0 }) { mut v =>
                 v.text("title", heading, title)
-                v.space()
-                if !s.note.is_empty() { v.text("note", clip(s.note, 60), muted) }
+                // Gives way to the buttons when the window is narrow.
+                v.text_box("note", s.note, .Fill, .Fixed(16.0), muted)
+                if counts[2] > 0 { press(mut v, "again", "Try all again", .Bare, .All(.Retry)) }
                 if counts[1] > 0 { press(mut v, "clear", "Clear finished", .Bare, .ClearDone) }
             }
             v.row("add", ui.Box { gap: 8.0, align: .Center }) { mut v =>
@@ -305,14 +307,12 @@ pub fn draw_main(s: Screen, mut v: ui.View<Msg>) {
                 press(mut v, "file", "Download", .Main(s.accent), .Add(false))
                 press(mut v, "video", "Video page", .Plain, .Add(true))
             }
-            if shown == 0 { nothing_here(s.filter, mut v) } else {
+            if s.rows.len() > 0 { list_tools(s, show.len(), mut v) }
+            if show.is_empty() { nothing_here(s.filter, !s.search.value.trim().is_empty(), mut v) } else {
                 v.scroll("list", ui.Box { h: .Fill, gap: 0.0 }) { mut v =>
-                    let at: u64 = 0
-                    for i in 0..s.rows.len() {
-                        let r = s.rows[s.rows.len() - 1 - i]
-                        if !fits(s.filter, r.job.state) { continue }
-                        at += 1
-                        job_row(r, s.accent, at == 1, at == shown, mut v)
+                    for at in 0..show.len() {
+                        let r = s.rows[show[at]]
+                        job_row(r, s.accent, at == 0, at + 1 == show.len(), if s.selecting { .Some(s.picked.contains(r.job.id)) } else { .None }, mut v)
                     }
                 }
             }

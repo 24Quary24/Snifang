@@ -41,6 +41,7 @@ pub shareable extern service Native {
     fn note_version(@ptr version: [u16]) -> i32 = "snifang_note_version"
     fn recycle(@ptr path: [u16]) -> i32 = "snifang_recycle"
     fn run_self(@ptr args: [u16]) -> i32 = "snifang_run_self"
+    fn system(@ptr mut out: [u8], cap: u32) -> u32 = "snifang_system"
     fn own_id() -> u32 = "snifang_own_id"
     fn wait_exit(id: u32) -> u32 = "snifang_wait_exit"
     fn awake(on: i32) -> i32 = "snifang_awake"

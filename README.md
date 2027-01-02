@@ -43,6 +43,7 @@
 - **When done** puts the computer to sleep or shuts it down. You get a minute to cancel, and a new download stops the countdown.
 - **See every part fill up.** In the details, the parts can be enlarged to a grid or a list with the progress of each one.
 - **Your hours, your speed.** A schedule downloads only on the days and hours you choose, or slows down outside them. A switch turns the speed limit on and off, and a single download can have its own.
+- **Find and tidy up.** Search the list, put it in order by name or size, pause or resume everything at once, or select several downloads to remove them together.
 - **Many at once.** Paste a list of links, or one that counts up, such as `part[01-20].zip`. Any waiting download can start first.
 - **Expired link?** Give a paused or failed download a new one, and it goes on from where it was.
 - **Changed files are noticed.** If the file on the server is a different one now, the download starts again instead of mixing two versions.
@@ -164,6 +165,8 @@ The extension has its own settings for the sites it leaves alone, the button on 
 <p align="center"><img src="assets/settings.png" width="760" alt="The settings screen"></p>
 
 ## Problems
+
+If a download fails, **Copy report** in its small window or under **Settings > General** copies what went wrong, for an [issue](https://github.com/24Quary24/Snifang/issues). It names the site, but leaves out links, names of files, cookies and passwords.
 
 - **"Windows protected your PC":** the app is [not signed](#install). Click **More info** and then **Run anyway**.
 - **`VCRUNTIME140.dll` is missing:** use the installer, which brings it, or install Microsoft's [Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe).

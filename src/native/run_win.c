@@ -1,6 +1,7 @@
 /* Running again after a crash, copying text, and what happens to the computer when all downloads are done. */
 #include <windows.h>
 #include <powrprof.h>
+#include <stdio.h>
 #include <wchar.h>
 
 /* Starts another copy of this program. Nothing that belongs to this copy is passed on. */
@@ -63,4 +64,15 @@ int snifang_copy(const wchar_t *text) {
     }
     if (!ok) GlobalFree(m); /* otherwise it belongs to Windows now */
     return ok;
+}
+
+/* Which Windows this is, for reports of problems. GetVersionEx would name an older one. */
+unsigned snifang_system(unsigned char *out, unsigned cap) {
+    typedef LONG(WINAPI * Ask)(OSVERSIONINFOW *);
+    OSVERSIONINFOW v = {.dwOSVersionInfoSize = sizeof v};
+    HMODULE m = GetModuleHandleW(L"ntdll.dll");
+    Ask ask = m ? (Ask)(void *)GetProcAddress(m, "RtlGetVersion") : NULL;
+    if (!ask || ask(&v)) return 0;
+    int n = snprintf((char *)out, cap, "Windows %s, build %lu", v.dwBuildNumber >= 22000 ? "11" : "10", v.dwBuildNumber);
+    return n > 0 && (unsigned)n < cap ? (unsigned)n : 0;
 }

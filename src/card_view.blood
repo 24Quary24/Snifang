@@ -77,6 +77,7 @@ pub fn draw_card(s: Screen, id: u64, mut v: ui.View<Msg>) {
                         press(mut v, "show", "Show in folder", .Plain, .Show(id))
                     } else { press(mut v, "again", "Try again", .Main(s.accent), .Resume(id)) }
                     press(mut v, "details", if wide { "Less" } else { "Details" }, .Plain, .Details(id))
+                    if j.state == .Failed { press(mut v, "report", if s.reported == id { "Copied" } else { "Copy report" }, .Plain, .Report(id)) }
                     v.space()
                     press(mut v, "close", "Close", .Bare, .CloseCard(id))
                 }

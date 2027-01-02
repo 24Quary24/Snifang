@@ -977,7 +977,7 @@ def main():
                 assert send(f"/rm-{name}.zip")["ok"]
                 wait_for(lambda: saved_list(env).get(f"rm-{name}.zip", {}).get("state") == "Done", "download")
             time.sleep(0.6)
-            bin_button, cancel, go = (925, 194), (505, 442), (620, 442)
+            bin_button, cancel, go = (925, 244), (505, 442), (620, 442)
             click(*bin_button)
             click(*cancel)
             time.sleep(0.6)
@@ -994,6 +994,56 @@ def main():
             assert wait_for(lambda: kept().get("removing"), "settings") == "File", kept()
             click(*bin_button)  # no question this time
             wait_for(lambda: not saved_list(env) and not (folder / "rm-one.zip").exists(), "removal without a question")
+
+    def whole_list():
+        """Searching, picking several, and doing something with all, as well as the report of problems."""
+        with app("list", welcomed=True) as (send, folder, env):
+            here = pathlib.Path(env["LOCALAPPDATA"]) / OWN
+            send.window.kill()
+            send.window.wait()
+            job = lambda n, name, state, **more: {"id": n, "url": f"{base}/{name}", "folder": str(folder), "headers": [], "media": False, "name": name, "path": "", "state": state, "received": 0, "total": 0, "error": "", **more}
+            (here / "downloads.json").write_text(json.dumps([job(1, "pear.bin", "Paused"), job(2, "apple.bin", "Paused"), job(3, "plum.bin", "Failed", error=f"no luck with {base}/plum.bin?key=hush"), job(4, "fig.bin", "Paused")]))
+            window = reopen(env)
+            try:
+                click = clicker(window.pid)
+                state = lambda name: saved_list(env)[name]["state"]
+                click(688, 177)  # by name: apple, fig, pear, plum
+                wait_for(lambda: json.loads((here / "settings.json").read_text()).get("order") == "Name", "the order in the settings")
+                click(350, 177)
+                typed(window.pid, "Snifang", "P")
+                typed(window.pid, "Snifang", "l")  # only apple and plum are left
+                click(915, 177)  # select
+                click(450, 244)
+                click(450, 312)
+                click(835, 177)  # remove
+                assert len(saved_list(env)) == 4, "removed without asking"
+                click(620, 407)
+                wait_for(lambda: set(saved_list(env)) == {"pear.bin", "fig.bin"}, "both to be removed")
+                assert state("pear.bin") == state("fig.bin") == "Paused"
+                click(350, 177)
+                for _ in range(2):
+                    typed(window.pid, "Snifang", "\b")
+                click(840, 177)  # resume all
+                wait_for((folder / "pear.bin").exists, "the first")
+                wait_for((folder / "fig.bin").exists, "the second")
+            finally:
+                window.kill()
+                window.wait()
+
+    def report():
+        """The report names the site of a failed download, but not its link."""
+        with app("report", welcomed=True) as (send, folder, env):
+            here = pathlib.Path(env["LOCALAPPDATA"]) / OWN
+            assert send("/expired-report.bin?key=hush")["ok"]
+            server.moods["/expired-report.bin?key=hush"] = "gone"
+            wait_for(lambda: [j for j in saved_list(env).values() if j["state"] in ("Done", "Failed")], "an end")
+            click = clicker(send.window.pid)
+            click(70, 656)
+            click(70, 70)
+            click(900, 629)
+            text = wait_for(lambda: (here / "report.txt").exists() and (here / "report.txt").read_text("utf-8"), "the report", 5)
+            assert text.startswith("Snifang ") and ("Windows 1" in text or not WIN), text
+            assert "hush" not in text and "report.bin" not in text, text
 
     def show_closes():
         """Showing a finished file in its folder closes the small window, as opening it does."""
@@ -1040,7 +1090,7 @@ def main():
             wait_for(lambda: saved_list(env).get("hours.bin"), "the download in the list")
             time.sleep(3)
             assert saved_list(env)["hours.bin"]["state"] == "Queued" and not (folder / "hours.bin").exists(), "did not wait"
-            click(785, 194)
+            click(785, 244)
             wait_for((folder / "hours.bin").exists, "download")
             assert digest(folder / "hours.bin") == good
 
@@ -1165,6 +1215,8 @@ def main():
         "small window closes after showing the file": show_closes,
         "sleeps or shuts down once, after the last download": at_the_end,
         "asks before removing, and deletes the file only if told to": removing,
+        "searches, picks several and does something with all": whole_list,
+        "report of problems without anything private": report,
         "first setup adds it to the Start menu": shortcuts,
         "the Ko-fi button opens the page and can be hidden": donating,
         "64 connections for each of three files": many_connections,

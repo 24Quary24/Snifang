@@ -1,0 +1,96 @@
+/// Everything that can happen in the windows: what was clicked or typed, and the time passing.
+namespace dm
+
+pub enum Msg {
+    Tick
+    Link(ui.FieldChange)
+    Add(bool)
+    Pause(u64)
+    Resume(u64)
+    Remove(u64)
+    Show(u64)
+    Guide
+    Step(u64)
+    Color(u32)
+    /// Whether it is the one for Chromium browsers.
+    ShowAddon(bool)
+    Open(u64)
+    ShowCard(u64)
+    CloseCard(u64)
+    Details(u64)
+    Quit
+    CloseTo(Closing)
+    CloseBack
+    Remember
+    Unpack(u64)
+    ClearDone
+    Settings
+    Back
+    Save
+    Browse
+    Typed(Box1, ui.FieldChange)
+    Flipped(Flip)
+    Picked(Pick, u64)
+    AddLogin
+    CheckUpdates
+    GetTool(u64)
+    SpeedPage
+    SpeedGo
+    SpeedStop
+    InstallUpdate
+    Donate
+    DropLogin(u64)
+    Filter(Filter)
+    SetAfter(After)
+    EndNow
+    DonePopup
+    PartsAs(PartsLook)
+    /// The kind of file for one video.
+    SaveAs(u64, VideoFile)
+    /// The speed limit: on or off for everything, and one for a single download.
+    LimitSwitch
+    OwnLimit(u64, u64)
+    StartFirst(u64)
+    /// What is new: all of it, or done reading.
+    Notes
+    NotesSeen
+    Info(u64)
+    CopyLink(u64)
+    /// A new link for a download: asks for it (0 is no longer), what is typed, and using it.
+    NewLink(u64)
+    NewUrl(ui.FieldChange)
+    UseNewLink
+    /// Makes or removes the one in the Start menu (1) or on the desktop (2).
+    Shortcut(i32, bool)
+    /// Removing from the list, which may ask first.
+    Drop(u64)
+    DropFile
+    DropGo
+    DropBack
+    SettingsPage(Page)
+    /// The list: searching, its order, and picking several.
+    Search(ui.FieldChange)
+    OrderBy(Order)
+    Selecting(bool)
+    PickRow(u64)
+    PickRows(bool)
+    /// For the whole list, or for the picked ones.
+    All(Many)
+    Chosen(Many)
+    DropChosen
+    /// A report of problems about one download, or about all (0).
+    Report(u64)
+    /// The only network adapter for torrents, or "" for any.
+    Adapter(str)
+    /// Opens magnet links with Snifang, or no longer.
+    TorrentLinks(bool)
+    /// The answer to what the first torrent says about uploading.
+    TorrentOk(bool)
+    StopSharing(u64)
+    /// Choosing the files of a torrent.
+    AskFiles(u64)
+    PickFile(u64, u64)
+    PickAll(u64, bool)
+    PickGo(u64)
+    PickBack(u64)
+}

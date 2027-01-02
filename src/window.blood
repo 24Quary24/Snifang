@@ -1,88 +1,6 @@
 /// The Snifang window.
 namespace dm
 
-pub enum Msg {
-    Tick
-    Link(ui.FieldChange)
-    Add(bool)
-    Pause(u64)
-    Resume(u64)
-    Remove(u64)
-    Show(u64)
-    Guide
-    Step(u64)
-    Color(u32)
-    /// Whether it is the one for Chromium browsers.
-    ShowAddon(bool)
-    Open(u64)
-    ShowCard(u64)
-    CloseCard(u64)
-    Details(u64)
-    Quit
-    CloseTo(Closing)
-    CloseBack
-    Remember
-    Unpack(u64)
-    ClearDone
-    Settings
-    Back
-    Save
-    Browse
-    Typed(Box1, ui.FieldChange)
-    Flipped(Flip)
-    Picked(Pick, u64)
-    AddLogin
-    CheckUpdates
-    GetTool(u64)
-    SpeedPage
-    SpeedGo
-    SpeedStop
-    InstallUpdate
-    Donate
-    DropLogin(u64)
-    Filter(Filter)
-    SetAfter(After)
-    EndNow
-    DonePopup
-    PartsAs(PartsLook)
-    /// The kind of file for one video.
-    SaveAs(u64, VideoFile)
-    /// The speed limit: on or off for everything, and one for a single download.
-    LimitSwitch
-    OwnLimit(u64, u64)
-    StartFirst(u64)
-    /// What is new: all of it, or done reading.
-    Notes
-    NotesSeen
-    Info(u64)
-    CopyLink(u64)
-    /// A new link for a download: asks for it (0 is no longer), what is typed, and using it.
-    NewLink(u64)
-    NewUrl(ui.FieldChange)
-    UseNewLink
-    /// Makes or removes the one in the Start menu (1) or on the desktop (2).
-    Shortcut(i32, bool)
-    /// Removing from the list, which may ask first.
-    Drop(u64)
-    DropFile
-    DropGo
-    DropBack
-    SettingsPage(Page)
-    /// The only network adapter for torrents, or "" for any.
-    Adapter(str)
-    /// Opens magnet links with Snifang, or no longer.
-    TorrentLinks(bool)
-    /// The answer to what the first torrent says about uploading.
-    TorrentOk(bool)
-    StopSharing(u64)
-    /// Choosing the files of a torrent.
-    AskFiles(u64)
-    PickFile(u64, u64)
-    PickAll(u64, bool)
-    PickGo(u64)
-    PickBack(u64)
-}
-
 /// Runs until the app quits. Returns something when a new version is in place and should be
 /// started, and whether it should start in the tray. `again` counts the crashes before this start.
 pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
@@ -170,7 +88,7 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
                             title_bar(mut v, "Snifang", s.accent)
                             v.stack("body", ui.Box { h: .Fill }) { mut v =>
                                 v.col("under", ui.Box { h: .Fill }) { mut v => draw_main(s, mut v) }
-                                if s.asking { draw_close(s, mut v) } else if s.dropping > 0 { draw_remove(s, mut v) } else if s.telling { draw_torrent_notice(s, mut v) } else if !s.news.is_empty() { draw_notes(s, mut v) }
+                                if s.asking { draw_close(s, mut v) } else if !s.dropping.is_empty() { draw_remove(s, mut v) } else if s.telling { draw_torrent_notice(s, mut v) } else if !s.news.is_empty() { draw_notes(s, mut v) }
                             }
                         }
                         .Card(n) => { title_bar(mut v, s.card_heading(n), s.accent); draw_card(s, n, mut v) }
@@ -302,19 +220,20 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
                         let how = board.with { b => b.settings.removing }
                         let file = false
                         for r in s.rows { if r.job.id == id { file = can_delete(r.job) } }
-                        if how == .Ask { s.dropping = id; s.drop_file = false; s.remember = false }
+                        if how == .Ask { s.dropping = [id]; s.drop_file = false; s.remember = false }
                         else if remove_job(board, id, file && how == .File) is .Some(why) { s.note = why }
                     }
                     .DropFile => s.drop_file = !s.drop_file
-                    .DropBack => s.dropping = 0
+                    .DropBack => s.dropping = []
                     .DropGo => {
-                        if s.remember {
+                        if s.remember && s.dropping.len() == 1 {
                             let new = board.with { b => b.settings.clone() }
                             new.removing = removing_of(s.drop_file)
                             let _ = keep_settings(board, new, exe)
                         }
-                        if remove_job(board, s.dropping, s.drop_file) is .Some(why) { s.note = why }
-                        s.dropping = 0
+                        for id in s.dropping { if remove_job(board, id, s.drop_file) is .Some(why) { s.note = why } }
+                        s.dropping = []
+                        s.select(false)
                     }
                     .Shortcut(which, on) => {
                         if Native.shortcut(which, if on { 1 } else { 2 }) != 1 { s.form.note = "$SYSTEM did not allow that" }
@@ -354,6 +273,33 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
                             new.limit_on = !new.limit_on
                             if keep_settings(board, new, exe) { s.use_settings(new) }
                         }
+                    }
+                    .Search(c) => { let _ = s.search.apply_change(c) }
+                    .OrderBy(o) => {
+                        s.order = o
+                        let new = board.with { b => b.settings.clone() }
+                        new.order = o
+                        let _ = keep_settings(board, new, exe)
+                    }
+                    .Selecting(on) => s.select(on)
+                    .PickRow(id) => s.pick_row(id)
+                    .PickRows(all) => s.pick_rows(all)
+                    .All(what) => board.with { mut b => b.do_many(what, .None) }
+                    .Chosen(what) => {
+                        let ids = s.chosen()
+                        board.with { mut b =>
+                            b.do_many(what, .Some(ids.clone()))
+                            if what == .Resume { b.do_many(.Retry, .Some(ids.clone())) }
+                        }
+                    }
+                    .DropChosen => {
+                        s.dropping = s.chosen()
+                        s.drop_file = board.with { b => b.settings.removing } == .File
+                        s.remember = false
+                    }
+                    .Report(id) => {
+                        let good = copy_report(board, s.tools, s.browser, id, hidden)
+                        if id > 0 { if good { s.reported = id } } else { s.form.note = if good { "Copied. Paste it where you report the problem" } else { "$SYSTEM did not allow that" } }
                     }
                     .Filter(f) => { s.filter = f; s.speed_page = false }
                     .SpeedPage => s.speed_page = true

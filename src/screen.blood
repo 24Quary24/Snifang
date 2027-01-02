@@ -23,6 +23,13 @@ pub struct Screen {
     pub form: Form = Form {}
     pub editing: bool = false
     pub filter: Filter = .All
+    pub search: ui.TextField = ui.TextField {}
+    pub order: Order = .Newest
+    /// Several downloads are being picked, and which.
+    pub selecting: bool = false
+    pub picked: Vec<u64> = []
+    /// The download whose report was copied last, for the button to say so.
+    pub reported: u64 = 0
     pub accent: u32 = 0x7c3aed
     pub browser: Browser = .Never
     /// The page of the first-run setup, from 1; 0 when it is done.
@@ -68,8 +75,8 @@ pub struct Screen {
     pub renew_hint: str = ""
     /// Where there are shortcuts to the app.
     pub in_menu: bool = false
-    /// The download the question about removing is for, or 0.
-    pub dropping: u64 = 0
+    /// The downloads the question about removing is for.
+    pub dropping: Vec<u64> = []
     pub drop_file: bool = false
     pub on_desktop: bool = false
     /// Torrents whose files are being chosen.
@@ -184,6 +191,7 @@ fn Screen.use_settings(mut s: Screen, now: Settings) {
     s.kofi = now.kofi
     s.parts_look = now.parts_look
     s.video_file = now.video_file
+    s.order = now.order
     s.limit_kb = now.limit_kb
     s.limit_on = now.limit_on
 }

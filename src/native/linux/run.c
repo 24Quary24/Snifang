@@ -268,3 +268,15 @@ unsigned snifang_adapters(unsigned char *out, unsigned cap) {
     freeifaddrs(all);
     return at;
 }
+
+/* Which Linux and desktop this is, for reports of problems. */
+unsigned snifang_system(unsigned char *out, unsigned cap) {
+    char line[256], name[128] = "Linux";
+    FILE *f = fopen("/etc/os-release", "r");
+    while (f && fgets(line, sizeof line, f))
+        if (sscanf(line, "PRETTY_NAME=\"%127[^\"]", name) == 1) break;
+    if (f) fclose(f);
+    const char *desktop = getenv("XDG_CURRENT_DESKTOP");
+    int n = snprintf((char *)out, cap, "%s, desktop %.60s", name, desktop && *desktop ? desktop : "unknown");
+    return n > 0 && (unsigned)n < cap ? (unsigned)n : 0;
+}

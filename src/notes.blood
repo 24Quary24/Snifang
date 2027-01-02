@@ -8,6 +8,16 @@ pub struct Note { pub version: str, pub app: Vec<str>, pub addon: Vec<str> }
 pub fn notes() -> Vec<Note> {
     [
         Note {
+            version: "0.11.0"
+            app: [
+                "Search the list by name or site, and put it in order by name or size."
+                "Pause, resume or try again all downloads at once."
+                "Select several downloads to pause, resume or remove them together."
+                "When something fails, copy a report to send along. It has no links, names of files, cookies or passwords in it."
+            ]
+            addon: []
+        }
+        Note {
             version: "0.10.0"
             app: [
                 "Live broadcasts are recorded as they come, without encoding them again. Press Stop and save at any time."

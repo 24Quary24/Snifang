@@ -1,0 +1,137 @@
+/// The list of downloads in the main window: searching, its order, and doing something with several.
+namespace dm
+
+@derive(std.Json, Copy, Eq, Show)
+pub enum Order { Newest, Name, Size }
+
+/// What can be done with several downloads at once.
+@derive(Copy, Eq)
+pub enum Many { Pause, Resume, Retry }
+
+/// The name of the site in a link, without a login, port or anything that follows. "" if there is none.
+pub fn host_of(url: str) -> str {
+    let at = url.find("://") ?? return ""
+    let rest = url[at + 3..url.len()].clone()
+    let end = rest.len()
+    // A slash, question mark, hash or backslash.
+    for i in 0..rest.len() { let c = rest.byte(i); if c == '/' || c == '?' || c == '#' || c == '\\' { end = i; break } }
+    let host = rest[0..end].clone()
+    for i in 0..host.len() { if host.byte(host.len() - 1 - i) == '@' { host = host[host.len() - i..host.len()].clone(); break } }
+    let stop = host.len()
+    for i in 0..host.len() {
+        let c = host.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-') { stop = i; break }
+    }
+    host[0..stop].clone()
+}
+
+/// Whether a download has all the words of a search in its name or site.
+pub fn finds(j: Job, search: str) -> bool {
+    let text = std.text.lower("${j.name} ${host_of(j.url)}")
+    for w in std.text.lower(search).split(" ") { if !w.is_empty() && !text.contains(w) { return false } }
+    true
+}
+
+/// Which rows a page shows, from top to bottom.
+pub fn listed(rows: [Shown], f: Filter, search: str, order: Order) -> Vec<u64> {
+    let keys: Vec<(str, u64, u64)> = []
+    for i in 0..rows.len() {
+        let j = rows[i].job
+        if !fits(f, j.state) || !finds(j, search) { continue }
+        let name = if order == .Name { std.text.lower(j.name) } else { "" }
+        let size = if order == .Size { std.num.max(j.total, j.received) } else { 0 }
+        keys.push((name, size, i))
+    }
+    // What is equal otherwise goes from new to old.
+    keys.sort_by { a, b =>
+        match a.0.cmp(b.0) {
+            .Equal => match b.1.cmp(a.1) { .Equal => b.2.cmp(a.2), o => o }
+            o => o
+        }
+    }
+    let out: Vec<u64> = []
+    for k in keys { out.push(k.2) }
+    out
+}
+
+pub fn Screen.listed(s: Screen) -> Vec<u64> { listed(s.rows, s.filter, s.search.value, s.order) }
+
+/// The picked downloads that are on show. Others stay out of it, so nothing happens to what cannot be seen.
+pub fn Screen.chosen(s: Screen) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in s.listed() { if s.picked.contains(s.rows[i].job.id) { out.push(s.rows[i].job.id) } }
+    out
+}
+
+pub fn Screen.pick_row(mut s: Screen, id: u64) {
+    let keep: Vec<u64> = []
+    for p in s.picked { if p != id { keep.push(p) } }
+    if keep.len() == s.picked.len() { keep.push(id) }
+    s.picked = move keep
+}
+
+/// Picks everything on show, or nothing.
+pub fn Screen.pick_rows(mut s: Screen, all: bool) {
+    let out: Vec<u64> = []
+    if all { for i in s.listed() { out.push(s.rows[i].job.id) } }
+    s.picked = move out
+}
+
+pub fn Screen.select(mut s: Screen, on: bool) { s.selecting = on; s.picked = [] }
+
+/// Whether it makes sense for a download. Pausing would end a recording, so that is left to its own button.
+pub fn suits(j: Job, what: Many) -> bool {
+    match what {
+        .Pause => j.state == .Queued || (j.state == .Active && !j.live)
+        .Resume => j.state == .Paused
+        .Retry => j.state == .Failed
+    }
+}
+
+/// Does it with those of `ids` that it suits, or with the whole list.
+pub fn Board.do_many(mut b: Board, what: Many, ids: Option<Vec<u64>>) {
+    let now: Vec<u64> = []
+    for j in b.jobs {
+        let meant = if ids is .Some(some) { some.contains(j.id) } else { true }
+        if meant && suits(j, what) { now.push(j.id) }
+    }
+    for id in now { if what == .Pause { b.pause(id) } else { b.resume(id) } }
+}
+
+fn any_suits(rows: [Shown], ids: Vec<u64>, what: Many) -> bool {
+    for r in rows { if ids.contains(r.job.id) && suits(r.job, what) { return true } }
+    false
+}
+
+fn all_suit(rows: [Shown], what: Many) -> bool {
+    for r in rows { if suits(r.job, what) { return true } }
+    false
+}
+
+/// The line above the list: searching and the order, or what to do with the picked ones.
+pub fn list_tools(s: Screen, shown: u64, mut v: ui.View<Msg>) {
+    v.row("tools", ui.Box { h: .Fixed(34.0), gap: 8.0, align: .Center }) { mut v =>
+        if s.selecting {
+            let ids = s.chosen()
+            v.text_box("count", "${ids.len()} selected", .Fill, .Fixed(18.0), words(mut v, .Head, TEXT))
+            let all = shown > 0 && ids.len() == shown
+            press(mut v, "every", if all { "None" } else { "All" }, .Bare, .PickRows(!all))
+            if any_suits(s.rows, ids, .Pause) { press(mut v, "pause", "Pause", .Plain, .Chosen(.Pause)) }
+            if any_suits(s.rows, ids, .Resume) || any_suits(s.rows, ids, .Retry) { press(mut v, "resume", "Resume", .Plain, .Chosen(.Resume)) }
+            if ids.len() > 0 { press(mut v, "remove", "Remove", .Plain, .DropChosen) }
+            press(mut v, "done", "Done", .Main(s.accent), .Selecting(false))
+        } else {
+            v.col("search", ui.Box {}) { mut v => text_box(mut v, "field", "Search", s.search, { move c => Msg.Search(move c) }) }
+            options(mut v, "order", ["Newest", "Name", "Size"], match s.order { .Newest => 0, .Name => 1, .Size => 2 }, { i => .OrderBy(match i { 0 => .Newest, 1 => .Name, _ => .Size }) })
+            if all_suit(s.rows, .Pause) { press(mut v, "pause", "Pause all", .Plain, .All(.Pause)) }
+            else if all_suit(s.rows, .Resume) { press(mut v, "resume", "Resume all", .Plain, .All(.Resume)) }
+            press(mut v, "select", "Select", .Plain, .Selecting(true))
+        }
+    }
+}
+
+/// The square in front of a download while several are being picked.
+fn pick_mark(mut v: ui.View<Msg>, on: bool, accent: u32) {
+    let st = v.style(ui.Style { bg: if on { rgb(accent) } else { Option.Some(ui.Color.clear()) }, radius: ROUND, border_w: 1.0, border: rgb(if on { accent } else { EDGE }) })
+    v.row("tile", ui.Box { w: .Fixed(38.0), h: .Fixed(38.0), align: .Center, justify: .Center, style: st }) { mut v => if on { symbol(mut v, "checkmark", 18.0, ink(accent)) } }
+}

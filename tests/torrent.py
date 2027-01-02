@@ -436,7 +436,7 @@ def removed():
     with sharing(t, up=300), App("removed") as a:
         a.open(t.file)
         wait_for(lambda: list(a.folder.glob(".snifang-*/**/big.bin")), "the first part")
-        a.click("Snifang", 980, (925, 194), (620, 412))
+        a.click("Snifang", 980, (925, 244), (620, 412))
         wait_for(lambda: not a.jobs() and not list(a.folder.iterdir()), "everything to be gone")
         wait_for(lambda: not [f for f in (a.data / "torrents").iterdir() if f.name != "network.dat"], "the helper's own files to go")
 

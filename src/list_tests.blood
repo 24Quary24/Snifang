@@ -1,0 +1,73 @@
+namespace dm
+
+fn row(id: u64, name: str, state: JobState, size: u64) -> Shown {
+    let b = Board { next_id: id }
+    let _ = b.add("https://me:pw@files.example.org:8443/$id?key=secret", "C:/d", [], false, name)
+    b.jobs[0].state = state
+    b.jobs[0].total = size
+    Shown { job: b.jobs[0].clone(), speed: 0, history: [] }
+}
+
+fn rows() -> Vec<Shown> { [row(1, "beta.iso", .Done, 30), row(2, "Alpha film.mp4", .Failed, 10), row(3, "gamma.zip", .Paused, 30), row(4, "Ärger.pdf", .Queued, 20)] }
+
+fn same(a: [u64], b: [u64]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if a[i] != b[i] { return false } }
+    true
+}
+
+test "the list can be put in order" {
+    let r = rows()
+    assert same(listed(r, .All, "", .Newest), [3, 2, 1, 0])
+    assert same(listed(r, .All, "", .Name), [1, 0, 2, 3])
+    // Of the same size, the newer one comes first.
+    assert same(listed(r, .All, "", .Size), [2, 0, 3, 1])
+}
+
+test "a search needs all its words, in the name or the site" {
+    let r = rows()
+    assert same(listed(r, .All, "FILM alpha", .Newest), [1])
+    assert same(listed(r, .All, "  ärger ", .Newest), [3])
+    assert same(listed(r, .All, "example.org", .Newest), [3, 2, 1, 0])
+    assert same(listed(r, .Done, "gamma", .Newest), [])
+    // What is in a link stays out of it.
+    assert same(listed(r, .All, "secret", .Newest), [])
+}
+
+test "the site of a link has no login, port or path" {
+    assert host_of("https://me:p@w@files.example.org:8443/a@b?x=1") == "files.example.org"
+    assert host_of("http://127.0.0.1:80") == "127.0.0.1"
+    assert host_of("https://a.org?u=x@y.org") == "a.org"
+    assert host_of("magnet:?xt=urn:btih:1") == ""
+}
+
+test "picking counts only what is on show" {
+    let s = Screen { rows: rows() }
+    s.pick_rows(true)
+    assert s.chosen().len() == 4
+    s.pick_row(4)
+    assert same(s.chosen(), [3, 2, 1])
+    s.filter = .Failed
+    assert same(s.chosen(), [2])
+    s.filter = .All
+    s.search.set("zip")
+    assert same(s.chosen(), [3])
+    s.select(false)
+    assert s.chosen().is_empty()
+}
+
+test "several are paused, resumed and tried again" {
+    let b = Board {}
+    for r in rows() { b.jobs.push(r.job.clone()) }
+    b.jobs.push(row(5, "live", .Active, 0).job.clone())
+    b.jobs[4].live = true
+    b.jobs.push(row(6, "run", .Active, 0).job.clone())
+    b.do_many(.Pause, .None)
+    assert b.jobs[3].state == .Paused && b.jobs[5].state == .Paused
+    // A recording goes on.
+    assert b.jobs[4].state == .Active && !b.jobs[4].finish
+    b.do_many(.Resume, .Some([4, 1, 2]))
+    assert b.jobs[3].state == .Queued && b.jobs[0].state == .Done && b.jobs[1].state == .Failed && b.jobs[2].state == .Paused
+    b.do_many(.Retry, .None)
+    assert b.jobs[1].state == .Queued && b.jobs[2].state == .Paused
+}

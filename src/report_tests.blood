@@ -1,0 +1,37 @@
+namespace dm
+
+fn broken(name: str, error: str) -> Job {
+    let b = Board {}
+    let _ = b.add("https://me:pw@files.example.org/dir/secret-token", "C:/Users/Ann Lee/Downloads", ["Cookie: sid=hush"], false, name)
+    b.jobs[0].state = .Failed
+    b.jobs[0].error = error.clone()
+    b.jobs[0].part = "C:/Users/Ann Lee/Downloads/$name.dmpart"
+    b.jobs[0].clone()
+}
+
+test "an error keeps what matters and loses what is private" {
+    assert scrub(broken("a.zip", "the server answered with error 404")) == "the server answered with error 404"
+    assert scrub(broken("a.zip", "[youtube] dQw4w9WgXcQ: Private video. Can't show it, isn't public")) == "[youtube] (left out) Private video. Can't show it, isn't public"
+    assert scrub(broken("a.zip", "moved to https://u:p@cdn.example.net/x/y?sig=1 again")) == "moved to (cdn.example.net) again"
+    assert scrub(broken("a.zip", "unable to open C:\\Users\\Ann Lee\\My tax.mp4: Permission denied")) == "unable to open (left out) Permission denied"
+    assert scrub(broken("a.zip", "cannot write 'My tax.mp4' now")) == "cannot write (left out) now"
+    assert scrub(broken("My tax.mp4", "no room for My tax.mp4 here")) == "no room for (left out) here"
+}
+
+test "a report tells nothing private" {
+    let s = Settings { proxy_host: "proxy.home", proxy_user: "ann", proxy_pass: "hush", folder: "C:/Users/Ann Lee/Downloads", logins: [Login { site: "bank.example", user: "ann", pass: "hush" }] }
+    let text = report_text("Windows 11", s, [Tool { version: "2027.01.01" }, Tool { other: true }, Tool {}], .Here, [broken("My tax.pdf", "could not create the folder C:/Users/Ann Lee/Downloads")], 0)
+    for private in ["Ann", "ann", "hush", "secret", "tax", "me:pw", "proxy.home", "bank", "Downloads", "dir"] { assert !text.contains(private) }
+    for known in ["Snifang $VERSION on Windows 11", "yt-dlp 2027.01.01, ffmpeg from the PATH, Deno missing", "files.example.org", ".pdf", "could not create the folder"] { assert text.contains(known) }
+}
+
+test "a report is about one download, or the failed ones" {
+    let jobs: Vec<Job> = []
+    for i in 0..15u64 { let j = broken("f.zip", "error $i"); j.id = i + 1; jobs.push(move j) }
+    jobs[14].state = .Done
+    let all = report_text("x", Settings {}, [], .Never, jobs, 0)
+    assert all.contains("error 13") && all.contains("error 4") && !all.contains("error 3\n") && !all.contains("error 14")
+    let one = report_text("x", Settings {}, [], .Never, jobs, 3)
+    assert one.contains("error 2") && !one.contains("error 13")
+    assert report_text("x", Settings {}, [], .Never, [], 0).contains("No failed downloads")
+}

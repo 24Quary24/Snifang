@@ -75,6 +75,8 @@ pub struct Settings {
     pub ytdlp_auto: bool = true
     pub closing: Closing = .Ask
     pub removing: Removing = .Ask
+    /// The order of the list.
+    pub order: Order = .Newest
     /// Start with Windows, hidden in the tray.
     pub autostart: bool = false
     /// Kept here only so a crash does not lose it. A normal start forgets it.
