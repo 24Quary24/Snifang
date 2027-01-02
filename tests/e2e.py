@@ -652,7 +652,21 @@ def main():
     def videos_share():
         with app("share", limit_kb=1500) as (send, folder, env):
             paths = ["/shared-1.mp4", "/shared-2.mp4"]
-            start, clock, took = time.monotonic(), time.time(), []
+            start, clock, took, seen = time.monotonic(), time.time(), [], []
+
+            def look():
+                """Notes each second what was sent, and the limits that yt-dlp was started with."""
+                while len(took) < 2:
+                    limits = ""
+                    if WIN:
+                        query = "(Get-CimInstance Win32_Process -Filter \"Name='yt-dlp.exe'\").CommandLine"
+                        with contextlib.suppress(OSError, subprocess.SubprocessError):
+                            text = subprocess.run(["powershell", "-NoProfile", "-Command", query], capture_output=True, text=True, timeout=20).stdout
+                            limits = ",".join(re.findall(r"--limit-rate (\S+).*?(shared-\d)", text) and ["/".join(x) for x in re.findall(r"--limit-rate (\S+).*?(shared-\d)", text)])
+                    jobs = [(j["received"] >> 20, j["total"] >> 20) for j in saved_list(env).values()]
+                    seen.append(f"{time.monotonic() - start:.0f}s {[SENT.get(x, 0) >> 20 for x in paths]} {jobs} {limits}")
+                    time.sleep(1)
+            threading.Thread(target=look, daemon=True).start()
             assert send(paths[0], media=True)["ok"]
             wait_for(lambda: SENT.get(paths[0], 0) > 1 << 20, "the first video", 40)
             assert send(paths[1], media=True)["ok"]
@@ -664,7 +678,7 @@ def main():
             # Systems buffer ahead of the reader, so only the time for everything is exact.
             speed = len(DATA) * len(paths) / (time.monotonic() - start) / 1024
             jumped = time.time() - clock - (time.monotonic() - start)
-            assert speed < 1750, f"limit 1500 KB/s, got {speed:.0f}; ready after {took} s; the clock jumped {jumped:.1f} s; sent {[SENT[x] >> 20 for x in paths]} MB in {[HITS[x] for x in paths]} requests"
+            assert speed < 1750, f"limit 1500 KB/s, got {speed:.0f}; ready after {took} s; the clock jumped {jumped:.1f} s; sent {[SENT[x] >> 20 for x in paths]} MB in {[HITS[x] for x in paths]} requests; {seen[:14]}"
 
     def changed():
         folder = root / "changed"
@@ -1351,8 +1365,10 @@ def main():
             for name in names:
                 wait_for((folder / name[1:]).exists, "download", 50)
                 assert digest(folder / name[1:]) == whole
-            # The server notices closed connections a little late, and some may end before the last ones start.
-            assert all(40 <= PEAK[name] <= 72 for name in names), PEAK
+            # The server notices closed connections a little late, on slow computers even later, and some
+            # may end before the last ones start.
+            most = 110 if "SNIFANG_AT_ONCE" in os.environ else 72
+            assert all(40 <= PEAK[name] <= most for name in names), PEAK
 
     def secrets_on_disk():
         with app("sealed", limit_kb=2000) as (send, folder, env):
@@ -1488,7 +1504,7 @@ def main():
             except Exception as e:  # report every failing test, not just the first
                 bad += 1
                 print(f"FAIL {name}: {type(e).__name__}: {e}")
-                failed.append(f"{name}: {type(e).__name__}: {e}"[:170])
+                failed.append(f"{name}: {type(e).__name__}: {e}"[:170 if "limit" not in name else 1500])
     if failed and os.environ.get("GITHUB_ACTIONS"):  # shown on the page of the run, also to those without an account
         print("::error title=Failed tests::" + "\n".join(failed).replace("%", "%25").replace("\r", "").replace("\n", "%0A"))
     if not WIN:

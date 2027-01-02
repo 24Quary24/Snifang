@@ -3,6 +3,7 @@
 Usage: python -I tests/zen.py build/snifang.exe [dist/snifang.xpi] [--youtube | --x] [--firefox]
 Needs ffmpeg and yt-dlp. Adds the app's own browser entry to the registry for the test if it is missing.
 """
+import contextlib
 import base64
 import hashlib
 import http.server
@@ -546,9 +547,17 @@ def main():
             f = wait_for(lambda: [f for f in set(got.glob("*")) - old if f.is_file()], "the video", 30)[0]
             assert f.stat().st_size > 1_000_000, f
 
+        def show(url):
+            """Opens a page with videos. Now and then the browser itself loads none of them, and then it gets another try."""
+            for _ in range(4):
+                z.do("WebDriver:Navigate", url=url)
+                with contextlib.suppress(AssertionError):
+                    return wait_for(lambda: z.js("return [...document.querySelectorAll('video')].some((v) => v.readyState > 0)"), "a video", 6)
+            raise AssertionError("the browser loads no videos")
+
         def feeds():
             z.do("WebDriver:SwitchToWindow", handle=page)
-            z.do("WebDriver:Navigate", url=f"http://test.instagram.com:{site.server_port}/feed")
+            show(f"http://test.instagram.com:{site.server_port}/feed")
 
             def listed():
                 nonlocal tab
@@ -563,7 +572,7 @@ def main():
 
         def reels():
             z.do("WebDriver:SwitchToWindow", handle=page)
-            z.do("WebDriver:Navigate", url=f"http://test.instagram.com:{site.server_port}/reels/Reel1111/")
+            show(f"http://test.instagram.com:{site.server_port}/reels/Reel1111/")
             jobs = lambda: [j["url"] for j in json.loads((home / "Snifang" / "downloads.json").read_text("utf-8"))]
             for n, code in ((0, "Reel1111"), (1, "Reel2222"), (2, "Reel3333"), (1, "Reel2222")):
                 z.js("document.getElementById('s').scrollTo({ top: innerHeight * arguments[0], behavior: 'instant' })", n)
