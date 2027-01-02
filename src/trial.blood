@@ -12,7 +12,7 @@ fn trial_file(dir: str) -> str { std.path.join(dir, "update-trial.txt") }
 /// Holds the number of the last version that did not work.
 fn failed_file(dir: str) -> str { std.path.join(dir, "update-failed.txt") }
 
-fn addon_file(exe: str) -> str { std.path.join(std.path.parent(plain_path(exe)) ?? ".", "snifang.xpi") }
+pub fn addon_file(exe: str) -> str { std.path.join(std.path.parent(plain_path(exe)) ?? ".", "snifang.xpi") }
 
 pub fn on_trial(exe: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists("${plain_path(exe)}.old") ?? false }
 
@@ -40,6 +40,18 @@ pub fn note_trial(dir: str, version: str, hide: bool) needs { std.sys.Fs } {
 
 pub fn trial_version(dir: str) -> str needs { std.sys.Fs } { (std.sys.Fs.read_text(trial_file(dir)) ?? "").split(" ")[0].clone() }
 
+pub fn drop_trial(dir: str) needs { std.sys.Fs } { std.sys.Fs.remove(trial_file(dir)) ?? () }
+
+/// Puts the program `fresh` in the place of `exe`, which is kept as `old`. Keeps trying for five seconds,
+/// since a virus scanner may be holding one of them.
+pub fn swapped(exe: str, fresh: str, old: str) -> bool needs { Native, std.tasks.Tasks } {
+    for _ in 0..25u64 {
+        if Native.swap(std.sys.utf8_to_utf16_nul(exe), std.sys.utf8_to_utf16_nul(fresh), std.sys.utf8_to_utf16_nul(old)) == 1 { return true }
+        std.tasks.sleep(std.time.millis(200)) ?? ()
+    }
+    false
+}
+
 /// Puts the old version back and starts it. False if there is none, or a Snifang is running.
 pub fn go_back(exe: str) -> bool needs { Native, std.sys.Fs, std.sys.Env, std.tasks.Tasks } {
     let dir = app_dir()
@@ -49,11 +61,7 @@ pub fn go_back(exe: str) -> bool needs { Native, std.sys.Fs, std.sys.Env, std.ta
     if on_trial(exe) {
         let note = std.sys.Fs.read_text(trial_file(dir)) ?? "tray"
         let w = os_path(exe)
-        // A virus scanner may be holding the new program.
-        for _ in 0..25u64 {
-            if Native.swap(std.sys.utf8_to_utf16_nul(w), std.sys.utf8_to_utf16_nul("$w.old"), std.sys.utf8_to_utf16_nul("$w.gone")) == 1 { done = true; break }
-            std.tasks.sleep(std.time.millis(200)) ?? ()
-        }
+        done = swapped(w, "$w.old", "$w.gone")
         if done {
             std.sys.Fs.rename("${addon_file(exe)}.old", addon_file(exe)) ?? ()
             std.sys.Fs.write_atomic(failed_file(dir), std.bytes.of_str(note.split(" ")[0].clone())) ?? ()

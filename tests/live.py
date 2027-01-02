@@ -124,7 +124,7 @@ def main():
             def enough():
                 job = self.job()
                 assert job["state"] != "Failed", job["error"]
-                return job["live"] and sum(f.stat().st_size for f in self.folder.glob(".snifang-*/*")) >= least
+                return job["live"] and sum(f.stat().st_size for f in [*self.folder.glob(".snifang-*/*"), *self.folder.glob("*.mp4")]) >= least
             wait_for(enough, "the recording")
 
         def done(self, seconds=60):
@@ -193,8 +193,11 @@ def main():
             a.stop()
             path = pathlib.Path(a.done()["path"])
             codecs, seconds, form = probe(path)
-            assert path.suffix == ".mp4" and "mp4" in form and codecs == BOTH and seconds > 3, (path, codecs, seconds, form)
-            assert a.files() == [path.name], a.files()
+            assert path.suffix == ".mp4" and "mp4" in form and codecs == BOTH, (path, codecs, seconds, form)
+            # Some builds of ffmpeg crash while they read a live mpd. The recording then goes on in another file.
+            parts = [probe(a.folder / n) for n in a.files()] if kind == "mpd" else [(codecs, seconds, form)]
+            assert sum(p[1] for p in parts) > 3 and all(p[0] == BOTH for p in parts), parts
+            assert path.name in a.files() and (kind == "mpd" or len(a.files()) == 1), a.files()
 
     def ends():
         url = cast("ends", "m3u8", 25)

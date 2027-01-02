@@ -84,9 +84,10 @@ int snifang_open(const wchar_t *path, const wchar_t *args) {
 
 /* Puts a new program in the place of the running one. The running one is kept as `old`. */
 int snifang_swap(const wchar_t *exe, const wchar_t *fresh, const wchar_t *old) {
-    if (!MoveFileExW(exe, old, MOVEFILE_REPLACE_EXISTING)) return 0;
+    /* None in its place: an earlier try could not put it back. */
+    if (!MoveFileExW(exe, old, MOVEFILE_REPLACE_EXISTING) && GetFileAttributesW(exe) != INVALID_FILE_ATTRIBUTES) return 0;
     if (MoveFileExW(fresh, exe, 0)) return 1;
-    MoveFileExW(old, exe, 0);
+    for (int i = 0; i < 20 && !MoveFileExW(old, exe, 0); i++) Sleep(50);
     return 0;
 }
 

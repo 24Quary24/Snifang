@@ -50,7 +50,7 @@
 - **Lives in the tray** if you like, and can start with Windows, so no download is missed.
 - **Removing asks first:** off the list only, or the file to the Recycle Bin too. It can remember your choice.
 - **Speed test** with 8 connections at once, the way downloads use your line.
-- **Updates itself** with one click, after verifying the file's checksum.
+- **Updates itself** with one click, after checking that it was signed by its maker. If a new version doesn't work on your computer, the one before comes back.
 - **Stays out of the way.** Downloading, joining and unpacking run at low priority.
 
 <br clear="right">

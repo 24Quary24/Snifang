@@ -124,7 +124,7 @@ fn is_signed(files: [(str, str)], a: Asset) -> bool {
     false
 }
 
-fn install(s: Settings, u: Update, exe: str, dir: str, keys: [str]) -> Option<str> needs { WinHttp, Native, std.sys.Fs } {
+fn install(s: Settings, u: Update, exe: str, dir: str, keys: [str]) -> Option<str> needs { WinHttp, Native, std.sys.Fs, std.tasks.Tasks } {
     let session = open_session(s) catch { e => return .Some(e.text()) }
     defer { let _ = WinHttp.close(session) }
     let here = plain_path(exe)
@@ -142,8 +142,12 @@ fn install(s: Settings, u: Update, exe: str, dir: str, keys: [str]) -> Option<st
     let w = os_path(exe)
     // A running program can be renamed, but on Windows not replaced.
     note_trial(dir, u.version, false)
-    if Native.swap(std.sys.utf8_to_utf16_nul(w), std.sys.utf8_to_utf16_nul("$w.new"), std.sys.utf8_to_utf16_nul("$w.old")) != 1 { return .Some("the app could not be replaced") }
-    .None
+    if swapped(w, "$w.new", "$w.old") { return .None }
+    // Nothing of the new version may stay.
+    if u.addon.is_some() { std.sys.Fs.rename("${addon_file(exe)}.old", addon_file(exe)) ?? () }
+    std.sys.Fs.remove("$here.new") ?? ()
+    drop_trial(dir)
+    .Some("the app could not be replaced")
 }
 
 fn look(s: Settings, feed: str, files: str) -> (Option<Update>, str) needs { WinHttp, Native } {

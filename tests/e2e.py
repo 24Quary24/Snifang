@@ -755,6 +755,9 @@ def main():
             with contextlib.suppress(OSError):  # it is being replaced, or scanned
                 return program.read_bytes()
 
+        # Windows lets nobody rename a file that is open like this, as a virus scanner may have it.
+        held = program.open("rb") if kind == "held" else None
+
         try:
             with app(kind, program=program, feed=f"{base}/{kind}", auto_update=True):
                 if kind == "damaged":
@@ -782,6 +785,11 @@ def main():
                     assert HITS[f"/{kind}/{RELEASED}"] == 1, "installed it again"
                     assert len(running(program)) == 1, running(program)
                     return
+                if held:
+                    wait_for(lambda: HITS.get(f"/held/{RELEASED}"), "download of the update")
+                    time.sleep(2)
+                    assert not WIN or program.read_bytes() == before, "replaced while held, so this tests nothing"
+                    held.close()
                 wait_for(lambda: now() == server.fresh, "new program in place")
                 assert (place / "snifang.xpi").read_bytes() == b"new extension"
                 wait_for(lambda: HITS.get(f"/{kind}/feed", 0) > 1, "start of the new version")
