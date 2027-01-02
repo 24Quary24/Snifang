@@ -1,0 +1,16 @@
+namespace dm
+
+const PAPER: str = "snifang 99.0.0\nba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  snifang.exe\nsignature 6efde05e6830c88b27d8b805ed6222dbc6d4d4356b4b486809c1d123414349070ed157f7a857a4b2cebb69cd3563e1cd897c299e7e4d731a1e0b68cf6ac7520a\n"
+
+test "only what the maker signed for this version is accepted" {
+    let files = signed_files(PAPER, "99.0.0", TESTER[0..1]) ?? []
+    assert files.len() == 1 && files[0].0 == "snifang.exe"
+    assert files[0].1 == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    // Another key, another version, another file, and no signature at all.
+    assert signed_files(PAPER, "99.0.0", MAKER[0..2]).is_none()
+    assert signed_files(PAPER, "98.0.0", TESTER[0..1]).is_none()
+    assert signed_files(PAPER.replace("ba7816", "ba7817"), "99.0.0", TESTER[0..1]).is_none()
+    assert signed_files(PAPER.replace("snifang.exe", "snifang.xpi"), "99.0.0", TESTER[0..1]).is_none()
+    assert signed_files(PAPER[0..90], "99.0.0", TESTER[0..1]).is_none()
+    for bad in ["", "\nsignature ", "snifang 99.0.0\nsignature zz"] { assert signed_files(bad, "99.0.0", TESTER[0..1]).is_none() }
+}

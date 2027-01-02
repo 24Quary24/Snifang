@@ -8,6 +8,14 @@ pub struct Note { pub version: str, pub app: Vec<str>, pub addon: Vec<str> }
 pub fn notes() -> Vec<Note> {
     [
         Note {
+            version: "0.12.0"
+            app: [
+                "If a new version does not start or crashes at once, the one before comes back by itself."
+                "Updates are signed. Snifang refuses any that were not made by its maker."
+            ]
+            addon: []
+        }
+        Note {
             version: "0.11.2"
             app: ["Pictures and other files without an ending in their name get the right one."]
             addon: [

@@ -1,0 +1,74 @@
+# Tests every change. It builds the app without the part for torrents, which takes too long here.
+name: Tests
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  BLOOD_CPU: x86-64
+  BLOOD: https://github.com/anomalyco/blood/releases/download/v0.0.29
+jobs:
+  extension:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: node --test tests/classify.test.mjs
+
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Blood
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLo blood.zip "$BLOOD/blood-0.0.29-windows-x86_64.zip"
+          echo "d171ec135ccffc0ef69a218c25bcb349578775ad614adc26799cbc832d1388bb *blood.zip" | sha256sum -c
+          mkdir blood && cd blood && 7z x -y ../blood.zip > /dev/null
+          B=$(find . -name blood.exe | head -1); cygpath -w "$(cd "$(dirname "$B")" && pwd)" >> "$GITHUB_PATH"
+          echo 'C:\Program Files\LLVM\bin' >> "$GITHUB_PATH"
+      - run: blood --version && clang --version && python --version
+      - run: blood check --all-errors
+      - run: blood test
+      - run: mkdir -p build && blood build dm.main -o build/snifang.exe
+      - run: python -I tests/e2e.py build/snifang.exe
+
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Libraries
+        run: |
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --batch --yes --dearmor -o /etc/apt/keyrings/llvm.gpg
+          echo "deb [signed-by=/etc/apt/keyrings/llvm.gpg] https://apt.llvm.org/jammy/ llvm-toolchain-jammy-20 main" | sudo tee /etc/apt/sources.list.d/llvm.list
+          sudo apt-get update -q
+          sudo apt-get install -yq clang-20 lld-20 llvm-20 libwayland-dev wayland-protocols libx11-dev libx11-xcb-dev libxcb1-dev 'libxcb-*-dev' \
+            libxkbcommon-dev libxkbcommon-x11-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libdbus-1-dev libcurl4-openssl-dev \
+            xvfb xdotool x11-utils imagemagick mesa-vulkan-drivers fonts-dejavu fonts-inter libarchive-tools dbus dbus-x11 xclip ffmpeg desktop-file-utils xdg-utils
+      - name: Blood
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLo blood.tar.gz "$BLOOD/blood-0.0.29-linux-x86_64.tar.gz"
+          echo "9b79537d6096747979ea1d63d92a14aacd4a041ab8e1b4c6e8e74329ab421083  blood.tar.gz" | sha256sum -c
+          mkdir blood && tar -xzf blood.tar.gz -C blood
+          dirname "$(find "$PWD/blood" -type f -name blood | head -1)" >> "$GITHUB_PATH"
+          echo /usr/lib/llvm-20/bin >> "$GITHUB_PATH"
+          curl -fsSLo wgpu.zip "https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip"
+          echo "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a  wgpu.zip" | sha256sum -c
+          mkdir wgpu && unzip -q wgpu.zip -d wgpu
+          # Only the static library, so that it becomes part of the app.
+          sudo cp -r wgpu/include/* /usr/local/include/ && sudo cp wgpu/lib/*.a /usr/local/lib/
+      - run: blood --version && clang --version && python3 --version
+      - run: blood test
+      - run: mkdir -p build && blood build dm.main -o build/snifang
+      - run: ulimit -n 8192; python3 tests/e2e.py build/snifang

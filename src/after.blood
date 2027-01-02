@@ -68,16 +68,22 @@ pub fn is_crash(code: u64) -> bool {
 }
 
 /// Waits beside the real program and starts it again, in the tray, if it crashes.
-pub fn watch_over(id: u64, before: u64) -> u8 needs { Native, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+pub fn watch_over(exe: str, id: u64, before: u64, fake: str) -> u8 needs { Native, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, std.tasks.Tasks } {
     let clock = std.time.Timer.start()
     let code = Native.wait_exit(id.to_u32()).to_u64()
     end_recorders(tools_dir())
-    if !is_crash(code) { return 0 }
+    if !is_crash(code) {
+        // It may have closed to let a new version start.
+        stand_by(exe, fake)
+        return 0
+    }
     let crashes = if clock.elapsed_ms() > 600_000 { 1 } else { before + 1 }
     let file = std.path.join(app_dir(), "crashes.txt")
     let old = std.sys.Fs.read_text(file) ?? ""
     if old.len() > 20_000 { old = "" }
     std.sys.Fs.write_atomic(file, std.bytes.of_str("${old}${now_s()} version $VERSION code $code\n")) ?? ()
+    // A new version that crashes at once gives its place back.
+    if on_trial(exe) && go_back(exe) { return 0 }
     if crashes > MOST_CRASHES { return 0 }
     let _ = Native.run_self(std.sys.utf8_to_utf16_nul("--again $crashes"))
     0

@@ -21,8 +21,8 @@ int snifang_exe(char *out, size_t cap) {
     if (n <= 0 || (size_t)n >= cap - 1) return 0;
     out[n] = 0;
     /* After an update the running file has another name. */
-    static const char *const ends[] = { " (deleted)", ".old" };
-    for (int i = 0; i < 2; i++) { size_t k = strlen(ends[i]); if ((size_t)n > k && !strcmp(out + n - k, ends[i])) { n -= (ssize_t)k; out[n] = 0; } }
+    static const char *const ends[] = { " (deleted)", ".old", ".gone" };
+    for (int i = 0; i < 3; i++) { size_t k = strlen(ends[i]); if ((size_t)n > k && !strcmp(out + n - k, ends[i])) { n -= (ssize_t)k; out[n] = 0; } }
     return 1;
 }
 

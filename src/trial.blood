@@ -1,0 +1,92 @@
+/// After an update the version before stays for a while, as "snifang.exe.old". If the new one does not
+/// start, or crashes at once, the old one takes its place again.
+namespace dm
+
+/// A new version that ran this long is fine.
+pub fn trial_ms(fake: str) -> u64 { if fake.is_empty() { 20_000 } else { 5_000 } }
+/// How long it may take to start at all. Virus scanners look at new programs first.
+fn start_ms(fake: str) -> u64 { if fake.is_empty() { 90_000 } else { 10_000 } }
+
+/// Holds the number of the new version while it is on trial, and "tray" if it has no window.
+fn trial_file(dir: str) -> str { std.path.join(dir, "update-trial.txt") }
+/// Holds the number of the last version that did not work.
+fn failed_file(dir: str) -> str { std.path.join(dir, "update-failed.txt") }
+
+fn addon_file(exe: str) -> str { std.path.join(std.path.parent(plain_path(exe)) ?? ".", "snifang.xpi") }
+
+pub fn on_trial(exe: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists("${plain_path(exe)}.old") ?? false }
+
+/// The new version works, so the old one can go.
+pub fn settle(exe: str, dir: str) needs { std.sys.Fs } {
+    let here = plain_path(exe)
+    // The old program may still be running to watch over this. It can be renamed then, but not deleted.
+    std.sys.Fs.rename("$here.old", "$here.gone") ?? ()
+    std.sys.Fs.remove("${addon_file(exe)}.old") ?? ()
+    std.sys.Fs.remove(trial_file(dir)) ?? ()
+}
+
+/// The version that did not work on this computer, if it is newer than this one.
+pub fn failed_version(dir: str) -> Option<str> needs { std.sys.Fs } {
+    let v = std.sys.Fs.read_text(failed_file(dir)) ?? return .None
+    if newer(v, VERSION) { return .Some(v.trim().clone()) }
+    std.sys.Fs.remove(failed_file(dir)) ?? ()
+    .None
+}
+
+/// Notes before closing whether the new version should start in the tray.
+pub fn note_trial(dir: str, version: str, hide: bool) needs { std.sys.Fs } {
+    std.sys.Fs.write_atomic(trial_file(dir), std.bytes.of_str(if hide { "$version tray" } else { version.clone() })) ?? ()
+}
+
+pub fn trial_version(dir: str) -> str needs { std.sys.Fs } { (std.sys.Fs.read_text(trial_file(dir)) ?? "").split(" ")[0].clone() }
+
+/// Puts the old version back and starts it. False if there is none, or a Snifang is running.
+pub fn go_back(exe: str) -> bool needs { Native, std.sys.Fs, std.sys.Env, std.tasks.Tasks } {
+    let dir = app_dir()
+    // With the lock in hand, nobody else starts or does the same.
+    let lock = take_lock() ?? return false
+    let done = false
+    if on_trial(exe) {
+        let note = std.sys.Fs.read_text(trial_file(dir)) ?? "tray"
+        let w = os_path(exe)
+        // A virus scanner may be holding the new program.
+        for _ in 0..25u64 {
+            if Native.swap(std.sys.utf8_to_utf16_nul(w), std.sys.utf8_to_utf16_nul("$w.old"), std.sys.utf8_to_utf16_nul("$w.gone")) == 1 { done = true; break }
+            std.tasks.sleep(std.time.millis(200)) ?? ()
+        }
+        if done {
+            std.sys.Fs.rename("${addon_file(exe)}.old", addon_file(exe)) ?? ()
+            std.sys.Fs.write_atomic(failed_file(dir), std.bytes.of_str(note.split(" ")[0].clone())) ?? ()
+            std.sys.Fs.remove(trial_file(dir)) ?? ()
+            std.sys.Fs.Lock.release(move lock)
+            let _ = Native.open_file(std.sys.utf8_to_utf16_nul(w), std.sys.utf8_to_utf16_nul(if note.ends_with("tray") { "--tray" } else { "" }))
+            return true
+        }
+    }
+    std.sys.Fs.Lock.release(move lock)
+    false
+}
+
+/// The lock that only one Snifang can have. Another one may look at it for a moment, so this tries twice.
+pub fn take_lock() -> Option<std.sys.Fs.Lock> needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } {
+    for i in 0..4u64 {
+        let got = std.sys.Fs.try_lock_path(lock_file()) catch { _ => return .None }
+        if move got is .Some(l) { return .Some(move l) }
+        std.tasks.sleep(std.time.millis(60)) ?? ()
+    }
+    .None
+}
+
+/// The helper of the old version stays until the new one has proved itself.
+pub fn stand_by(exe: str, fake: str) needs { Native, std.sys.Fs, std.sys.Env, std.sys.Clock, std.tasks.Tasks } {
+    let clock = std.time.Timer.start()
+    let seen = false
+    while on_trial(exe) && clock.elapsed_ms() < 600_000 {
+        std.tasks.sleep(std.time.millis(300)) ?? ()
+        let got = std.sys.Fs.try_lock_path(lock_file()) catch { _ => return }
+        if move got is .Some(l) {
+            std.sys.Fs.Lock.release(move l)
+            if (seen || clock.elapsed_ms() > start_ms(fake)) && go_back(exe) { return }
+        } else { seen = true }
+    }
+}

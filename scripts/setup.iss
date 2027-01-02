@@ -52,6 +52,8 @@ Filename: "{app}\snifang.exe"; Description: "Start Snifang"; Flags: nowait posti
 [UninstallDelete]
 Type: files; Name: "{app}\snifang.exe.old"
 Type: files; Name: "{app}\snifang.exe.new"
+Type: files; Name: "{app}\snifang.exe.gone"
+Type: files; Name: "{app}\snifang.xpi.old"
 
 [Code]
 const

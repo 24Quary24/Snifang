@@ -1,0 +1,52 @@
+/// Updates have to be signed by the maker of Snifang. So whoever gets into the project's GitHub page
+/// still cannot give the app other programs. `scripts/sign.py` makes the signature.
+namespace dm
+
+/// The file of a release that lists the others: first "snifang VERSION", then a line with the checksum
+/// and the name of each file, and at last "signature " with the signature of everything above.
+pub const SIGNED_FILE: str = "signed.txt"
+/// The second key is a spare one, in case the first is lost or stolen.
+const MAKER: [str; 2] = ["161d2730061b9e31e6fe4268a279d53cb5c0cda54a9a313b43dbb78355cf6857", "187f7b46f37749152ccf94f6c613cdfebf0ac67e9dc1c909dad2a887d6e877b4"]
+/// The tests sign with this one. It only counts for updates from this computer itself.
+const TESTER: [str; 1] = ["5d358b8fd7c5edd66036d4f72ad2ab5f9ecfe34bca3eedd71e7a9a15e02dacc3"]
+
+/// Turns hexadecimal digits into bytes, or nothing if they are not just that.
+fn unhex(text: str) -> Option<Vec<u8>> {
+    if text.len() % 2 != 0 { return .None }
+    let out: Vec<u8> = []
+    let half: u8 = 0
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        let d: u8 = if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else { return .None }
+        if i % 2 == 0 { half = d } else { out.push(half * 16 + d) }
+    }
+    .Some(out)
+}
+
+fn signed_with(key: str, text: str, signature: [u8]) -> bool {
+    let k = unhex(key) ?? return false
+    if k.len() != 32 || signature.len() != 64 { return false }
+    let fixed: [u8; 32] = [0; 32]
+    for i in 0..32u64 { fixed[i] = k[i] }
+    std.crypto.ed25519_verify_bytes(fixed, std.bytes.of_str(text), signature) is .Valid
+}
+
+/// The checksum of each file that the maker signed for this very version. Nothing if the signature is
+/// wrong, or belongs to another version.
+pub fn signed_files(text: str, version: str, keys: [str]) -> Option<Vec<(str, str)>> {
+    let at = text.find("\nsignature ") ?? return .None
+    let list = text[0..at + 1].clone()
+    let signature = unhex(text[at + 11..text.len()].trim().clone()) ?? return .None
+    let good = false
+    for k in keys { if signed_with(k, list, signature) { good = true } }
+    if !good { return .None }
+    let rows = list.lines()
+    if rows.len() < 2 || rows[0] != "snifang $version" { return .None }
+    let out: Vec<(str, str)> = []
+    for i in 1..rows.len() {
+        let w = rows[i].split("  ")
+        if w.len() != 2 || w[0].len() != 64 { return .None }
+        out.push((w[1].clone(), w[0].clone()))
+    }
+    .Some(out)
+}

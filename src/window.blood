@@ -28,10 +28,11 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
     let was_hidden = false
     board.with { mut b => b.tools_coming = missing && b.settings.ytdlp_auto && may_fetch(fake) }
     let speed = std.sync.Mutex.new(Speed {})
+    let data = app_dir()
     scope {
         let keeper = fork { watch_tools(board, tool, tools, tar, fake) }
         let gauge = fork { watch_speed(board, speed, fake) }
-        let scout = fork { watch_updates(board, news, exe, fake) }
+        let scout = fork { watch_updates(board, news, exe, data, fake) }
         let sharer = fork { watch_torrents(board, tools, torrents, hidden) }
         let crew = fork { std.tasks.for_n_unordered(MOST_AT_ONCE, MOST_AT_ONCE, { _w => work(board, tar, tools, torrents) }) }
         let s = Screen {}
@@ -142,7 +143,8 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
                         if !save_if_changed(board, file) { s.note = "The list could not be saved. Is the disk full?" }
                         empty_trash(board)
                         if recycle_torrents(board) is .Some(why) { s.note = why }
-                        let ready = news.with { n =>
+                        let ready = news.with { mut n =>
+                            n.alive = true
                             s.update = n.found.clone()
                             s.updating = n.busy || n.ready
                             s.update_problem = n.problem.clone()

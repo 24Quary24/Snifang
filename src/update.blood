@@ -1,7 +1,7 @@
 /// Finds new versions on the project's GitHub page and puts them in place.
 namespace dm
 
-pub const VERSION: str = "0.11.2"
+pub const VERSION: str = "0.12.0"
 /// The extension that goes with this app. An older one in the browser is called out.
 /// `scripts/pack.py` checks that it is the number in the extension's manifest.
 pub const ADDON: str = "0.8.4"
@@ -19,7 +19,7 @@ pub struct Asset { pub name: str, pub browser_download_url: str, pub digest: Opt
 struct Release { tag_name: str, published_at: str = "", assets: Vec<Asset> }
 
 @derive(Eq, Show)
-pub struct Update { pub version: str, pub app: Asset, pub addon: Option<Asset> }
+pub struct Update { pub version: str, pub app: Asset, pub addon: Option<Asset>, pub signed: Option<Asset> = .None }
 
 /// What the window and the background check tell each other.
 pub struct News {
@@ -33,6 +33,8 @@ pub struct News {
     pub busy: bool = false
     /// The new program is in place, so this one should close and start it.
     pub ready: bool = false
+    /// The window of this program works.
+    pub alive: bool = false
 }
 
 /// "v1.2.3" as numbers, or nothing when it is not a plain version. The extension in Mozilla's
@@ -68,15 +70,17 @@ pub fn read_release(text: str, files: str) -> Option<Update> {
     if !newer(r.tag_name, VERSION) { return .None }
     let app: Option<Asset> = .None
     let addon: Option<Asset> = .None
+    let signed: Option<Asset> = .None
     for a in r.assets {
         if !a.browser_download_url.starts_with(files) || checksum(a).is_none() { continue }
         if a.name == APP_FILE { app = .Some(a.clone()) }
         if a.name == "snifang.xpi" { addon = .Some(a.clone()) }
+        if a.name == SIGNED_FILE { signed = .Some(a.clone()) }
     }
     let .Some(program) = app else { return .None }
     let v = r.tag_name.clone()
     if v.starts_with("v") { v = v[1..v.len()].clone() }
-    .Some(Update { version: v, app: program, addon })
+    .Some(Update { version: v, app: program, addon, signed })
 }
 
 fn fetch(session: u64, url: str, most: u64) -> Vec<u8> needs { WinHttp } fails { NetError } {
@@ -114,17 +118,30 @@ fn store(session: u64, a: Asset, path: str) -> Option<str> needs { WinHttp, std.
     .None
 }
 
-fn install(s: Settings, u: Update, exe: str) -> Option<str> needs { WinHttp, Native, std.sys.Fs } {
+/// Whether the maker signed exactly this file.
+fn is_signed(files: [(str, str)], a: Asset) -> bool {
+    for f in files { if f.0 == a.name { return f.1 == (checksum(a) ?? "") } }
+    false
+}
+
+fn install(s: Settings, u: Update, exe: str, dir: str, keys: [str]) -> Option<str> needs { WinHttp, Native, std.sys.Fs } {
     let session = open_session(s) catch { e => return .Some(e.text()) }
     defer { let _ = WinHttp.close(session) }
     let here = plain_path(exe)
+    let .Some(paper) = u.signed else { return .Some("the update is not signed") }
+    let text: Option<str> = try std.text.from_utf8(fetch(session, paper.browser_download_url, 20_000) catch { e => return .Some(e.text()) })
+    let files = signed_files(text ?? "", u.version, keys) ?? return .Some("the signature of the update is wrong")
+    if !is_signed(files, u.app) { return .Some("the signature of the update is wrong") }
+    if u.addon is .Some(a) { if !is_signed(files, a) { return .Some("the signature of the update is wrong") } }
     if store(session, u.app, "$here.new") is .Some(why) { return .Some(why) }
     if u.addon is .Some(a) {
-        let file = std.path.join(std.path.parent(here) ?? ".", "snifang.xpi")
+        let file = addon_file(exe)
+        let _ = try std.sys.Fs.copy_file(file, "$file.old")
         if store(session, a, file) is .Some(why) { return .Some(why) }
     }
     let w = os_path(exe)
     // A running program can be renamed, but on Windows not replaced.
+    note_trial(dir, u.version, false)
     if Native.swap(std.sys.utf8_to_utf16_nul(w), std.sys.utf8_to_utf16_nul("$w.new"), std.sys.utf8_to_utf16_nul("$w.old")) != 1 { return .Some("the app could not be replaced") }
     .None
 }
@@ -146,20 +163,25 @@ fn look(s: Settings, feed: str, files: str) -> (Option<Update>, str) needs { Win
 }
 
 /// Checks at the start and every hour, and installs when told to, until the app closes.
-pub fn watch_updates(board: std.sync.Mutex<Board>, news: std.sync.Mutex<News>, exe: str, fake: str)
+pub fn watch_updates(board: std.sync.Mutex<Board>, news: std.sync.Mutex<News>, exe: str, dir: str, fake: str)
     needs { WinHttp, Native, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     // Tests name their own server in `fake`. They must never reach the real one.
     let feed = if fake.is_empty() { FEED.clone() } else { "$fake/feed" }
     let files = if fake.is_empty() { FILES.clone() } else { "$fake/" }
     let off = !fake.is_empty() && !fake.starts_with("http://127.0.0.1:")
     let next: u64 = 0
-    let ticks: u64 = 0
+    let clock = std.time.Timer.start()
+    // This version may be a new one that still has to prove itself.
+    let proved = !on_trial(exe)
+    let leftover: u64 = 50
+    let failed = failed_version(dir) ?? ""
+    if !failed.is_empty() { news.with { mut n => n.problem = "version $failed did not work on this computer, so this one is back" } }
     // After a failed installation, the next try by itself waits as long as a check.
     let again: u64 = 0
     while !board.with({ b => b.quit }) {
+        if !proved && clock.elapsed_ms() > trial_ms(fake) && news.with({ n => n.alive }) { settle(exe, dir); proved = true; leftover = 50 }
         // The program that was replaced may need a moment to close before it can be deleted.
-        if ticks < 50 { std.sys.Fs.remove("${plain_path(exe)}.old") ?? () }
-        ticks += 1
+        if leftover > 0 { leftover -= 1; std.sys.Fs.remove("${plain_path(exe)}.gone") ?? () }
         let (s, idle) = board.with { b =>
             let busy = false
             for j in b.jobs { if j.state == .Active || j.state == .Queued { busy = true } }
@@ -172,12 +194,13 @@ pub fn watch_updates(board: std.sync.Mutex<Board>, news: std.sync.Mutex<News>, e
             news.with { mut n => n.said = said; if found is .Some(u) { n.found = .Some(u) } }
         }
         let job: Option<Update> = news.with { mut n =>
-            let go = n.go || (s.auto_update && idle && s.after == .Nothing && now_s() >= again)
-            n.go = false
-            if go && !n.ready && n.found.is_some() { n.busy = true; n.problem = ""; n.found.clone() } else { .None }
+            let same = if n.found is .Some(u) { u.version == failed } else { false }
+            let go = n.go || (s.auto_update && idle && !same && s.after == .Nothing && now_s() >= again)
+            if proved { n.go = false }
+            if go && proved && !n.ready && n.found.is_some() { n.busy = true; n.problem = ""; n.found.clone() } else { .None }
         }
         if job is .Some(u) {
-            let wrong = install(s, u, exe)
+            let wrong = install(s, u, exe, dir, if fake.is_empty() { MAKER[0..2] } else { TESTER[0..1] })
             again = now_s() + CHECK_S
             news.with { mut n =>
                 n.busy = false
@@ -186,4 +209,6 @@ pub fn watch_updates(board: std.sync.Mutex<Board>, news: std.sync.Mutex<News>, e
         }
         std.tasks.sleep(std.time.millis(200)) ?? ()
     }
+    // Closed by the user, so it works.
+    if !proved && news.with({ n => n.alive }) { settle(exe, dir) }
 }

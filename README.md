@@ -237,6 +237,8 @@ python tests/torrent.py build/snifang.exe
 python -I tests/live.py build/snifang.exe
 ```
 
+GitHub runs the first three for every change, on Windows and Linux, with an app that has no part for torrents.
+
 `live.py` records broadcasts from this computer and needs yt-dlp and ffmpeg on the `PATH`. `torrent.py` brings its own torrents and people to share them, all on this computer. `tests/links_test.c` checks the setup of magnet links in a registry key of its own.
 
 The `zen.py` test runs a hidden copy of Zen with a temporary profile. Add `--firefox` and pass `extension` instead of the `.xpi` to use Firefox, or add `--youtube` to try a real YouTube video. `chromium.py` does the same with Chrome, or with the browser whose `.exe` you name. With `--store` it tests the edition for the Chrome Web Store.
@@ -249,7 +251,9 @@ The `zen.py` test runs a hidden copy of Zen with a temporary profile. Add `--fir
 1. Put the new number in `src/update.blood` (`VERSION`) and `package.blood`. If the extension changed, raise `ADDON` there and the number in both `manifest.json` files too, and have Mozilla sign it.
 2. Build and pack. If Mozilla signed the extension, pack again with that file: `python scripts/pack.py build/snifang.exe signed.xpi`.
 3. For the Chrome Web Store, upload `dist/catalog/snifang-chrome-store.zip`. It can't download from YouTube, because the store forbids that. The store gives it an ID of its own, which is in `CHROMIUM_IDS` in `src/bridge.blood` so that the app listens to it.
-4. Create a GitHub release tagged `v` plus the number, such as `v0.6.0`, and attach all four files from `dist`. For Linux, add the app as `snifang-linux-x64`, which is what it updates itself from, and a `.tar.gz` of it with `snifang.xpi`. Apps and extensions find it by themselves.
+4. For Linux, put the app in `dist` as `snifang-linux-x64`, which is what it updates itself from, and a `.tar.gz` of it with `snifang.xpi`.
+5. Sign the files: `python scripts/sign.py KEY.pem`. This makes `dist/signed.txt`. From 0.12.0 on, apps refuse an update without it. The public keys are in `src/signed.blood`; the private ones must never be in the project.
+6. Create a GitHub release tagged `v` plus the number, such as `v0.6.0`, and attach all files from `dist`, but not its folders. Apps and extensions find it by themselves.
 
 </details>
 

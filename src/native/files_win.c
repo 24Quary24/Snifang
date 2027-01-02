@@ -74,7 +74,12 @@ int snifang_open(const wchar_t *path, const wchar_t *args) {
     }
     /* Tests must not put windows on the screen. */
     int show = GetEnvironmentVariableW(L"SNIFANG_TEST", NULL, 0) ? SW_HIDE : SW_SHOWNORMAL;
-    return (INT_PTR)ShellExecuteW(NULL, L"open", path, *args ? args : NULL, NULL, show) > 32;
+    /* When a new version of this program cannot start, the old one comes back. No message has to say so. */
+    wchar_t self[1024];
+    DWORD n = GetModuleFileNameW(NULL, self, 1024);
+    SHELLEXECUTEINFOW e = { .cbSize = sizeof e, .lpVerb = L"open", .lpFile = path, .lpParameters = *args ? args : NULL, .nShow = show };
+    if (n && n < 1024 && !_wcsicmp(self, path)) e.fMask = SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC;
+    return ShellExecuteExW(&e) ? 1 : 0;
 }
 
 /* Puts a new program in the place of the running one. The running one is kept as `old`. */

@@ -27,10 +27,11 @@ import zipfile
 import io
 
 WIN = os.name == "nt"
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import ed25519
 if WIN:
     import winreg
 else:
-    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
     import linux_desktop
 # The names that differ: of programs, of the app in a release, and of its folder.
 EXE = ".exe" if WIN else ""
@@ -202,12 +203,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # The new version is offered once, so the updated app does not update again.
             kind = path.split("/")[1]
             base = f"http://127.0.0.1:{self.server.server_port}/{kind}/"
-            wrong = {RELEASED: b"damaged"} if kind == "damaged" else {}
-            files = {RELEASED: self.server.fresh, "snifang.xpi": b"new extension"}
-            assets = [{"name": k, "browser_download_url": base + k, "digest": "sha256:" + hashlib.sha256(wrong.get(k, v)).hexdigest()} for k, v in files.items()]
-            return self.reply(200 if n == 1 else 404, {}, json.dumps({"tag_name": "v99.0.0", "assets": assets}).encode())
+            files = {RELEASED: b"damaged" if kind == "damaged" else self.server.program(kind), "snifang.xpi": b"new extension"}
+            papers = {} if kind == "unsigned" else {"signed.txt": b""}
+            assets = [{"name": k, "browser_download_url": base + k, "digest": "sha256:" + hashlib.sha256(v).hexdigest()} for k, v in (files | papers).items()]
+            return self.reply(200 if n == 1 or kind in BAD else 404, {}, json.dumps({"tag_name": "v99.0.0", "assets": assets}).encode())
         if path.endswith("/" + RELEASED):
-            return self.reply(200, {}, self.server.fresh)
+            return self.reply(200, {}, self.server.program(path.split("/")[1]))
+        if path.endswith("/signed.txt"):
+            kind = path.split("/")[1]
+            files = {RELEASED: b"damaged" if kind == "damaged" else self.server.program(kind), "snifang.xpi": b"new extension"}
+            return self.reply(200, {}, ed25519.paper("99.0.0", files, b"x" * 32 if kind == "forged" else ed25519.SEED))
         if path.endswith("/snifang.xpi"):
             return self.reply(200, {}, b"new extension")
         if path.startswith("/picture"):
@@ -330,7 +335,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 time.sleep(0.004 if path.startswith("/strict") else 0.03)
 
 
+# Updates that do not work: no program at all, one that ends at once, and one that crashes.
+BAD = ("broken", "silent", "crashing")
+
+
 class Server(http.server.ThreadingHTTPServer):
+    def program(self, kind):
+        """What the newest version is made of."""
+        if kind == "broken":
+            return b"this is no program"
+        if kind == "silent":
+            return pathlib.Path(r"C:\Windows\System32\whoami.exe" if WIN else "/bin/true").read_bytes()
+        return self.fresh
+
     daemon_threads = True
     request_queue_size = 512
     changed = False
@@ -732,6 +749,12 @@ def main():
         program = place / f"snifang-{kind}{EXE}"
         shutil.copy2(exe, program)
         before = program.read_bytes()
+        (place / "snifang.xpi").write_bytes(b"old extension")
+
+        def now():
+            with contextlib.suppress(OSError):  # it is being replaced, or scanned
+                return program.read_bytes()
+
         try:
             with app(kind, program=program, feed=f"{base}/{kind}", auto_update=True):
                 if kind == "damaged":
@@ -740,7 +763,26 @@ def main():
                     assert program.read_bytes() == before and running(program), "a damaged update was used"
                     assert HITS["/damaged/" + RELEASED] == 1, "keeps downloading a damaged update"
                     return
-                wait_for(lambda: program.exists() and program.read_bytes() == server.fresh, "new program in place")
+                if kind in ("unsigned", "forged"):
+                    wait_for(lambda: HITS.get(f"/{kind}/feed"), "the check")
+                    time.sleep(3)
+                    assert program.read_bytes() == before and running(program), "an update without the right signature was used"
+                    assert not HITS.get(f"/{kind}/{RELEASED}"), "downloaded it"
+                    return
+                if kind in BAD:
+                    wait_for(lambda: now() == server.program(kind), "new program in place")
+                    if kind == "crashing":
+                        crash(wait_for(lambda: running(program), "start of the new version")[0])
+                    wait_for(lambda: now() == before and running(program), "the old version", 40)
+                    wait_for(lambda: sorted(x.name for x in place.iterdir()) == [program.name, "snifang.xpi"], "cleaning up")
+                    assert (place / "snifang.xpi").read_bytes() == b"old extension"
+                    assert (root / kind / OWN / "update-failed.txt").read_text() == "99.0.0"
+                    wait_for(lambda: HITS[f"/{kind}/feed"] > 1, "the next check")
+                    time.sleep(4)
+                    assert HITS[f"/{kind}/{RELEASED}"] == 1, "installed it again"
+                    assert len(running(program)) == 1, running(program)
+                    return
+                wait_for(lambda: now() == server.fresh, "new program in place")
                 assert (place / "snifang.xpi").read_bytes() == b"new extension"
                 wait_for(lambda: HITS.get(f"/{kind}/feed", 0) > 1, "start of the new version")
                 wait_for(lambda: sorted(x.name for x in place.iterdir()) == [program.name, "snifang.xpi"], "cleaning up")
@@ -1330,6 +1372,11 @@ def main():
         "the browser says hello and gets the color": hello,
         "updates itself and starts again": lambda: updated("good"),
         "damaged update is refused": lambda: updated("damaged"),
+        "update without a signature is refused": lambda: updated("unsigned"),
+        "update signed by somebody else is refused": lambda: updated("forged"),
+        "old version comes back if the update is no program": lambda: updated("broken"),
+        "old version comes back if the update ends at once": lambda: updated("silent"),
+        "old version comes back if the update crashes": lambda: updated("crashing"),
         "closes to the tray, starts with Windows": in_tray,
         "starts again after a crash and goes on": crashed,
         "file goes on after closing the app": lambda: resumed_days_later("/slow-later.bin", False),
