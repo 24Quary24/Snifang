@@ -27,6 +27,7 @@ fn status_line(r: Shown) -> str {
             if r.speed == 0 { return if j.torrent { "$of  ·  ${people_text(j)}" } else { of } }
             let left = if j.total > j.received { "  ·  ${time_text((j.total - j.received) / r.speed)} left" } else { "" }
             let people = if j.torrent { "  ·  ${people_text(j)}" } else { "" }
+            if j.live { return "Recording live  ·  $got  ·  ${time_text(j.spent_ms / 1000)}" }
             "$of  ·  ${size_text(r.speed)}/s$left$people"
         }
         .Paused => "Paused  ·  $of"
@@ -230,6 +231,7 @@ fn job_row(r: Shown, accent: u32, first: bool, last: bool, mut v: ui.View<Msg>) 
             v.row("act", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
                 match j.state {
                     .Active if j.stage == CHOOSE => press(mut v, "choose", "Choose files", .Main(accent), .AskFiles(j.id))
+                    .Active if j.live => press(mut v, "finish", "Stop and save", .Plain, .Pause(j.id))
                     .Active | .Queued => press_icon(mut v, "pause", "Pause", "pause.fill", .Bare, .Pause(j.id))
                     .Paused => press_icon(mut v, "resume", "Resume", "play.fill", .Plain, .Resume(j.id))
                     .Failed => press_icon(mut v, "retry", "Try again", "arrow.clockwise", .Plain, .Resume(j.id))

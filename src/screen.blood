@@ -44,6 +44,7 @@ pub struct Screen {
     pub links: Vec<Link> = []
     pub parts: Vec<Parts> = []
     pub parts_look: PartsLook = .Bar
+    pub video_file: VideoFile = .Original
     pub loaded: bool = false
     pub progress: bool = true
     pub done: bool = true
@@ -170,6 +171,7 @@ fn Screen.use_settings(mut s: Screen, now: Settings) {
     s.done = now.done
     s.kofi = now.kofi
     s.parts_look = now.parts_look
+    s.video_file = now.video_file
 }
 
 /// Saves settings and sets up starting with Windows to match.

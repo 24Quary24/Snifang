@@ -1,0 +1,49 @@
+namespace dm
+
+test "a recording is named without its endings" {
+    assert video_stem("Show.mp4.part") == "Show"
+    assert video_stem("Show 1.5 [x].mp4") == "Show 1.5 [x]"
+    assert video_stem("no ending") == "no ending"
+}
+
+test "playlists of videos are not files" {
+    assert is_stream("https://a.test/v/master.m3u8?t=1") && is_stream("http://a.test/x.MPD")
+    assert !is_stream("https://a.test/x.mp4?list=a.m3u8") && !is_stream("https://a.test/m3u8") && !is_stream("magnet:?xt=a.m3u8")
+    let b = Board {}
+    let _ = b.add("https://a.test/x.m3u8", "C:/d", [], false, "")
+    let _ = b.add("https://a.test/x.zip", "C:/d", [], false, "")
+    assert b.jobs[0].media && !b.jobs[1].media
+}
+
+test "the kind of file: for this video, or from the settings" {
+    let j = media_job("")
+    assert wanted_ending(j, Settings {}) == "" && wanted_ending(j, Settings { video_file: .Mkv }) == "mkv"
+    j.save_as = .Some(.Mp4)
+    assert wanted_ending(j, Settings { video_file: .Mkv }) == "mp4"
+    j.save_as = .Some(.Original)
+    j.live = true
+    assert wanted_ending(j, Settings { video_file: .Mkv }) == "mp4"
+}
+
+test "a broadcast is copied, and only goes on while it is live" {
+    let j = media_job("")
+    assert !media_args(j, Settings {}).contains("--downloader") && !media_args(j, Settings {}).contains("is_live")
+    j.live = true
+    let a = media_args(j, Settings {})
+    assert a.contains("ffmpeg_o:-f matroska") && a.contains("C:/d/.snifang-1") && !a.contains("is_live")
+    j.live = false
+    j.path = "C:/d/first.mp4"
+    assert media_args(j, Settings {}).contains("is_live")
+    for to in ["x.mp4", "x.mkv"] { let c = copy_args("in", to, false); assert c.contains("copy") && c[c.len() - 1] == to }
+}
+
+test "pausing a broadcast means to save it" {
+    let b = Board {}
+    let id = b.add("https://a.test/x.m3u8", "C:/d", [], true, "")
+    let _ = b.claim()
+    b.jobs[0].live = true
+    b.pause(id)
+    assert b.jobs[0].state == .Active && b.jobs[0].finish
+    b.finished(id, "C:/d/x.mp4")
+    assert !b.jobs[0].live
+}

@@ -161,6 +161,12 @@ fn videos_page(f: Form, tools: [Tool], mut v: ui.View<Msg>) {
         choice(mut v, "quality", "Video quality", ["Best", "1080p", "720p", "Audio only"], q, .Quality)
         hint(mut v, "button", "The button on a video in your browser can pick another one for that video.")
     }
+    group(mut v, "file", "File") { mut v =>
+        let k: u64 = match s.video_file { .Original => 0, .Mp4 => 1, .Mkv => 2 }
+        choice(mut v, "file", "Save videos as", ["As they come", "MP4", "MKV"], k, .VideoFile)
+        hint(mut v, "copy", "Nothing is encoded again, so this is quick and loses no quality. The small window can pick another one for that video.")
+        hint(mut v, "live", "Broadcasts are recorded from the moment you start until they end or you stop. They become MP4 unless you pick MKV.")
+    }
     group(mut v, "videos", "Programs for videos") { mut v =>
         let muted = words(mut v, .Small, MUTED)
         let all = kits()

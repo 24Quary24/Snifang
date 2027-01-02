@@ -67,9 +67,10 @@ pub fn is_crash(code: u64) -> bool {
 }
 
 /// Waits beside the real program and starts it again, in the tray, if it crashes.
-pub fn watch_over(id: u64, before: u64) -> u8 needs { Native, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+pub fn watch_over(id: u64, before: u64) -> u8 needs { Native, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let clock = std.time.Timer.start()
     let code = Native.wait_exit(id.to_u32()).to_u64()
+    end_recorders(tools_dir())
     if !is_crash(code) { return 0 }
     let crashes = if clock.elapsed_ms() > 600_000 { 1 } else { before + 1 }
     let file = std.path.join(app_dir(), "crashes.txt")

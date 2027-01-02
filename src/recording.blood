@@ -1,0 +1,160 @@
+/// Recording broadcasts while they run, and putting finished videos into the kind of file that is
+/// wanted. Picture and sound are only copied, never encoded again.
+namespace dm
+
+@derive(std.Json, Copy, Eq, Show)
+pub enum VideoFile { Original, Mp4, Mkv }
+
+/// Why yt-dlp was stopped: the link turned out to be a broadcast, which needs other options.
+const NOW_LIVE: str = "this is live"
+/// The recording broke off. What there is was saved, and it may go on.
+const BROKE_OFF: str = "the recording broke off"
+
+/// Whether a link is the playlist of a video, which would be useless as a file of its own.
+pub fn is_stream(url: str) -> bool {
+    let e = ending(url_name(url))
+    (e == "m3u8" || e == "mpd") && (url.starts_with("http://") || url.starts_with("https://"))
+}
+
+/// The ending that a video gets, or "" to leave it as it is. A recording has to be put in order anyway.
+pub fn wanted_ending(job: Job, s: Settings) -> str {
+    match job.save_as ?? s.video_file {
+        .Mp4 => "mp4"
+        .Mkv => "mkv"
+        .Original => if job.live { "mp4" } else { "" }
+    }
+}
+
+/// What ffmpeg needs to copy picture and sound into another file.
+pub fn copy_args(from: str, to: str, audio: bool) -> Vec<str> {
+    let out: Vec<str> = ["-nostdin", "-v", "error", "-y", "-i", from.clone()]
+    if !audio { out.push("-map"); out.push("0:v?") }
+    out.push("-map")
+    out.push("0:a?")
+    if ending(to) == "mkv" { out.push("-map"); out.push("0:s?") }
+    for a in ["-c", "copy"] { out.push(a.clone()) }
+    if ending(to) != "mkv" { out.push("-movflags"); out.push("+faststart") }
+    out.push(to.clone())
+    out
+}
+
+fn file_size(path: str) -> u64 needs { std.sys.Fs } {
+    let s = std.sys.Fs.stat(path) catch { _ => return 0 }
+    s.len
+}
+
+/// The recording in the folder of unfinished pieces: its largest file, and how large that is.
+fn recorded(part: str) -> (str, u64) needs { std.sys.Fs } {
+    let (best, size) = ("", 0u64)
+    for f in std.sys.Fs.list(part) ?? [] {
+        let path = std.path.join(part, f.name)
+        let n = file_size(path)
+        if n > size { best = path; size = n }
+    }
+    (best, size)
+}
+
+/// "Show.mp4.part" without its endings.
+pub fn video_stem(name: str) -> str {
+    let n = if name.ends_with(".part") { name[0..name.len() - 5].clone() } else { name.clone() }
+    let e = ending(n)
+    if !e.is_empty() && e.len() <= 4 && n.len() > e.len() + 1 { n[0..n.len() - e.len() - 1].clone() } else { n }
+}
+
+/// Puts a video into the kind of file that is wanted, and returns where it is then. If that cannot
+/// hold it, a recording becomes an mkv, which holds everything, and any other video stays as it was.
+fn convert(path: str, job: Job, e: str, audio: bool, tools: str) -> str needs { std.sys.Process, std.sys.Fs } {
+    let part = media_part(job)
+    std.sys.Fs.make_dir_all(part) catch { _ => return path.clone() }
+    let kinds: Vec<str> = if audio { ["m4a", "mkv"] } else if job.live && e != "mkv" { [e.clone(), "mkv"] } else { [e.clone()] }
+    for k in kinds {
+        let new = std.path.join(part, "snifang-copy.$k")
+        let cmd = std.sys.command(tool_in(tools, "ffmpeg"))
+        for a in copy_args(path, new, audio) { std.sys.arg(mut cmd, a) }
+        let r = try std.sys.Process.run_status(cmd)
+        let good = match r { .Ok(o) => o.status == (std.sys.Exit.Code { code: 0 }), .Err(_) => false }
+        if !good || file_size(new) == 0 { std.sys.Fs.remove(new) ?? (); continue }
+        let old = std.path.file_name(plain_path(path)) ?? "video"
+        let to = free_path(job.folder, "${video_stem(old)}.$k")
+        std.sys.Fs.rename(new, to) catch { _ => continue }
+        std.sys.Fs.remove(path) ?? ()
+        return to
+    }
+    path.clone()
+}
+
+/// Gives a finished video its kind of file. That can still be picked while it downloads.
+fn into_wanted(board: std.sync.Mutex<Board>, job: Job, path: str, s: Settings, tools: str) -> str needs { std.sys.Process, std.sys.Fs } {
+    let now = board.with { b => if b.find(job.id) is .Some(i) { b.jobs[i].clone() } else { job.clone() } }
+    now.live = job.live
+    let audio = quality_of(job, s) == "audio"
+    let e = wanted_ending(now, s)
+    if (audio && !job.live) || e.is_empty() || (!job.live && ending(path) == e) { return path.clone() }
+    board.with { mut b => if b.find(job.id) is .Some(i) { b.jobs[i].stage = "Saving" } }
+    let out = convert(path, now, e, audio, tools)
+    board.with { mut b => if b.find(job.id) is .Some(i) { b.jobs[i].stage = "" } }
+    out
+}
+
+/// Saves what was recorded. Returns where, or nothing if there was nothing in it.
+fn keep_recording(board: std.sync.Mutex<Board>, job: Job, s: Settings, tools: str) -> Option<str> needs { std.sys.Process, std.sys.Fs, std.tasks.Tasks } {
+    let (file, size) = recorded(media_part(job))
+    if size == 0 { return .None }
+    let made = into_wanted(board, job, file, s, tools)
+    let path = made.clone()
+    if made == file {
+        // Without ffmpeg it is still a whole Matroska file.
+        path = free_path(job.folder, "${video_stem(std.path.file_name(file) ?? "recording")}.mkv")
+        std.sys.Fs.rename(file, path) catch { _ => return .None }
+    }
+    board.with { mut b => if b.find(job.id) is .Some(i) { b.jobs[i].path = path.clone(); b.dirty = true } }
+    sweep_part(media_part(job))
+    .Some(path)
+}
+
+/// Removes unfinished pieces. Windows holds on to the files of a program that was just ended.
+fn sweep_part(part: str) needs { std.sys.Fs, std.tasks.Tasks } {
+    for _ in 0..15u64 {
+        std.sys.Fs.remove_tree(part) ?? ()
+        if !(std.sys.Fs.exists(part) ?? false) { return }
+        std.tasks.sleep(std.time.millis(200)) ?? ()
+    }
+}
+
+/// While something is recorded, this file says which program does it. A broadcast may have no end,
+/// so when the app is ended by force, `watch_over` has to end that program too.
+fn recorder_file(tools: str, id: u64) -> str { std.path.join(tools, "recording-$id.pid") }
+
+/// Ends a program together with those it started. yt-dlp from a Python of the Microsoft Store is
+/// outside the group that the system would end at once, and its ffmpeg would go on recording.
+fn end_tree(pid: u64) needs { std.sys.Process } {
+    if pid < 2 { return }
+    let words: Vec<str> = if WINDOWS { ["taskkill", "/F", "/T", "/PID", "$pid"] } else { ["kill", "-9", "--", "-$pid"] }
+    let cmd = std.sys.command(words[0])
+    for i in 1..words.len() { std.sys.arg(mut cmd, words[i]) }
+    let _ = try std.sys.Process.run_status(cmd)
+}
+
+/// Ends recordings that outlived the app.
+fn end_recorders(tools: str) needs { std.sys.Process, std.sys.Fs } {
+    for f in std.sys.Fs.list(tools) ?? [] {
+        if !f.name.starts_with("recording-") || !f.name.ends_with(".pid") { continue }
+        let path = std.path.join(tools, f.name)
+        let pid = std.num.parse_u64((std.sys.Fs.read_text(path) ?? "").trim()) ?? 0
+        end_tree(pid)
+        std.sys.Fs.remove(path) ?? ()
+    }
+}
+
+/// Saves what an earlier run of the app recorded and could not finish.
+fn rescue(board: std.sync.Mutex<Board>, job: Job, s: Settings, tools: str) needs { std.sys.Process, std.sys.Fs, std.tasks.Tasks } {
+    // `watch_over` may still be ending the old one. After the computer went off there is nobody to do it.
+    let mark = recorder_file(tools, job.id)
+    for _ in 0..15u64 {
+        if !(std.sys.Fs.exists(mark) ?? false) { break }
+        std.tasks.sleep(std.time.millis(200)) ?? ()
+    }
+    std.sys.Fs.remove(mark) ?? ()
+    let _ = keep_recording(board, job, s, tools)
+    board.with { mut b => if b.find(job.id) is .Some(i) { b.jobs[i].live = false } }
+}

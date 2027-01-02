@@ -41,6 +41,8 @@ pub struct Settings {
     pub limit_kb: u64 = 0
     pub retries: u64 = 6
     pub quality: Quality = .Best
+    /// The kind of file for videos.
+    pub video_file: VideoFile = .Original
     pub unpack: bool = false
     pub drop_archive: bool = false
     pub proxy: ProxyMode = .System

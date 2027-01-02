@@ -47,6 +47,11 @@ pub struct Job {
     pub sent: u64 = 0
     pub up: u64 = 0
     pub shared_s: u64 = 0
+    /// A broadcast that is recorded while it runs, and the wish to stop and save it.
+    pub live: bool = false
+    pub finish: bool = false
+    /// The kind of file for this video alone; without it the settings count.
+    pub save_as: Option<VideoFile> = .None
 }
 
 /// What one connection of a running download is doing.
@@ -138,7 +143,8 @@ pub fn Board.add(mut b: Board, url: str, folder: str, headers: [str], media: boo
 }
 
 /// Adds a download, or returns the unfinished one that already has this URL, folder and quality.
-pub fn Board.add_as(mut b: Board, url: str, folder: str, headers: [str], media: bool, name: str, quality: str) -> u64 {
+pub fn Board.add_as(mut b: Board, url: str, folder: str, headers: [str], video: bool, name: str, quality: str) -> u64 {
+    let media = video || is_stream(url)
     for i in 0..b.jobs.len() {
         if b.jobs[i].url == url && b.jobs[i].folder == folder && b.jobs[i].quality == quality && b.jobs[i].state != .Done {
             b.jobs[i].headers = headers.to_vec()
@@ -237,13 +243,15 @@ pub fn Board.stopped(b: Board, id: u64) -> bool {
 
 pub fn Board.pause(mut b: Board, id: u64) {
     if b.find(id) is .Some(i) {
-        if b.jobs[i].state == .Active || b.jobs[i].state == .Queued { b.jobs[i].state = .Paused; b.dirty = true }
+        // A broadcast does not wait, so pausing one means to stop and save it.
+        if b.jobs[i].state == .Active && b.jobs[i].live { b.jobs[i].finish = true }
+        else if b.jobs[i].state == .Active || b.jobs[i].state == .Queued { b.jobs[i].state = .Paused; b.dirty = true }
     }
 }
 
 pub fn Board.resume(mut b: Board, id: u64) {
     if b.find(id) is .Some(i) {
-        if b.jobs[i].state == .Paused || b.jobs[i].state == .Failed { b.jobs[i].state = .Queued; b.dirty = true }
+        if b.jobs[i].state == .Paused || b.jobs[i].state == .Failed { b.jobs[i].state = .Queued; b.jobs[i].finish = false; b.dirty = true }
     }
 }
 
@@ -255,6 +263,7 @@ pub fn Board.finished(mut b: Board, id: u64, path: str) {
         b.jobs[i].part = ""
         b.jobs[i].stage = ""
         b.jobs[i].unpack_only = false
+        b.jobs[i].live = false
         b.jobs[i].received = std.num.max(b.jobs[i].received, b.jobs[i].total)
         b.dirty = true
     }
@@ -272,6 +281,7 @@ pub fn Board.load(text: str) -> Board {
     let next: u64 = 1
     for i in 0..jobs.len() {
         if jobs[i].state == .Active { jobs[i].state = .Queued }
+        jobs[i].finish = false
         next = std.num.max(next, jobs[i].id + 1)
     }
     Board { jobs: move jobs, next_id: next, damaged: !whole }

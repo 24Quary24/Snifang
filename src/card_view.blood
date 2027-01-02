@@ -59,7 +59,7 @@ pub fn draw_card(s: Screen, id: u64, mut v: ui.View<Msg>) {
                 if j.state == .Done { tile(mut v, "checkmark", GOOD) } else if ended { tile(mut v, "exclamationmark.triangle", BAD) } else { tile(mut v, icon, color) }
                 v.col("names", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
                     v.text_box("name", j.name, .Fill, .Fixed(18.0), title)
-                    v.text("state", if j.state == .Done { "Download finished" } else if ended { clip(j.error, 54) } else if !j.stage.is_empty() { "${j.stage}…" } else if j.state == .Paused { "Paused" } else if j.state == .Queued { "Waiting" } else { "Downloading" }, muted)
+                    v.text("state", if j.state == .Done { "Download finished" } else if ended { clip(j.error, 54) } else if !j.stage.is_empty() { "${j.stage}…" } else if j.state == .Paused { "Paused" } else if j.state == .Queued { "Waiting" } else if j.live { "Recording live" } else { "Downloading" }, muted)
                 }
                 if !ended && j.total > 0 { v.text("percent", "${std.num.min(j.received * 100 / j.total, 100)}%", big) }
             }
@@ -93,6 +93,7 @@ pub fn draw_card(s: Screen, id: u64, mut v: ui.View<Msg>) {
                 }
                 graph(mut v, "graph", r.history, HISTORY, 52.0, s.accent)
                 link_box(j, s.copied == id, mut v)
+                if has_kind(j) { kind_row(j, s.video_file, mut v) }
                 if wide { facts_list(j, mut v); details(s, j, mut v) } else { v.space() }
                 v.row("act", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                     press(mut v, "details", if wide { "Hide details" } else { "Details" }, .Plain, .Details(id))
@@ -100,10 +101,27 @@ pub fn draw_card(s: Screen, id: u64, mut v: ui.View<Msg>) {
                     press(mut v, "after", match s.after { .Nothing => "Then: nothing", .Sleep => "Then: sleep", .ShutDown => "Then: shut down" }, .Bare, .SetAfter(s.after.next()))
                     v.space()
                     press(mut v, "cancel", "Cancel", .Bare, .Remove(id))
-                    if j.state == .Paused { press(mut v, "go", "Resume", .Main(s.accent), .Resume(id)) } else { press(mut v, "pause", "Pause", .Main(s.accent), .Pause(id)) }
+                    if j.state == .Paused { press(mut v, "go", "Resume", .Main(s.accent), .Resume(id)) }
+                    else if j.live { press(mut v, "finish", "Stop and save", .Main(s.accent), .Pause(id)) }
+                    else { press(mut v, "pause", "Pause", .Main(s.accent), .Pause(id)) }
                 }
             }
         }
+    }
+}
+
+/// Whether the kind of file can be picked: for videos that are not finished.
+fn has_kind(j: Job) -> bool { j.media && j.quality != "audio" && j.state != .Done && j.state != .Failed }
+
+/// Picks the kind of file of a video, until it is finished.
+fn kind_row(j: Job, usual: VideoFile, mut v: ui.View<Msg>) {
+    let id = j.id
+    let now = j.save_as ?? usual
+    v.row("kind", ui.Box { h: .Fixed(34.0), gap: 10.0, align: .Center }) { mut v =>
+        v.text("label", "Save as", words(mut v, .Small, MUTED))
+        v.space()
+        if j.live { options(mut v, "pick", ["MP4", "MKV"], if now == .Mkv { 1 } else { 0 }, { i => .SaveAs(id, if i == 1 { .Mkv } else { .Mp4 }) }) }
+        else { options(mut v, "pick", ["As it comes", "MP4", "MKV"], match now { .Original => 0, .Mp4 => 1, .Mkv => 2 }, { i => .SaveAs(id, match i { 0 => .Original, 1 => .Mp4, _ => .Mkv }) }) }
     }
 }
 
@@ -114,7 +132,7 @@ pub fn card_title(j: Job) -> str { "Download ${j.id}: ${clip(j.name, 60)}" }
 
 fn card_height(j: Job, details: bool) -> f32 {
     let tall = if j.state == .Done || j.state == .Failed { if details { CARD_DONE_TALL } else { CARD_DONE } } else if details { CARD_TALL } else { CARD_H }
-    if WINDOWS { tall } else { tall - BAR_H }
+    (if WINDOWS { tall } else { tall - BAR_H }) + (if has_kind(j) { 48.0 } else { 0.0 })
 }
 
 /// Progress first, so the taskbar and title bar say how far it is.

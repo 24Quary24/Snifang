@@ -45,6 +45,8 @@ pub enum Msg {
     EndNow
     DonePopup
     PartsAs(PartsLook)
+    /// The kind of file for one video.
+    SaveAs(u64, VideoFile)
     Info(u64)
     CopyLink(u64)
     /// Makes or removes the one in the Start menu (1) or on the desktop (2).
@@ -301,6 +303,7 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
                         new.parts_look = look
                         let _ = keep_settings(board, new, exe)
                     }
+                    .SaveAs(id, kind) => board.with { mut b => if b.find(id) is .Some(i) { b.jobs[i].save_as = .Some(kind); b.dirty = true } }
                     .Filter(f) => { s.filter = f; s.speed_page = false }
                     .SpeedPage => s.speed_page = true
                     .SpeedGo => speed.with { mut x => x.go = true }

@@ -8,7 +8,7 @@ pub enum Box1 { Folder, Limit, Host, Port, User, Pass, Site, SiteUser, SitePass,
 pub enum Flip { Sort, Unpack, DropArchive, Progress, Done, Updates, AutoUpdate, Autostart, Ytdlp, Menu, Kofi, TorrentAsk, TorrentFiles, TorrentOrder, Upnp, Dht, Pex, Lsd, Hide }
 
 @derive(Copy, Eq)
-pub enum Pick { Connections, AtOnce, Retries, Quality, Proxy, Closing, Removing, TorrentsAtOnce, Share, ShareHours, Peers, Encryption }
+pub enum Pick { Connections, AtOnce, Retries, Quality, VideoFile, Proxy, Closing, Removing, TorrentsAtOnce, Share, ShareHours, Peers, Encryption }
 
 /// The categories of the settings.
 @derive(Copy, Eq, Show)
@@ -113,6 +113,7 @@ pub fn Form.pick(mut f: Form, which: Pick, i: u64) {
         .AtOnce => f.s.at_once = AT_ONCE[i]
         .Retries => f.s.retries = RETRIES[i]
         .Quality => f.s.quality = match i { 0 => .Best, 1 => .P1080, 2 => .P720, _ => .Audio }
+        .VideoFile => f.s.video_file = match i { 0 => .Original, 1 => .Mp4, _ => .Mkv }
         .Closing => f.s.closing = match i { 0 => .Ask, 1 => .Tray, _ => .Quit }
         .Removing => f.s.removing = match i { 0 => .Ask, 1 => .List, _ => .File }
         .Proxy => f.s.proxy = match i { 0 => .System, 1 => .Direct, 2 => .Http, _ => .Socks }

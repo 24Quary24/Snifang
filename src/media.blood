@@ -11,9 +11,17 @@ pub fn media_args(job: Job, s: Settings) -> Vec<str> {
         "--ignore-config", "--config-locations", "-", "--no-playlist", "--newline", "--no-colors", "--encoding", "utf-8", "--windows-filenames",
         "--progress", "--quiet",
         "--progress-template", "download:snifang:P %(progress.downloaded_bytes)s %(progress.total_bytes,progress.total_bytes_estimate)s",
-        "--print", "after_move:snifang:F %(filepath)s", "--no-simulate", "--paths",
+        "--print", "after_move:snifang:F %(filepath)s", "--no-simulate",
     ]
-    out.push(job.folder.clone())
+    if job.live {
+        // ffmpeg copies the broadcast into a Matroska file, which is whole wherever it ends.
+        for a in ["--fixup", "never", "--downloader", "ffmpeg", "--downloader-args", "ffmpeg_o:-f matroska"] { out.push(a.clone()) }
+    } else { out.push("--print"); out.push("before_dl:snifang:L %(is_live)s") }
+    // Part of the broadcast is saved already. Once it is over there is nothing more to get.
+    if !job.path.is_empty() { out.push("--match-filters"); out.push("is_live") }
+    out.push("--paths")
+    // A recording is moved once it is whole. yt-dlp would take a part that was saved before for its own.
+    out.push(if job.live { media_part(job) } else { job.folder.clone() })
     out.push("--output")
     if job.name.is_empty() || job.name == url_name(job.url) {
         // A chosen quality goes in the name, or yt-dlp would take the other one for this file.
@@ -33,10 +41,11 @@ pub fn media_args(job: Job, s: Settings) -> Vec<str> {
     if q == "audio" {
         out.push("--format")
         out.push("ba[ext=m4a]/ba/b")
-        out.push("--extract-audio")
-    } else if !q.is_empty() {
-        out.push("--format-sort")
-        out.push("res:$q")
+        if !job.live { out.push("--extract-audio") }
+    } else {
+        if !q.is_empty() { out.push("--format-sort"); out.push("res:$q") }
+        // Picture and sound in one stream stay together best while it is live.
+        if job.live { out.push("--format"); out.push("b/bv*+ba") }
     }
     let item = post_item(job.url)
     if !item.is_empty() { out.push("--playlist-items"); out.push(item) }
@@ -189,7 +198,7 @@ fn last_error(text: str) -> str {
 /// Whether the same download may well work in a moment. YouTube sometimes hands out an address
 /// and then refuses it, and only asking for a new one helps.
 pub fn worth_another_try(why: str) -> bool {
-    for sign in ["HTTP Error 403", "HTTP Error 429", "HTTP Error 5", "timed out", "Connection", "getaddrinfo failed"] { if why.contains(sign) { return true } }
+    for sign in ["HTTP Error 403", "HTTP Error 429", "HTTP Error 5", "timed out", "Connection", "getaddrinfo failed", "ffmpeg exited with code"] { if why.contains(sign) { return true } }
     false
 }
 
@@ -207,19 +216,24 @@ pub fn run_media_patiently(board: std.sync.Mutex<Board>, job: Job, s: Settings, 
     let n: u64 = 1
     let ways = guises(job.url, job.headers)
     let way: u64 = 0
+    // The app closed while it was recording. Save that first, then go on if it is still live.
+    if job.live { rescue(board, job, s, tools) }
     loop {
-        let now = job.clone()
+        let now = board.with { b => if b.find(job.id) is .Some(i) { b.jobs[i].clone() } else { job.clone() } }
         now.headers = ways[way].clone()
         let r = run_media(board, now, s, tools)
         match r {
-            .Err(why) if why == NEW_LIMIT => continue
+            .Err(why) if why == NEW_LIMIT || why == NOW_LIVE => continue
+            .Err(why) if why == BROKE_OFF => ()
+            .Err(why) if !now.path.is_empty() && why != "stopped" => return .Ok(now.path.clone())
             .Err(why) if way + 1 < ways.len() && why != "stopped" => { way += 1; continue }
             .Err(why) if ways.len() > 1 && why.contains("HTTP Error 401") => return .Err("Instagram shows this post only to people who are signed in, and it refused Snifang")
             .Err(why) if n < tries && worth_another_try(why) => ()
             _ => return r
         }
         board.with { mut b => if b.find(job.id) is .Some(i) { b.jobs[i].stage = "Trying again" } }
-        for _ in 0..n * 5 {
+        for _ in 0..std.num.min(n, 10) * 5 {
+            if board.with({ b => if b.find(job.id) is .Some(i) { b.jobs[i].finish && !b.jobs[i].path.is_empty() } else { false } }) { break }
             if board.with({ b => b.stopped(job.id) }) { return .Err("stopped") }
             std.tasks.sleep(std.time.millis(200)) ?? ()
         }
@@ -228,7 +242,7 @@ pub fn run_media_patiently(board: std.sync.Mutex<Board>, job: Job, s: Settings, 
     }
 }
 
-pub fn run_media(board: std.sync.Mutex<Board>, asked: Job, s: Settings, tools: str) -> Result<str, str> needs { Native, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+pub fn run_media(board: std.sync.Mutex<Board>, asked: Job, s: Settings, tools: str) -> Result<str, str> needs { Native, std.sys.Process, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let job = asked.clone()
     if !job.name.is_empty() && job.name != url_name(job.url) {
         // yt-dlp adds long endings of its own to pieces.
@@ -255,12 +269,26 @@ pub fn run_media(board: std.sync.Mutex<Board>, asked: Job, s: Settings, tools: s
         .Ok(c) => move c
         .Err(_) => return .Err("yt-dlp is not installed yet. Open Settings and press Install under Videos.")
     }
+    let mark = recorder_file(tools, job.id)
+    if job.live { std.sys.Fs.make_dir_all(tools) ?? (); std.sys.Fs.write_atomic(mark, std.bytes.of_str("${child.pid()}")) ?? () }
+    defer { if job.live { std.sys.Fs.remove(mark) ?? () } }
     child.write_all(std.bytes.of_str(media_secrets(job, s))) ?? ()
     child.close_stdin()
     let pending = std.bytes.Bytes.new()
     let path = ""
     let steady = std.time.Timer.start()
     while true {
+        if job.live {
+            let (_, size) = recorded(part)
+            let done = board.with { mut b => if b.find(job.id) is .Some(i) { b.jobs[i].received = std.num.max(size, b.jobs[i].received); b.jobs[i].finish } else { false } }
+            if done {
+                end_tree(child.pid().to_u64())
+                std.sys.IoChild.abort(move child)
+                return if keep_recording(board, job, s, tools) is .Some(p) { .Ok(p) } else { .Err("Nothing was recorded yet") }
+            }
+            // ffmpeg keeps to no limit, and starting again would leave a gap.
+            steady = std.time.Timer.start()
+        }
         let (part_now, ending) = board.with { b => (b.video_part(), if b.find(job.id) is .Some(i) { b.jobs[i].total > 0 && b.jobs[i].received >= b.jobs[i].total } else { false }) }
         if part_now == mine.limit_kb || ending { steady = std.time.Timer.start() }
         // Going faster can wait, in case the next download starts soon.
@@ -269,6 +297,7 @@ pub fn run_media(board: std.sync.Mutex<Board>, asked: Job, s: Settings, tools: s
             return .Err(NEW_LIMIT)
         }
         if board.with({ b => b.stopped(job.id) }) {
+            if job.live { end_tree(child.pid().to_u64()) }
             std.sys.IoChild.abort(move child)
             return .Err("stopped")
         }
@@ -278,7 +307,14 @@ pub fn run_media(board: std.sync.Mutex<Board>, asked: Job, s: Settings, tools: s
         let from: u64 = 0
         for i in 0..text.len() {
             if text.byte(i) == '\n' {
-                if media_line(board, job.id, text[from..i].trim().clone()) is .Some(p) { path = p }
+                let line = text[from..i].trim().clone()
+                if line == "snifang:L True" {
+                    std.sys.IoChild.abort(move child)
+                    sweep_part(part)
+                    board.with { mut b => if b.find(job.id) is .Some(k) { b.jobs[k].live = true; b.jobs[k].received = 0; b.jobs[k].total = 0; b.dirty = true } }
+                    return .Err(NOW_LIVE)
+                }
+                if media_line(board, job.id, line) is .Some(p) { path = p }
                 from = i + 1
             }
         }
@@ -289,9 +325,12 @@ pub fn run_media(board: std.sync.Mutex<Board>, asked: Job, s: Settings, tools: s
     let closed = try std.sys.IoChild.close(move child)
     match move closed {
         .Ok(o) => {
-            if o.status != (std.sys.Exit.Code { code: 0 }) || path.is_empty() { return .Err(last_error(o.stderr)) }
+            let bad = o.status != (std.sys.Exit.Code { code: 0 }) || path.is_empty()
+            if job.live && keep_recording(board, job, s, tools) is .Some(p) { return if bad { .Err(BROKE_OFF) } else { .Ok(p) } }
+            if bad { return .Err(last_error(o.stderr)) }
             repair(path, part, tool_in(tools, "ffmpeg"))
-            std.sys.Fs.remove_tree(part) ?? ()
+            path = into_wanted(board, job, path, s, tools)
+            sweep_part(part)
             .Ok(path)
         }
         .Err(_) => .Err("yt-dlp stopped unexpectedly")
