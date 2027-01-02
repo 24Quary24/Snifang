@@ -17,6 +17,7 @@ pub fn notes() -> Vec<Note> {
                 "A switch for the speed limit beside the list, and a limit for a single download in its details."
                 "Paste several links at once, or one that counts up, such as part[01-20].zip."
                 "Waiting downloads can start first."
+                "When a link has expired, a paused or failed download can go on with a new one."
             ]
             addon: []
         }

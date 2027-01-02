@@ -56,6 +56,10 @@ pub enum Msg {
     NotesSeen
     Info(u64)
     CopyLink(u64)
+    /// A new link for a download: asks for it (0 is no longer), what is typed, and using it.
+    NewLink(u64)
+    NewUrl(ui.FieldChange)
+    UseNewLink
     /// Makes or removes the one in the Start menu (1) or on the desktop (2).
     Shortcut(i32, bool)
     /// Removing from the list, which may ask first.
@@ -285,6 +289,14 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
                             if hidden { std.sys.Fs.write_atomic(std.path.join(app_dir(), "copied.txt"), std.bytes.of_str(row.job.url)) ?? (); s.copied = id }
                             else if Native.copy(std.sys.utf8_to_utf16_nul(row.job.url)) == 1 { s.copied = id }
                         }
+                    }
+                    .NewLink(id) => { s.renewing = id; s.new_url.set(""); s.renew_hint = "Paste the new link to the same file" }
+                    .NewUrl(c) => { let _ = s.new_url.apply_change(c) }
+                    .UseNewLink => {
+                        let url = tidy_link(s.new_url.value)
+                        let ok: Result<Url, NetError> = try Url.parse(url)
+                        if !ok.is_ok() { s.new_url.set(""); s.renew_hint = "It has to start with http:// or https://" }
+                        else if renew(board, s.renewing, url) { s.renewing = 0 }
                     }
                     .Drop(id) => {
                         let how = board.with { b => b.settings.removing }

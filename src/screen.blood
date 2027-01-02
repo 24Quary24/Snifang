@@ -62,6 +62,10 @@ pub struct Screen {
     pub awake: bool = false
     /// The download whose link was copied last, for the button to say so.
     pub copied: u64 = 0
+    /// The download that gets a new link, or 0, and what was typed for it.
+    pub renewing: u64 = 0
+    pub new_url: ui.TextField = ui.TextField {}
+    pub renew_hint: str = ""
     /// Where there are shortcuts to the app.
     pub in_menu: bool = false
     /// The download the question about removing is for, or 0.

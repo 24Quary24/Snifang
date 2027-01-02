@@ -1,0 +1,57 @@
+/// A new address for a file whose old link no longer works. What is there already stays.
+namespace dm
+
+/// Whether a download can go on from another address: an unfinished file that is not running.
+pub fn can_renew(j: Job) -> bool { !j.media && !j.torrent && !j.unpack_only && (j.state == .Paused || j.state == .Failed) }
+
+/// The headers for the new address. Cookies and passwords never go to another site.
+pub fn headers_for(headers: [str], old: str, new: str) -> Vec<str> {
+    let (a, b): (Option<Url>, Option<Url>) = (try Url.parse(old), try Url.parse(new))
+    let same = if a is .Some(x) { if b is .Some(y) { x.host == y.host && x.port == y.port && (y.secure || !x.secure) } else { false } } else { false }
+    let out: Vec<str> = []
+    for h in headers {
+        let low = std.text.ascii_lower_str(h)
+        if same || low.starts_with("user-agent:") || low.starts_with("accept:") || low.starts_with("accept-language:") { out.push(h.clone()) }
+    }
+    out
+}
+
+/// The name of an unfinished file under its new address.
+pub fn renewed_part(part: str, old: str, new: str) -> str {
+    let end = ".${url_tag(old)}.dmpart"
+    if part.ends_with(end) { "${part[0..part.len() - end.len()]}.${url_tag(new)}.dmpart" } else { "" }
+}
+
+/// Gives a download another address and queues it. What was downloaded is only used if the server
+/// says that it is the same file. False if that is not possible now.
+pub fn renew(board: std.sync.Mutex<Board>, id: u64, url: str) -> bool needs { std.sys.Fs } {
+    let found: Option<Job> = board.with { b =>
+        // A worker may need a moment to let go of the file.
+        if b.find(id) is .Some(i) { if can_renew(b.jobs[i]) && !b.running.contains(id) { .Some(b.jobs[i].clone()) } else { .None } } else { .None }
+    }
+    let .Some(j) = found else { return false }
+    let part = if url == j.url { j.part.clone() } else { moved_part(j.part, j.url, url) }
+    board.with { mut b =>
+        if b.find(id) is .Some(i) {
+            b.jobs[i].headers = headers_for(j.headers, j.url, url)
+            b.jobs[i].url = url.clone()
+            if !part.is_empty() { b.jobs[i].part = part.clone() }
+        }
+        b.resume(id)
+        b.dirty = true
+    }
+    true
+}
+
+/// Moves the unfinished file and its notes to the new address. Returns "" if there is nothing to move.
+fn moved_part(part: str, old: str, new: str) -> str needs { std.sys.Fs } {
+    let to = renewed_part(part, old, new)
+    if to.is_empty() || exists(to) { return "" }
+    let .Some(notes) = load_saved("$part.json") else { return "" }
+    notes.url = new.clone()
+    // The notes come first: without their file they promise nothing.
+    std.sys.Fs.write_atomic("$to.json", std.bytes.of_str(std.json.encode(notes))) catch { _ => return "" }
+    std.sys.Fs.rename(part, to) catch { _ => { remove_quiet("$to.json"); return "" } }
+    remove_quiet("$part.json")
+    to
+}

@@ -82,7 +82,7 @@ def main():
     def env_of(home):
         if WIN:
             return {**os.environ, "LOCALAPPDATA": str(home), "USERPROFILE": str(home), "SNIFANG_TEST": "1"}
-        return {**os.environ, "HOME": str(home), "LOCALAPPDATA": str(home), "XDG_DATA_HOME": str(home), "XDG_CONFIG_HOME": str(home), "SNIFANG_TEST": "1"}
+        return {**linux_desktop.environment(home), "LOCALAPPDATA": str(home), "USERPROFILE": str(home), "SNIFANG_TEST": "1"}
 
     class App:
         def __init__(self, name, **settings):
@@ -267,8 +267,6 @@ def main():
         "an mpd link becomes an mkv": lambda: playlist("mpd", "Mkv", ".mkv"),
     }
     tests = {k: v for k, v in tests.items() if all(word in k for word in sys.argv[2:])}
-    if not WIN:
-        linux_desktop.start(root)
     bad = 0
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
         jobs = {name: pool.submit(fn) for name, fn in tests.items()}

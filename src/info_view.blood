@@ -1,14 +1,26 @@
 /// Where a download comes from, where it went and how long it took.
 namespace dm
 
+/// Takes another address for a download whose link no longer works.
+fn new_link(s: Screen, mut v: ui.View<Msg>) {
+    v.row("link", ui.Box { h: .Fixed(44.0), gap: 8.0, align: .Center }) { mut v =>
+        v.col("box", ui.Box { w: .Fill }) { mut v => text_box(mut v, "field", s.renew_hint, s.new_url, { move c => Msg.NewUrl(move c) }) }
+        press(mut v, "use", "Go on", .Main(s.accent), .UseNewLink)
+        press(mut v, "back", "Back", .Bare, .NewLink(0))
+    }
+}
+
 /// The whole link with a button to copy it. Very long ones scroll.
-fn link_box(j: Job, copied: bool, mut v: ui.View<Msg>) {
+fn link_box(j: Job, s: Screen, mut v: ui.View<Msg>) {
+    if s.renewing == j.id && can_renew(j) { new_link(s, mut v); return }
+    let copied = s.copied == j.id
     let back = v.style(ui.Style { bg: rgb(0x0f0f12), radius: ROUND, border_w: 1.0, border: rgb(0x34343c), pad: ui.Insets { left: 11.0, top: 4.0, right: 4.0, bottom: 4.0 } })
     let small = words(mut v, .Small, 0xc4c4cc)
     v.row("link", ui.Box { h: .Fixed(44.0), gap: 8.0, align: .Center, style: back }) { mut v =>
         v.col("box", ui.Box { w: .Fill, h: .Fill, justify: .Center }) { mut v =>
             if j.url.len() <= 60 { v.text("url", j.url, small) } else { v.scroll("all", ui.Box { h: .Fill }) { mut v => v.text("url", j.url, small) } }
         }
+        if can_renew(j) { press(mut v, "new", "New link", .Plain, .NewLink(j.id)) }
         // Keeps its room, so the link does not move when this says "Copied".
         v.row("do", ui.Box { w: .Fixed(72.0), justify: .End }) { mut v => press(mut v, "copy", if copied { "Copied" } else { "Copy" }, .Plain, .CopyLink(j.id)) }
     }

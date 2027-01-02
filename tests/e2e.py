@@ -235,6 +235,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         mood = self.server.moods.get(path)
         if mood == "page":
             return self.reply(200, {"Content-Type": "text/html"}, b"<h1>Please sign in</h1>")
+        if mood == "gone":
+            return self.reply(403, {}, b"too late")
         if mood == "down":
             self.close_connection = True
             return
@@ -931,6 +933,14 @@ def main():
             window.kill()
             window.wait()
 
+    def typed(pid, title, text):
+        w = next(w for t, w, _ in windows_of(pid) if t.startswith(title))
+        if not WIN:
+            return linux_desktop.write(pid, text)
+        for c in text:
+            ctypes.windll.user32.PostMessageW(ctypes.c_void_p(w), 0x102, ord(c), 1)
+        time.sleep(0.5)
+
     def clicker(pid, title="Snifang", wide=980):
         """Shows a window off the screen and gives a way to click in it, in sizes of a window this wide."""
         w = wait_for(lambda: next((w for t, w, _ in windows_of(pid) if t.startswith(title)), None), title)
@@ -1054,6 +1064,32 @@ def main():
                 window.kill()
                 window.wait()
 
+    def new_link():
+        """A download whose link has expired goes on with a new one."""
+        with app("newlink", welcomed=True, limit_kb=2048) as (send, folder, env):
+            here = pathlib.Path(env["LOCALAPPDATA"]) / OWN
+            job = lambda: json.loads((here / "downloads.json").read_text("utf-8"))[0]
+            pid = send.window.pid
+            assert send("/slow-gone.bin")["ok"]
+            notes = lambda: [sum(json.loads(f.read_text("utf-8"))["done"]) for f in folder.glob("*.json")]
+            wait_for(lambda: (notes() or [0])[0] > 1 << 20, "a part of it")
+            click = clicker(pid, "Download 1:", 480)
+            click(425, 340)
+            wait_for(lambda: job()["state"] == "Paused", "pausing")
+            server.moods["/slow-gone.bin"] = "gone"
+            time.sleep(1)
+            saved = notes()[0]
+            click(345, 262)
+            click(150, 262)
+            typed(pid, "Download 1:", base + "/slow-gone.bin?new=1")
+            click(366, 262)
+            wait_for(lambda: job()["url"].endswith("?new=1"), "the new link")
+            name = wait_for(lambda: list(folder.glob("*.json")), "its notes")[0]
+            assert json.loads(name.read_text("utf-8"))["url"].endswith("?new=1") and notes()[0] >= saved, "lost the progress"
+            wait_for((folder / "slow-gone.bin").exists, "the rest", 60)
+            wait_for(lambda: job()["state"] == "Done", "the list to say so")
+            assert digest(folder / "slow-gone.bin") == good
+
     def news():
         """After an update the notes show once."""
         with app("news", welcomed=True, seen_notes="0.9.8") as (send, _folder, env):
@@ -1144,6 +1180,7 @@ def main():
         "login, sorting and unpacking": unpacks,
         "waits for its hours": hours,
         "limit of a single download": own_limit,
+        "new link for an expired one": new_link,
         "notes after an update": news,
         "parallel download": normal,
         "server without ranges": lambda: downloads("/norange.bin"),

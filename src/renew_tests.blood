@@ -1,0 +1,23 @@
+namespace dm
+
+test "only the same site gets the cookies again" {
+    let h = ["Cookie: a=1", "User-Agent: x", "Authorization: y"]
+    assert headers_for(h, "https://a.test/1", "https://a.test/2").len() == 3
+    assert headers_for(h, "https://a.test/1", "https://b.test/1") == ["User-Agent: x"]
+    assert headers_for(h, "https://a.test/1", "http://a.test/1") == ["User-Agent: x"]
+}
+
+test "an unfinished file is renamed for its new address" {
+    let old = "D:/d/a.zip.${url_tag("http://a/1")}.dmpart"
+    assert renewed_part(old, "http://a/1", "http://a/2") == "D:/d/a.zip.${url_tag("http://a/2")}.dmpart"
+    assert renewed_part("D:/d/a.mp4", "http://a/1", "http://a/2") == ""
+}
+
+test "only files that stand still get a new address" {
+    let b = sample()
+    assert !can_renew(b.jobs[0])
+    b.pause(1)
+    assert can_renew(b.jobs[0])
+    b.jobs[0].media = true
+    assert !can_renew(b.jobs[0])
+}

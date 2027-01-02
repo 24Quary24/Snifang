@@ -65,7 +65,7 @@ pub fn draw_card(s: Screen, id: u64, mut v: ui.View<Msg>) {
             }
             if ended {
                 if j.state == .Done && !wide { v.text("where", clip(os_path(j.path), 66), muted) }
-                link_box(j, s.copied == id, mut v)
+                link_box(j, s, mut v)
                 if wide { facts_list(j, mut v) }
                 v.space()
                 if j.state == .Done {
@@ -92,7 +92,7 @@ pub fn draw_card(s: Screen, id: u64, mut v: ui.View<Msg>) {
                     else { fact(mut v, 78.0, "open", "Connections", if open > 0 { "$open" } else { "–" }) }
                 }
                 graph(mut v, "graph", r.history, HISTORY, 52.0, s.accent)
-                link_box(j, s.copied == id, mut v)
+                link_box(j, s, mut v)
                 if has_kind(j) { kind_row(j, s.video_file, mut v) }
                 if wide && !j.torrent && !j.live { limit_row(j, mut v) }
                 if wide { facts_list(j, mut v); details(s, j, mut v) } else { v.space() }

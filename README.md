@@ -41,6 +41,10 @@
 - **A small window for each download** shows progress, speed and time left. It comes to the front without taking the keyboard.
 - **Details** shows the full link, where the file goes, every connection and which parts have arrived.
 - **When done** puts the computer to sleep or shuts it down. You get a minute to cancel, and a new download stops the countdown.
+- **See every part fill up.** In the details, the parts can be enlarged to a grid or a list with the progress of each one.
+- **Your hours, your speed.** A schedule downloads only on the days and hours you choose, or slows down outside them. A switch turns the speed limit on and off, and a single download can have its own.
+- **Many at once.** Paste a list of links, or one that counts up, such as `part[01-20].zip`. Any waiting download can start first.
+- **Expired link?** Give a paused or failed download a new one, and it goes on from where it was.
 - **Changed files are noticed.** If the file on the server is a different one now, the download starts again instead of mixing two versions.
 - **Lives in the tray** if you like, and can start with Windows, so no download is missed.
 - **Removing asks first:** off the list only, or the file to the Recycle Bin too. It can remember your choice.
@@ -55,6 +59,8 @@
 <img src="assets/player.png" width="320" align="right" alt="The button on a video with its list of qualities">
 
 - **Pick the quality** on the player itself, with codec, bitrate and size when the site gives them.
+- **MP4 or MKV if you want.** Videos and `m3u8` or `mpd` links can be put into either without encoding them again.
+- **Records live broadcasts** as they come, without encoding them again. Press **Stop and save** whenever you have enough.
 - **Put the button where you like.** Each site remembers its place. Two sliders set its size and how round it is. It hides in fullscreen.
 - **The right post in a feed.** On Instagram, X, TikTok, Facebook and Reddit, it downloads the post that the video belongs to.
 - **Finds disguised media.** The extension reads the first bytes of what a page loads, so a video playlist named `.txt` or `.png` is still recognised. It also cleans videos that have pictures glued between their pieces.
@@ -138,7 +144,7 @@ Browsers installed as a Snap or Flatpak are closed off from other programs, so t
 | Anything else that plays | Click the Snifang icon in the toolbar to see what was found |
 | A link, player or page | Right-click it and send it to Snifang |
 | A torrent | Paste the magnet link at the top of the app, or click it after pressing **Set up** under **Settings > Torrents** |
-| A copied link | Paste it at the top of the app. Use **Video page** for a page with a video |
+| A copied link, or several | Paste them at the top of the app. Use **Video page** for a page with a video |
 
 ## Settings
 
@@ -147,11 +153,11 @@ Browsers installed as a Snap or Flatpak are closed off from other programs, so t
 | **General** | Start with Windows; ask, go to the tray or quit when the window closes; small windows and the popup; shortcuts in the Start menu and on the desktop |
 | **Look** | Main color, the Ko-fi button |
 | **Files** | Folder, sorting by type, unpacking archives, what removing a download does |
-| **Downloads** | Connections, simultaneous downloads, speed limit, tries |
-| **Videos** | Quality; install or update yt-dlp, ffmpeg and Deno, automatically or with a button |
+| **Downloads** | Connections, simultaneous downloads, speed limit, schedule, tries |
+| **Videos** | Quality; the kind of file; install or update yt-dlp, ffmpeg and Deno, automatically or with a button |
 | **Torrents** | Magnet links, choosing files, how long to share, upload limit, number of people, port, ways to find people, encryption, network adapter |
 | **Network** | Proxy: Windows' own, none, HTTP or SOCKS5, with a password. Names and passwords for sites that ask for them |
-| **Updates** | Hourly check, automatic installation |
+| **Updates** | Hourly check, automatic installation, what is new |
 
 The extension has its own settings for the sites it leaves alone, the button on videos with its size and shape, and, in Firefox, the file endings it takes over.
 
@@ -225,9 +231,10 @@ python -I tests/e2e.py build/snifang.exe
 python -I tests/zen.py build/snifang.exe dist/snifang.xpi
 python -I tests/chromium.py build/snifang.exe
 python tests/torrent.py build/snifang.exe
+python -I tests/live.py build/snifang.exe
 ```
 
-`torrent.py` brings its own torrents and people to share them, all on this computer. `tests/links_test.c` checks the setup of magnet links in a registry key of its own.
+`live.py` records broadcasts from this computer and needs yt-dlp and ffmpeg on the `PATH`. `torrent.py` brings its own torrents and people to share them, all on this computer. `tests/links_test.c` checks the setup of magnet links in a registry key of its own.
 
 The `zen.py` test runs a hidden copy of Zen with a temporary profile. Add `--firefox` and pass `extension` instead of the `.xpi` to use Firefox, or add `--youtube` to try a real YouTube video. `chromium.py` does the same with Chrome, or with the browser whose `.exe` you name. With `--store` it tests the edition for the Chrome Web Store.
 

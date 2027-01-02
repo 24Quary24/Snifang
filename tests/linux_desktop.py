@@ -80,6 +80,11 @@ def click(pid, w, x, y):
     subprocess.run(["xdotool", "windowraise", w, "mousemove", "--window", w, str(x), str(y), "sleep", "0.15", "click", "1"], env=env, check=True, timeout=10)
 
 
+def write(pid, text):
+    subprocess.run(["xdotool", "type", "--delay", "20", text], env=variables(pid), check=True, timeout=30)
+    time.sleep(0.5)
+
+
 def running(program):
     """Process ids of a program, by its full path, without the ones that only watch over another."""
     found = []
