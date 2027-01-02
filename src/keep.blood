@@ -45,8 +45,9 @@ pub fn load_board(file: str) -> Board needs { Native, std.sys.Fs, std.sys.Env } 
     if list is .Locked || set is .Locked || now.is_none() { return Board { held: true, settings: closed_settings() } }
     let b = Board.load(if list is .Text(t) { t.clone() } else { "[]" })
     if b.damaged {
-        // The list is saved again soon, so what could not be read is kept beside it.
+        // The list is saved again at once, so what could not be read is kept beside it.
         let _ = try std.sys.Fs.copy_file(file, "$file.damaged")
+        b.dirty = true
         if b.jobs.is_empty() {
             if read_kept("$file.bak") is .Text(old) {
                 let copy = Board.load(old)
@@ -71,6 +72,7 @@ pub fn Board.take_over(mut b: Board, from: Board) {
     b.next_id = from.next_id
     b.settings = from.settings.clone()
     b.damaged = from.damaged
+    if from.dirty { b.dirty = true }
     b.backup_due = true
     b.held = false
 }

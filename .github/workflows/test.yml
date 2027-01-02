@@ -75,5 +75,11 @@ jobs:
       - run: blood --version && clang --version && python3 --version
       - run: blood test
       - run: mkdir -p build && blood build dm.main -o build/snifang
-      - run: echo "$YTDLP" > "$RUNNER_TEMP/need.txt" && sudo python3 -m pip install -q --no-deps -r "$RUNNER_TEMP/need.txt" && yt-dlp --version
+      # The Python here is too old for the package, so this takes the program.
+      - name: yt-dlp
+        run: |
+          curl -fsSLo yt-dlp "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp_linux"
+          echo "57fb976d662123be366065e364f0f4a8924007c2988c7b1ca3b309201333cc7a  yt-dlp" | sha256sum -c
+          sudo install -m755 yt-dlp /usr/local/bin/ && yt-dlp --version
+        working-directory: ${{ runner.temp }}
       - run: ulimit -n 8192; SNIFANG_NO_HELPER=1 python3 tests/e2e.py build/snifang
