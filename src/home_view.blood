@@ -21,7 +21,7 @@ fn status_line(r: Shown) -> str {
     let got = size_text(j.received)
     let of = if j.total > 0 { "$got of ${size_text(j.total)}" } else { got }
     match j.state {
-        .Queued => "Waiting"
+        .Queued => if r.waits.is_empty() { "Waiting" } else { r.waits.clone() }
         .Active => {
             if !j.stage.is_empty() { return "${j.stage}…" }
             if r.speed == 0 { return if j.torrent { "$of  ·  ${people_text(j)}" } else { of } }
@@ -150,6 +150,7 @@ fn sidebar(s: Screen, counts: [u64], mut v: ui.View<Msg>) {
         update_card(s, mut v)
         if s.browser == .Old && s.update.is_none() { addon_card(s.accent, mut v) }
         if s.browser == .Old || s.update.is_some() { below(mut v) }
+        side_row(mut v, "limit", "Speed limit", "limit", if s.limit_kb > 0 && s.limit_on { WARN } else { MUTED }, if s.limit_kb == 0 || !s.limit_on { "Off" } else { limit_text(s.limit_kb) }, Option.None, .LimitSwitch)
         let then = match s.after { .Nothing => "Nothing", .Sleep => "Sleep", .ShutDown => "Shut down" }
         side_row(mut v, "after", "When done", "power", if s.after == .Nothing { MUTED } else { WARN }, then, Option.None, .SetAfter(s.after.next()))
         nav(mut v, s.accent, "speed", "Speed test", "gauge", 0, s.speed_page, .SpeedPage)
@@ -232,7 +233,11 @@ fn job_row(r: Shown, accent: u32, first: bool, last: bool, mut v: ui.View<Msg>) 
                 match j.state {
                     .Active if j.stage == CHOOSE => press(mut v, "choose", "Choose files", .Main(accent), .AskFiles(j.id))
                     .Active if j.live => press(mut v, "finish", "Stop and save", .Plain, .Pause(j.id))
-                    .Active | .Queued => press_icon(mut v, "pause", "Pause", "pause.fill", .Bare, .Pause(j.id))
+                    .Queued => {
+                        press(mut v, "first", if r.waits.is_empty() { "Start first" } else { "Start now" }, .Plain, .StartFirst(j.id))
+                        press_icon(mut v, "pause", "Pause", "pause.fill", .Bare, .Pause(j.id))
+                    }
+                    .Active => press_icon(mut v, "pause", "Pause", "pause.fill", .Bare, .Pause(j.id))
                     .Paused => press_icon(mut v, "resume", "Resume", "play.fill", .Plain, .Resume(j.id))
                     .Failed => press_icon(mut v, "retry", "Try again", "arrow.clockwise", .Plain, .Resume(j.id))
                     .Done => {

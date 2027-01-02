@@ -14,7 +14,7 @@ pub struct Card { pub id: u64, pub details: bool }
 /// How many past speeds the graphs remember, four per second.
 pub const HISTORY: u64 = 74
 
-pub struct Shown { pub job: Job, pub speed: u64, pub history: Vec<u64> }
+pub struct Shown { pub job: Job, pub speed: u64, pub history: Vec<u64>, pub waits: str = "" }
 
 pub struct Screen {
     pub rows: Vec<Shown> = []
@@ -45,6 +45,9 @@ pub struct Screen {
     pub parts: Vec<Parts> = []
     pub parts_look: PartsLook = .Bar
     pub video_file: VideoFile = .Original
+    /// The speed limit, and whether it is switched on.
+    pub limit_kb: u64 = 0
+    pub limit_on: bool = true
     pub loaded: bool = false
     pub progress: bool = true
     pub done: bool = true
@@ -69,6 +72,8 @@ pub struct Screen {
     pub picking: Vec<Picking> = []
     /// Telling the user about uploading, before the first torrent.
     pub telling: bool = false
+    /// The notes on show, if any.
+    pub news: Vec<Note> = []
     pub raise_files: bool = false
 }
 
@@ -110,13 +115,15 @@ fn load_board(file: str) -> Board needs { Native, std.sys.Fs, std.sys.Env } {
 
 /// Copies the shared list for drawing, and works out speeds from the last copy.
 fn refresh(mut s: Screen, board: std.sync.Mutex<Board>, elapsed_ms: u64) {
-    let (jobs, links, parts, asked, listings) = board.with { mut b =>
+    let (jobs, waits, links, parts, asked, listings) = board.with { mut b =>
         b.spend(elapsed_ms)
         let a = b.asked.clone()
         let l = b.listings.clone()
         b.asked = []
         b.listings = []
-        (b.jobs.clone(), b.links.clone(), b.parts.clone(), a, l)
+        let w: Vec<str> = []
+        for j in b.jobs { w.push(b.waits_for(j)) }
+        (b.jobs.clone(), w, b.links.clone(), b.parts.clone(), a, l)
     }
     for l in listings { s.start_picking(l) }
     for i in 0..links.len() {
@@ -129,7 +136,8 @@ fn refresh(mut s: Screen, board: std.sync.Mutex<Board>, elapsed_ms: u64) {
     s.links = move links
     s.parts = move parts
     let rows: Vec<Shown> = []
-    for j in jobs {
+    for n in 0..jobs.len() {
+        let j = jobs[n]
         let speed: u64 = 0
         let history: Vec<u64> = []
         for old in s.rows {
@@ -141,7 +149,7 @@ fn refresh(mut s: Screen, board: std.sync.Mutex<Board>, elapsed_ms: u64) {
                 history.push(speed)
             }
         }
-        rows.push(Shown { job: j.clone(), speed, history: move history })
+        rows.push(Shown { job: j.clone(), speed, history: move history, waits: waits[n].clone() })
     }
     s.update_cards(rows, asked)
     s.rows = move rows
@@ -172,6 +180,8 @@ fn Screen.use_settings(mut s: Screen, now: Settings) {
     s.kofi = now.kofi
     s.parts_look = now.parts_look
     s.video_file = now.video_file
+    s.limit_kb = now.limit_kb
+    s.limit_on = now.limit_on
 }
 
 /// Saves settings and sets up starting with Windows to match.

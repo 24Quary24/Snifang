@@ -261,7 +261,7 @@ pub fn run_media(board: std.sync.Mutex<Board>, asked: Job, s: Settings, tools: s
     let cmd = std.sys.command(tool_in(tools, "yt-dlp"))
     for a in helper_args(tools) { std.sys.arg(mut cmd, a) }
     let mine = s.clone()
-    mine.limit_kb = board.with { b => b.video_part() }
+    mine.limit_kb = board.with { b => b.video_part(job.id) }
     for a in media_args(job, mine) { std.sys.arg(mut cmd, a) }
     let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: false }
     let started = try std.sys.spawn_io(cmd, options)
@@ -289,7 +289,7 @@ pub fn run_media(board: std.sync.Mutex<Board>, asked: Job, s: Settings, tools: s
             // ffmpeg keeps to no limit, and starting again would leave a gap.
             steady = std.time.Timer.start()
         }
-        let (part_now, ending) = board.with { b => (b.video_part(), if b.find(job.id) is .Some(i) { b.jobs[i].total > 0 && b.jobs[i].received >= b.jobs[i].total } else { false }) }
+        let (part_now, ending) = board.with { b => (b.video_part(job.id), if b.find(job.id) is .Some(i) { b.jobs[i].total > 0 && b.jobs[i].received >= b.jobs[i].total } else { false }) }
         if part_now == mine.limit_kb || ending { steady = std.time.Timer.start() }
         // Going faster can wait, in case the next download starts soon.
         if steady.elapsed_ms() > (if slower(part_now, mine.limit_kb) { 2000 } else { 15_000 }) {

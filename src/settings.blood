@@ -39,6 +39,14 @@ pub struct Settings {
     pub at_once: u64 = 3
     /// Kilobytes per second for all downloads together; 0 means no limit.
     pub limit_kb: u64 = 0
+    /// Switched off for now with the button beside the list.
+    pub limit_on: bool = true
+    /// Only download at certain hours, in minutes since midnight.
+    pub hours: bool = false
+    pub hours_from: u64 = 60
+    pub hours_to: u64 = 420
+    pub days: Days = .Every
+    pub outside: Outside = .Wait
     pub retries: u64 = 6
     pub quality: Quality = .Best
     /// The kind of file for videos.
@@ -73,6 +81,8 @@ pub struct Settings {
     pub after: After = .Nothing
     /// The first-run setup was finished.
     pub welcomed: bool = false
+    /// The version whose notes were shown last.
+    pub seen_notes: str = ""
     /// The user knows that torrents upload too and show others the address of this computer.
     pub torrent_ok: bool = false
     /// Ask which files to download, and start .torrent files as soon as they are downloaded.

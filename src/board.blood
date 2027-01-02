@@ -52,6 +52,11 @@ pub struct Job {
     pub finish: bool = false
     /// The kind of file for this video alone; without it the settings count.
     pub save_as: Option<VideoFile> = .None
+    /// Kilobytes per second for this download alone; 0 means no limit.
+    pub limit_kb: u64 = 0
+    /// Started by hand, so the hours for downloading do not count. A higher rank goes first.
+    pub now: bool = false
+    pub rank: u64 = 0
 }
 
 /// What one connection of a running download is doing.
@@ -78,6 +83,10 @@ pub struct Board {
     pub trash: Vec<Trash> = []
     /// When the speed limit allows the next bytes.
     pub free_at: u64 = 0
+    /// The same for downloads with a limit of their own.
+    pub own_free: Vec<(u64, u64)> = []
+    /// It is outside the hours for downloading.
+    pub outside: bool = false
     pub links: Vec<Link> = []
     pub parts: Vec<Parts> = []
     /// Downloads the browser just asked for, so their windows come to the front.
@@ -128,10 +137,10 @@ fn Board.sharers(b: Board, torrents: bool, files: bool, video: bool) -> u64 {
 fn part_of(all: u64, sharers: u64) -> u64 { if all == 0 { 0 } else { std.num.max(all / sharers, 1) } }
 
 /// The speed limit for torrents, or for files.
-pub fn Board.limit_part(b: Board, torrents: bool) -> u64 { part_of(b.settings.limit_kb, b.sharers(torrents, !torrents, false)) }
+pub fn Board.limit_part(b: Board, torrents: bool) -> u64 { part_of(b.limit_now(), b.sharers(torrents, !torrents, false)) }
 
 /// The speed limit for one video.
-pub fn Board.video_part(b: Board) -> u64 { part_of(b.settings.limit_kb, b.sharers(false, false, true)) }
+pub fn Board.video_part(b: Board, id: u64) -> u64 { lower(part_of(b.limit_now(), b.sharers(false, false, true)), b.own_limit(id)) }
 
 pub fn Board.find(b: Board, id: u64) -> Option<u64> {
     for i in 0..b.jobs.len() { if b.jobs[i].id == id { return .Some(i) } }
@@ -190,19 +199,13 @@ pub fn Board.spend(mut b: Board, ms: u64) {
 /// Claims the oldest waiting download.
 pub fn Board.claim(mut b: Board) -> Option<Job> {
     if b.quit || b.running.len() >= b.settings.at_once { return .None }
-    for i in 0..b.jobs.len() {
-        // The torrent helper has its own line.
-        if b.jobs[i].torrent && !b.jobs[i].unpack_only { continue }
-        // A resumed job waits until its old worker has let go of the file.
-        if b.jobs[i].state == .Queued && !b.running.contains(b.jobs[i].id) {
-            b.jobs[i].state = .Active
-            b.running.push(b.jobs[i].id)
-            b.jobs[i].error = ""
-            b.dirty = true
-            return .Some(b.jobs[i].clone())
-        }
-    }
-    .None
+    let i = b.next_up() ?? return .None
+    b.jobs[i].state = .Active
+    b.running.push(b.jobs[i].id)
+    b.jobs[i].error = ""
+    b.jobs[i].rank = 0
+    b.dirty = true
+    .Some(b.jobs[i].clone())
 }
 
 /// Called by a worker when it is done with a job, however that went.
@@ -251,7 +254,7 @@ pub fn Board.pause(mut b: Board, id: u64) {
 
 pub fn Board.resume(mut b: Board, id: u64) {
     if b.find(id) is .Some(i) {
-        if b.jobs[i].state == .Paused || b.jobs[i].state == .Failed { b.jobs[i].state = .Queued; b.jobs[i].finish = false; b.dirty = true }
+        if b.jobs[i].state == .Paused || b.jobs[i].state == .Failed { b.jobs[i].state = .Queued; b.jobs[i].finish = false; b.jobs[i].now = b.outside; b.dirty = true }
     }
 }
 

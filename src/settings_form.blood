@@ -2,13 +2,13 @@
 namespace dm
 
 @derive(Copy, Eq)
-pub enum Box1 { Folder, Limit, Host, Port, User, Pass, Site, SiteUser, SitePass, Hex, UpLimit, TorrentPort }
+pub enum Box1 { Folder, Limit, Host, Port, User, Pass, Site, SiteUser, SitePass, Hex, UpLimit, TorrentPort, From, To }
 
 @derive(Copy, Eq)
-pub enum Flip { Sort, Unpack, DropArchive, Progress, Done, Updates, AutoUpdate, Autostart, Ytdlp, Menu, Kofi, TorrentAsk, TorrentFiles, TorrentOrder, Upnp, Dht, Pex, Lsd, Hide }
+pub enum Flip { Sort, Unpack, DropArchive, Progress, Done, Updates, AutoUpdate, Autostart, Ytdlp, Menu, Kofi, TorrentAsk, TorrentFiles, TorrentOrder, Upnp, Dht, Pex, Lsd, Hide, Hours }
 
 @derive(Copy, Eq)
-pub enum Pick { Connections, AtOnce, Retries, Quality, VideoFile, Proxy, Closing, Removing, TorrentsAtOnce, Share, ShareHours, Peers, Encryption }
+pub enum Pick { Connections, AtOnce, Retries, Quality, VideoFile, Proxy, Closing, Removing, TorrentsAtOnce, Share, ShareHours, Peers, Encryption, Days, Outside }
 
 /// The categories of the settings.
 @derive(Copy, Eq, Show)
@@ -35,6 +35,8 @@ pub struct Form {
     pub hex: ui.TextField = ui.TextField {}
     pub up_limit: ui.TextField = ui.TextField {}
     pub torrent_port: ui.TextField = ui.TextField {}
+    pub hours_from: ui.TextField = ui.TextField {}
+    pub hours_to: ui.TextField = ui.TextField {}
     /// The connected network adapters.
     pub adapters: Vec<str> = []
     /// Who opens magnet links: nobody knows Snifang (0), another program (1), or Snifang (2).
@@ -53,6 +55,8 @@ pub fn Form.of(s: Settings) -> Form {
     f.port.set(if s.proxy_port == 0 { "" } else { "${s.proxy_port}" })
     f.user.set(s.proxy_user)
     f.hex.set(color_text(s.accent))
+    f.hours_from.set(hour_text(s.hours_from))
+    f.hours_to.set(hour_text(s.hours_to))
     f.up_limit.set("${s.up_kb}")
     f.torrent_port.set(if s.torrent_port == 0 { "" } else { "${s.torrent_port}" })
     f
@@ -71,6 +75,8 @@ pub fn Form.edit(mut f: Form, which: Box1, c: ui.FieldChange) {
         .SitePass => { let _ = f.site_pass.apply_change(c) }
         .UpLimit => { let _ = f.up_limit.apply_change(c) }
         .TorrentPort => { let _ = f.torrent_port.apply_change(c) }
+        .From => { let _ = f.hours_from.apply_change(c) }
+        .To => { let _ = f.hours_to.apply_change(c) }
         .Hex => {
             let _ = f.hex.apply_change(c)
             if parse_color(f.hex.value) is .Some(n) { f.s.accent = n }
@@ -99,6 +105,7 @@ pub fn Form.flip(mut f: Form, which: Flip) {
         .Pex => f.s.pex = !f.s.pex
         .Lsd => f.s.lsd = !f.s.lsd
         .Hide => f.s.hide = !f.s.hide
+        .Hours => f.s.hours = !f.s.hours
     }
 }
 
@@ -121,6 +128,8 @@ pub fn Form.pick(mut f: Form, which: Pick, i: u64) {
         .Share => f.s.share = match i { 0 => .Stop, 1 => .Once, 2 => .Twice, _ => .Always }
         .ShareHours => f.s.share_hours = SHARE_HOURS[i]
         .Peers => f.s.peers = PEERS[i]
+        .Days => f.s.days = match i { 0 => .Every, 1 => .Weekdays, _ => .Weekend }
+        .Outside => f.s.outside = if i == 0 { .Wait } else { .Slow }
         .Encryption => f.s.encryption = match i { 0 => .Allow, 1 => .Only, _ => .Off }
     }
 }
@@ -166,7 +175,15 @@ pub fn Form.finish(f: Form) -> Result<Settings, Wrong> {
     let limit: Option<u64> = try std.num.parse_u64(f.limit.value.trim())
     let .Some(kb) = limit else { return wrong("The speed limit must be a whole number; 0 means no limit", .Downloads) }
     if kb > 100_000_000 { return wrong("That speed limit is too large", .Downloads) }
+    // Somebody who changes the limit wants it to count.
+    if kb != s.limit_kb { s.limit_on = true }
     s.limit_kb = kb
+    if s.hours {
+        let (.Some(from), .Some(to)) = (read_hour(f.hours_from.value), read_hour(f.hours_to.value)) else { return wrong("The hours must look like 1:00 or 23:30", .Downloads) }
+        s.hours_from = from
+        s.hours_to = to
+        if s.outside == .Slow && kb == 0 { return wrong("Set a speed limit too, for the time outside the chosen hours", .Downloads) }
+    }
     if parse_color(f.hex.value).is_none() { return wrong("The color must look like #7c3aed", .Look) }
     let up: Option<u64> = try std.num.parse_u64(f.up_limit.value.trim())
     let .Some(up_kb) = up else { return wrong("The upload limit must be a whole number; 0 means no limit", .Torrents) }

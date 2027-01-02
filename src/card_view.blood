@@ -59,7 +59,7 @@ pub fn draw_card(s: Screen, id: u64, mut v: ui.View<Msg>) {
                 if j.state == .Done { tile(mut v, "checkmark", GOOD) } else if ended { tile(mut v, "exclamationmark.triangle", BAD) } else { tile(mut v, icon, color) }
                 v.col("names", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
                     v.text_box("name", j.name, .Fill, .Fixed(18.0), title)
-                    v.text("state", if j.state == .Done { "Download finished" } else if ended { clip(j.error, 54) } else if !j.stage.is_empty() { "${j.stage}…" } else if j.state == .Paused { "Paused" } else if j.state == .Queued { "Waiting" } else if j.live { "Recording live" } else { "Downloading" }, muted)
+                    v.text("state", if j.state == .Done { "Download finished" } else if ended { clip(j.error, 54) } else if !j.stage.is_empty() { "${j.stage}…" } else if j.state == .Paused { "Paused" } else if j.state == .Queued { if r.waits.is_empty() { "Waiting" } else { r.waits.clone() } } else if j.live { "Recording live" } else { "Downloading" }, muted)
                 }
                 if !ended && j.total > 0 { v.text("percent", "${std.num.min(j.received * 100 / j.total, 100)}%", big) }
             }
@@ -94,6 +94,7 @@ pub fn draw_card(s: Screen, id: u64, mut v: ui.View<Msg>) {
                 graph(mut v, "graph", r.history, HISTORY, 52.0, s.accent)
                 link_box(j, s.copied == id, mut v)
                 if has_kind(j) { kind_row(j, s.video_file, mut v) }
+                if wide && !j.torrent && !j.live { limit_row(j, mut v) }
                 if wide { facts_list(j, mut v); details(s, j, mut v) } else { v.space() }
                 v.row("act", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                     press(mut v, "details", if wide { "Hide details" } else { "Details" }, .Plain, .Details(id))
@@ -125,13 +126,25 @@ fn kind_row(j: Job, usual: VideoFile, mut v: ui.View<Msg>) {
     }
 }
 
+/// Picks the speed limit of this download alone.
+fn limit_row(j: Job, mut v: ui.View<Msg>) {
+    let id = j.id
+    let at: u64 = 0
+    for i in 0..OWN_LIMITS.len() { if OWN_LIMITS[i] == j.limit_kb { at = i } }
+    v.row("limit", ui.Box { h: .Fixed(34.0), gap: 10.0, align: .Center }) { mut v =>
+        v.text("label", "Speed limit", words(mut v, .Small, MUTED))
+        v.space()
+        options(mut v, "pick", ["None", "0.5 MB", "1 MB", "2 MB", "5 MB"], at, { i => .OwnLimit(id, OWN_LIMITS[i]) })
+    }
+}
+
 /// As many as can download at once.
 const MOST_CARDS: u64 = MOST_AT_ONCE
 
 pub fn card_title(j: Job) -> str { "Download ${j.id}: ${clip(j.name, 60)}" }
 
 fn card_height(j: Job, details: bool) -> f32 {
-    let tall = if j.state == .Done || j.state == .Failed { if details { CARD_DONE_TALL } else { CARD_DONE } } else if details { CARD_TALL } else { CARD_H }
+    let tall = if j.state == .Done || j.state == .Failed { if details { CARD_DONE_TALL } else { CARD_DONE } } else if details { CARD_TALL + (if j.torrent || j.live { 0.0 } else { 48.0 }) } else { CARD_H }
     (if WINDOWS { tall } else { tall - BAR_H }) + (if has_kind(j) { 48.0 } else { 0.0 })
 }
 

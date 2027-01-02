@@ -107,19 +107,19 @@ test "a new name for the unfinished file throws the old one away" {
 
 test "videos share the speed limit" {
     let b = Board { settings: Settings { limit_kb: 900 } }
-    assert b.video_part() == 900
+    assert b.video_part(0) == 900
     let _ = b.add("http://a/v1", "C:/d", [], true, "")
     let _ = b.claim()
-    assert b.video_part() == 900 && b.limit_part(false) == 450
+    assert b.video_part(0) == 900 && b.limit_part(false) == 450
     let _ = b.add("http://a/v2", "C:/d", [], true, "")
     let _ = b.add("http://a/f", "C:/d", [], false, "")
     let _ = b.claim()
     let _ = b.claim()
-    assert b.video_part() == 300 && b.limit_part(false) == 300
+    assert b.video_part(0) == 300 && b.limit_part(false) == 300
     b.settings.limit_kb = 2
-    assert b.video_part() == 1
+    assert b.video_part(0) == 1
     b.settings.limit_kb = 0
-    assert b.video_part() == 0
+    assert b.video_part(0) == 0
     assert slower(5, 0) && slower(5, 6) && !slower(0, 5) && !slower(6, 5)
 }
 

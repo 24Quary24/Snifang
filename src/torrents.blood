@@ -112,7 +112,7 @@ pub fn Board.torrents_wanted(mut b: Board) -> Vec<Job> {
         if !b.jobs[i].torrent { continue }
         if b.jobs[i].sharing { out.push(b.jobs[i].clone()); continue }
         if b.jobs[i].unpack_only { continue }
-        if b.jobs[i].state == .Queued && busy < b.settings.torrents_at_once && !b.quit {
+        if b.jobs[i].state == .Queued && busy < b.settings.torrents_at_once && b.may_run(b.jobs[i]) && !b.quit {
             b.jobs[i].state = .Active
             b.jobs[i].error = ""
             b.dirty = true

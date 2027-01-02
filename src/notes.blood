@@ -1,0 +1,71 @@
+/// What is new in each version, shown once after an update.
+namespace dm
+
+@derive(Eq, Show)
+pub struct Note { pub version: str, pub app: Vec<str>, pub addon: Vec<str> }
+
+/// The newest version first. A test checks that this version has notes.
+pub fn notes() -> Vec<Note> {
+    [
+        Note {
+            version: "0.10.0"
+            app: [
+                "Live broadcasts are recorded as they come, without encoding them again. Press Stop and save at any time."
+                "Videos can become MP4 or MKV, and m3u8 and mpd links become videos too."
+                "The parts of a download fill up smoothly. In the details you can enlarge them to a grid or a list."
+                "A schedule for downloading, in Settings under Downloads."
+                "A switch for the speed limit beside the list, and a limit for a single download in its details."
+                "Paste several links at once, or one that counts up, such as part[01-20].zip."
+                "Waiting downloads can start first."
+            ]
+            addon: []
+        }
+        Note { version: "0.9.9", app: ["Instagram downloads work again."], addon: ["On Instagram only the reel on show gets a button."] }
+        Note { version: "0.9.8", app: [], addon: ["A cross hides the button on a video.", "The button can be dragged out of embedded players."] }
+    ]
+}
+
+/// The notes somebody who last saw those of version `seen` has missed. Without one, only the newest.
+pub fn missed_notes(seen: str) -> Vec<Note> {
+    let out: Vec<Note> = []
+    for n in notes() { if if seen.is_empty() { out.is_empty() } else { newer(n.version, seen) } { out.push(n.clone()) } }
+    out
+}
+
+/// Whether the notes show by themselves: after an update, not after the first installation.
+pub fn shows_notes(s: Settings) -> bool { s.welcomed && s.seen_notes != VERSION && (s.seen_notes.is_empty() || newer(VERSION, s.seen_notes)) }
+
+pub fn draw_notes(s: Screen, mut v: ui.View<Msg>) {
+    let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.6)), pad: ui.Insets.zero(), fade_enter: true })
+    let card = dialog(mut v)
+    v.button_box("shade", "", .Fill, .Fill, shade, .NotesSeen)
+    v.describe_label("Close")
+    v.row("middle", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.col("news", ui.Box { w: .Fixed(560.0), h: .Fixed(430.0), gap: 16.0, style: card }) { mut v =>
+            v.text("title", "What is new in Snifang", words(mut v, .Title, TEXT))
+            v.scroll("all", ui.Box { h: .Fill, gap: 18.0 }) { mut v =>
+                for n in s.news {
+                    v.col(n.version, ui.Box { gap: 8.0 }) { mut v =>
+                        v.text("version", "Version ${n.version}", words(mut v, .Head, mix(s.accent, 255, 45)))
+                        note_lines(mut v, "app", n.app)
+                        if !n.addon.is_empty() { v.text("browser", "In the browser extension", words(mut v, .Small, MUTED)) }
+                        note_lines(mut v, "addon", n.addon)
+                    }
+                }
+            }
+            v.row("act", ui.Box { align: .Center }) { mut v =>
+                v.space()
+                press(mut v, "ok", "Got it", .Main(s.accent), .NotesSeen)
+            }
+        }
+    }
+}
+
+fn note_lines(mut v: ui.View<Msg>, key: str, list: [str]) {
+    for i in 0..list.len() {
+        v.row("$key$i", ui.Box { gap: 10.0 }) { mut v =>
+            v.row("dot", ui.Box { w: .Fixed(8.0) }) { mut v => v.text("t", "•", words(mut v, .Body, MUTED)) }
+            v.col("text", ui.Box { w: .Fill }) { mut v => v.text("t", list[i], words(mut v, .Body, TEXT)) }
+        }
+    }
+}

@@ -148,6 +148,18 @@ fn downloads_page(f: Form, mut v: ui.View<Msg>) {
         small_box(mut v, "limit", "Speed limit in KB per second (0 = none)", f.limit, .Limit)
         hint(mut v, "shared", "While torrents and other downloads both run, each of the two gets half of the limit.")
     }
+    group(mut v, "hours", "Schedule") { mut v =>
+        flip(mut v, a, "on", "Download at certain hours", s.hours, .Hours)
+        if s.hours {
+            v.row("when", ui.Box { gap: 8.0 }) { mut v =>
+                box(mut v, "from", "From, such as 1:00", f.hours_from, .From)
+                box(mut v, "to", "To, such as 7:30", f.hours_to, .To)
+            }
+            choice(mut v, "days", "On these days", ["Every day", "Weekdays", "Weekend"], match s.days { .Every => 0, .Weekdays => 1, .Weekend => 2 }, .Days)
+            choice(mut v, "outside", "At other times, downloads", ["Wait", "Keep to the limit"], match s.outside { .Wait => 0, .Slow => 1 }, .Outside)
+            hint(mut v, "how", if s.outside == .Wait { "Snifang has to be running, and the computer awake. A waiting download has a button to start it anyway, and recordings of broadcasts are never cut off." } else { "The speed limit above only counts outside these hours." })
+        }
+    }
     group(mut v, "trouble", "When something goes wrong") { mut v =>
         choice(mut v, "tries", "Tries before giving up", names(RETRIES), index_of(RETRIES, s.retries), .Retries)
     }
@@ -297,6 +309,7 @@ fn updates_page(f: Form, n: Fresh, mut v: ui.View<Msg>) {
         v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
             v.text("said", update_text(n), words(mut v, .Body, TEXT))
             v.space()
+            press(mut v, "notes", "What is new", .Bare, .Notes)
             if !n.busy {
                 press(mut v, "check", "Check now", .Plain, .CheckUpdates)
                 if !n.version.is_empty() { press(mut v, "go", if n.problem.is_empty() { "Update now" } else { "Try again" }, .Main(a), .InstallUpdate) }

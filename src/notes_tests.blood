@@ -1,0 +1,21 @@
+namespace dm
+
+test "this version has notes" {
+    let all = notes()
+    assert all[0].version == VERSION
+    for i in 1..all.len() { assert newer(all[i - 1].version, all[i].version) }
+    for n in all { assert !(n.app.is_empty() && n.addon.is_empty()) }
+}
+
+test "notes show once, and only what was missed" {
+    let s = Settings {}
+    assert !shows_notes(s)
+    s.welcomed = true
+    assert shows_notes(s) && missed_notes("").len() == 1
+    s.seen_notes = "0.9.8"
+    assert shows_notes(s) && missed_notes("0.9.8").len() == 2
+    s.seen_notes = VERSION
+    assert !shows_notes(s) && missed_notes(VERSION).is_empty()
+    s.seen_notes = "99.0.0"
+    assert !shows_notes(s)
+}

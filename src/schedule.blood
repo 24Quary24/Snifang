@@ -1,0 +1,121 @@
+/// The hours for downloading, the speed limit that counts now, and which download is next.
+namespace dm
+
+@derive(std.Json, Copy, Eq, Show)
+pub enum Days { Every, Weekdays, Weekend }
+
+/// What downloads do outside the chosen hours: wait, or keep to the speed limit.
+@derive(std.Json, Copy, Eq, Show)
+pub enum Outside { Wait, Slow }
+
+const DAY: u64 = 1440
+
+/// "7:05" as minutes since midnight.
+pub fn read_hour(text: str) -> Option<u64> {
+    let parts = text.trim().split(":")
+    if parts.len() != 2 || parts[1].len() != 2 { return .None }
+    let h: Option<u64> = try std.num.parse_u64(parts[0])
+    let m: Option<u64> = try std.num.parse_u64(parts[1])
+    let (.Some(hours), .Some(minutes)) = (h, m) else { return .None }
+    if hours < 24 && minutes < 60 { .Some(hours * 60 + minutes) } else { .None }
+}
+
+pub fn hour_text(minutes: u64) -> str { "${two(minutes / 60)}:${two(minutes % 60)}" }
+
+/// The day of the week, from 0 for Monday.
+pub fn week_day(year: u64, month: u64, day: u64) -> u64 {
+    let shift: [u64; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4]
+    let y = if month < 3 { year - 1 } else { year }
+    (y + y / 4 - y / 100 + y / 400 + shift[month - 1] + day + 6) % 7
+}
+
+fn right_day(d: Days, day: u64) -> bool { match d { .Every => true, .Weekdays => day < 5, .Weekend => day >= 5 } }
+
+/// Whether `minute` of `day` is in the chosen hours. Hours past midnight belong to the day they began.
+pub fn Settings.in_hours(s: Settings, day: u64, minute: u64) -> bool {
+    let (from, to) = (s.hours_from % DAY, s.hours_to % DAY)
+    if from == to { return right_day(s.days, day) }
+    if from < to { return right_day(s.days, day) && minute >= from && minute < to }
+    (minute >= from && right_day(s.days, day)) || (minute < to && right_day(s.days, (day + 6) % 7))
+}
+
+fn outside_now(s: Settings) -> bool needs { std.sys.Clock } {
+    if !s.hours { return false }
+    let t = std.time.local(std.time.Timestamp { ns: std.time.wall_ns() }) catch { _ => return false }
+    let day = week_day(std.num.max(t.date.year, 1).to_u64(), t.date.month.to_u64(), t.date.day.to_u64())
+    !s.in_hours(day, t.time.hour.to_u64() * 60 + t.time.minute.to_u64())
+}
+
+/// Whether the hours let a download run. What was started by hand runs at any time.
+pub fn Board.may_run(b: Board, j: Job) -> bool { !b.outside || b.settings.outside == .Slow || j.now || j.unpack_only }
+
+/// Notes whether it is outside the hours, and then lets running downloads wait. A broadcast would
+/// be over by the time they come, so a recording goes on.
+pub fn Board.keep_hours(mut b: Board, outside: bool) {
+    b.outside = outside
+    for i in 0..b.jobs.len() {
+        if b.jobs[i].state != .Active || b.jobs[i].live || b.may_run(b.jobs[i]) { continue }
+        b.jobs[i].state = .Queued
+        b.jobs[i].stage = ""
+        b.dirty = true
+    }
+}
+
+/// What a waiting download waits for.
+pub fn Board.waits_for(b: Board, j: Job) -> str {
+    if j.state != .Queued || b.may_run(j) { return "" }
+    let when = match b.settings.days { .Every => "", .Weekdays => " on a weekday", .Weekend => " at the weekend" }
+    "Waits until ${hour_text(b.settings.hours_from)}$when"
+}
+
+/// Puts a waiting download before the others, and starts it outside the hours too.
+pub fn Board.start_first(mut b: Board, id: u64) {
+    let most: u64 = 0
+    for j in b.jobs { most = std.num.max(most, j.rank) }
+    if b.find(id) is .Some(i) { b.jobs[i].rank = most + 1; b.jobs[i].now = true; b.dirty = true }
+}
+
+/// The waiting download that is next: the one put first last, or else the oldest.
+fn Board.next_up(b: Board) -> Option<u64> {
+    let best: Option<u64> = .None
+    for i in 0..b.jobs.len() {
+        // The torrent helper has its own line.
+        if b.jobs[i].torrent && !b.jobs[i].unpack_only { continue }
+        // A resumed job waits until its old worker has let go of the file.
+        if b.jobs[i].state != .Queued || b.running.contains(b.jobs[i].id) || !b.may_run(b.jobs[i]) { continue }
+        if best is .Some(k) { if b.jobs[i].rank <= b.jobs[k].rank { continue } }
+        best = .Some(i)
+    }
+    best
+}
+
+/// The speed limit for everything together that counts now; 0 is none.
+pub fn Board.limit_now(b: Board) -> u64 {
+    let s = b.settings
+    if !s.limit_on || (s.hours && s.outside == .Slow && !b.outside) { 0 } else { s.limit_kb }
+}
+
+/// The lower of two limits, where 0 is none.
+pub fn lower(x: u64, y: u64) -> u64 { if x == 0 { y } else if y == 0 { x } else { std.num.min(x, y) } }
+
+fn Board.own_limit(b: Board, id: u64) -> u64 { if b.find(id) is .Some(i) { b.jobs[i].limit_kb } else { 0 } }
+
+/// Like `pace`, but for the limit of one download.
+pub fn Board.pace_own(mut b: Board, id: u64, n: u64, now: u64) -> u64 {
+    let limit = b.own_limit(id)
+    let keep: Vec<(u64, u64)> = []
+    let free = now
+    for p in b.own_free { if p.0 == id { free = p.1 } else { keep.push(p) } }
+    if limit > 0 {
+        if free > now + 60_000 { free = now }
+        free = std.num.max(free, now) + n * 1000 / (limit * 1024)
+        keep.push((id, free))
+    }
+    b.own_free = move keep
+    free - std.num.min(now, free)
+}
+
+/// Choices for the limit of one download, in KB per second.
+pub const OWN_LIMITS: [u64; 5] = [0, 512, 1024, 2048, 5120]
+
+pub fn limit_text(kb: u64) -> str { "${size_text(kb * 1024)}/s" }

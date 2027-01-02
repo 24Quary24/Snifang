@@ -142,15 +142,15 @@ fn report(board: std.sync.Mutex<Board>, id: u64, me: u64, n: u64) needs { std.sy
     let (stop, wait) = board.with { mut b =>
         if b.find(id) is .Some(i) { b.jobs[i].received = b.jobs[i].received + n }
         b.link(id, me, "Receiving", n)
-        (b.stopped(id), b.pace(n, now))
+        (b.stopped(id), std.num.max(b.pace(n, now), b.pace_own(id, n, now)))
     }
     if stop { fail .Stopped }
     if wait > 0 { rest(board, id, wait) }
 }
 
 /// How much to read at once. Smaller when there is a speed limit, so the flow stays even.
-fn read_size(board: std.sync.Mutex<Board>) -> u64 {
-    let limit = board.with { b => b.settings.limit_kb }
+fn read_size(board: std.sync.Mutex<Board>, id: u64) -> u64 {
+    let limit = board.with { b => lower(b.limit_now(), b.own_limit(id)) }
     if limit == 0 { BUFFER } else { std.num.clamp(limit * 1024 / 32, 4096, BUFFER) }
 }
 
@@ -256,7 +256,7 @@ fn run_from(session: u64, board: std.sync.Mutex<Board>, req: Request, live: std.
         while true {
             let end = i * size + chunk_len(total, size, i)
             while at < end {
-                let want = std.num.min(read_size(board), end - at)
+                let want = std.num.min(read_size(board, req.id), end - at)
                 let got = r.read_up_to(mut buf, want)?
                 if got == 0 { fail .Short }
                 write_all(fd, at, buf[0..got])?
@@ -350,7 +350,7 @@ fn stream_whole(board: std.sync.Mutex<Board>, id: u64, r: Reply, part: str) need
     let buf: Vec<u8> = Vec.filled(BUFFER, 0)
     let at: u64 = 0
     while true {
-        let got = r.read_up_to(mut buf, read_size(board))?
+        let got = r.read_up_to(mut buf, read_size(board, id))?
         if got == 0 { break }
         write_all(fd, at, buf[0..got])?
         at += got

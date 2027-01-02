@@ -1021,6 +1021,48 @@ def main():
             wait_for((pathlib.Path(env["LOCALAPPDATA"]) / OWN / ("menu.lnk" if WIN else "menu.desktop")).exists, "Start menu shortcut", 5)
             assert not (pathlib.Path(env["LOCALAPPDATA"]) / OWN / ("desktop.lnk" if WIN else "desktop.desktop")).exists()
 
+    def hours():
+        """Outside the hours a download waits, until it is started by hand."""
+        now = time.localtime().tm_hour * 60 + time.localtime().tm_min
+        with app("hours", welcomed=True, hours=True, hours_from=(now + 600) % 1440, hours_to=(now + 660) % 1440) as (send, folder, env):
+            click = clicker(send.window.pid)
+            assert send("/hours.bin")["ok"]
+            wait_for(lambda: saved_list(env).get("hours.bin"), "the download in the list")
+            time.sleep(3)
+            assert saved_list(env)["hours.bin"]["state"] == "Queued" and not (folder / "hours.bin").exists(), "did not wait"
+            click(785, 194)
+            wait_for((folder / "hours.bin").exists, "download")
+            assert digest(folder / "hours.bin") == good
+
+    def own_limit():
+        """One download keeps to a limit of its own, and another beside it does not."""
+        with app("ownlimit", welcomed=True) as (send, folder, env):
+            here = pathlib.Path(env["LOCALAPPDATA"]) / OWN
+            send.window.kill()
+            send.window.wait()
+            job = lambda n, **more: {"id": n, "url": f"{base}/own{n}.bin", "folder": str(folder), "headers": [], "media": False, "name": f"own{n}.bin", "path": "", "state": "Queued", "received": 0, "total": 0, "error": "", **more}
+            (here / "downloads.json").write_text(json.dumps([job(1, limit_kb=2048), job(2)]))
+            window = reopen(env)
+            try:
+                start = time.monotonic()
+                wait_for((folder / "own2.bin").exists, "the one without a limit")
+                free = time.monotonic() - start
+                wait_for((folder / "own1.bin").exists, "the one with a limit", 40)
+                slow = time.monotonic() - start
+                assert digest(folder / "own1.bin") == good and slow > 9 and free < slow - 3, (free, slow)
+            finally:
+                window.kill()
+                window.wait()
+
+    def news():
+        """After an update the notes show once."""
+        with app("news", welcomed=True, seen_notes="0.9.8") as (send, _folder, env):
+            kept = lambda: json.loads((pathlib.Path(env["LOCALAPPDATA"]) / OWN / "settings.json").read_text())["seen_notes"]
+            click = clicker(send.window.pid)
+            assert kept() == "0.9.8"
+            click(715, 537)
+            wait_for(lambda: kept() != "0.9.8", "the notes to be seen", 5)
+
     def many_connections():
         # Three files with 64 connections each, so all of them need room at once.
         with app("many", connections=64, at_once=3) as (send, folder, env):
@@ -1100,6 +1142,9 @@ def main():
         "HTTP proxy with password": lambda: proxied("Http", "http"),
         "broken proxy is never bypassed": dead_proxy,
         "login, sorting and unpacking": unpacks,
+        "waits for its hours": hours,
+        "limit of a single download": own_limit,
+        "notes after an update": news,
         "parallel download": normal,
         "server without ranges": lambda: downloads("/norange.bin"),
         "link that works once": lambda: downloads("/once.bin"),

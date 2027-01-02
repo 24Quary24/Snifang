@@ -47,6 +47,13 @@ pub enum Msg {
     PartsAs(PartsLook)
     /// The kind of file for one video.
     SaveAs(u64, VideoFile)
+    /// The speed limit: on or off for everything, and one for a single download.
+    LimitSwitch
+    OwnLimit(u64, u64)
+    StartFirst(u64)
+    /// What is new: all of it, or done reading.
+    Notes
+    NotesSeen
     Info(u64)
     CopyLink(u64)
     /// Makes or removes the one in the Start menu (1) or on the desktop (2).
@@ -113,6 +120,8 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
         let start = board.with { b => b.settings.clone() }
         s.after = start.after
         s.use_settings(start)
+        // Most tests have settings that say nothing about it, and click on what would be below.
+        if shows_notes(start) && !(hidden && start.seen_notes.is_empty()) { s.news = missed_notes(start.seen_notes) }
         if !start.welcomed { s.welcome = 1; s.form = Form.of(start) }
         s.in_tray = in_tray && tray && start.welcomed
         // The program may have been moved since.
@@ -157,7 +166,7 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
                             title_bar(mut v, "Snifang", s.accent)
                             v.stack("body", ui.Box { h: .Fill }) { mut v =>
                                 v.col("under", ui.Box { h: .Fill }) { mut v => draw_main(s, mut v) }
-                                if s.asking { draw_close(s, mut v) } else if s.dropping > 0 { draw_remove(s, mut v) } else if s.telling { draw_torrent_notice(s, mut v) }
+                                if s.asking { draw_close(s, mut v) } else if s.dropping > 0 { draw_remove(s, mut v) } else if s.telling { draw_torrent_notice(s, mut v) } else if !s.news.is_empty() { draw_notes(s, mut v) }
                             }
                         }
                         .Card(n) => { title_bar(mut v, s.card_heading(n), s.accent); draw_card(s, n, mut v) }
@@ -173,6 +182,8 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
                         if n > 0 { s.note = "Added from the browser" }
                         if ticks % 4 == 0 { s.browser = browser_state(); tell_about_addon(started, hidden) }
                         ticks += 1
+                        let out = outside_now(board.with { b => b.settings.clone() })
+                        board.with { mut b => b.keep_hours(out) }
                         refresh(mut s, board, last.elapsed_ms())
                         last = std.time.Timer.start()
                         if s.tell_about_torrents(board) { s.in_tray = false; s.raise = true }
@@ -216,6 +227,13 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
                     .InstallUpdate => news.with { mut n => n.go = true }
                     .Link(c) => { let _ = s.link.apply_change(c) }
                     .Add(media) => {
+                        let many = links_in(s.link.value)
+                        if many.len() > 0 {
+                            for l in many { if is_magnet(l) { let _ = paste_torrent(board, l, torrents) } else { board.with { mut b => let _ = b.add(l, b.settings.folder.clone(), [], media, "") } } }
+                            s.link.set("")
+                            s.note = "Added ${many.len()} links"
+                            return
+                        }
                         let url = tidy_link(s.link.value)
                         if !media && paste_torrent(board, url, torrents) { s.link.set(""); s.note = ""; return }
                         let ok: Result<Url, NetError> = try Url.parse(url)
@@ -304,6 +322,27 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
                         let _ = keep_settings(board, new, exe)
                     }
                     .SaveAs(id, kind) => board.with { mut b => if b.find(id) is .Some(i) { b.jobs[i].save_as = .Some(kind); b.dirty = true } }
+                    .OwnLimit(id, kb) => board.with { mut b => if b.find(id) is .Some(i) { b.jobs[i].limit_kb = kb; b.dirty = true } }
+                    .StartFirst(id) => board.with { mut b => b.start_first(id) }
+                    .Notes => s.news = notes()
+                    .NotesSeen => {
+                        s.news = []
+                        s.form.s.seen_notes = VERSION
+                        let new = board.with { b => b.settings.clone() }
+                        new.seen_notes = VERSION
+                        let _ = keep_settings(board, new, exe)
+                    }
+                    .LimitSwitch => {
+                        let new = board.with { b => b.settings.clone() }
+                        if new.limit_kb == 0 {
+                            s.find_shortcuts()
+                            s.open_settings(new)
+                            s.form.page = .Downloads
+                        } else {
+                            new.limit_on = !new.limit_on
+                            if keep_settings(board, new, exe) { s.use_settings(new) }
+                        }
+                    }
                     .Filter(f) => { s.filter = f; s.speed_page = false }
                     .SpeedPage => s.speed_page = true
                     .SpeedGo => speed.with { mut x => x.go = true }
@@ -339,6 +378,7 @@ pub fn run_window(exe: str, in_tray: bool, again: u64) -> Option<bool>
                     .Step(n) => {
                         if n <= WELCOME_PAGES { s.welcome = n } else {
                             if !s.form.s.welcomed && s.form.menu && !s.in_menu { let _ = Native.shortcut(1, 1); s.find_shortcuts() }
+                            if !s.form.s.welcomed { s.form.s.seen_notes = VERSION }
                             s.form.s.welcomed = true
                             match s.form.finish() {
                                 .Ok(new) => {
