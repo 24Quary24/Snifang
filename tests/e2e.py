@@ -1454,7 +1454,7 @@ def main():
         "videos share the speed limit": videos_share,
     }
     tests = {k: v for k, v in tests.items() if all(word in k for word in sys.argv[2:])}
-    bad = 0
+    bad, failed = 0, []
     with concurrent.futures.ThreadPoolExecutor(9) as pool:
         # These measure how much was saved by a certain moment, which a busy disk delays. The one with
         # 192 connections would starve the others of the server. So they go last, one at a time.
@@ -1471,8 +1471,9 @@ def main():
             except Exception as e:  # report every failing test, not just the first
                 bad += 1
                 print(f"FAIL {name}: {type(e).__name__}: {e}")
-                if os.environ.get("GITHUB_ACTIONS"):  # shown on the page of the run, also to those without an account
-                    print(f"::error title={name}::" + f"{type(e).__name__}: {e}"[:600].replace("%", "%25").replace("\r", "").replace("\n", "%0A"))
+                failed.append(f"{name}: {type(e).__name__}: {e}"[:400])
+    if failed and os.environ.get("GITHUB_ACTIONS"):  # shown on the page of the run, also to those without an account
+        print("::error title=Failed tests::" + "\n".join(failed).replace("%", "%25").replace("\r", "").replace("\n", "%0A"))
     if not WIN:
         linux_desktop.stop()
     print(f"{len(tests) - bad}/{len(tests)} passed" + (f"; files in {root}" if bad else ""))
